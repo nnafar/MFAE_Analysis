@@ -13,13 +13,13 @@
 paths:
   # Folder containing your raw image sequence (.tif/.tiff)
 
-  data_folder: "M:\\tnw\\bn\\gk\\NN\\2_Data-Analysis\\MFAE\\260210_Experiment225_InV_BranchedCortex"
+  data_folder: "D:\\A_Data\\C_MFAE\\Experiments_2026\\11.2.2026_MFA Experiment_OnlyAspiration\\B_rawdatatiff\\Experiment1"
 
   # Name for this analysis run. New output folders will be created with this name.
   # For bulk analysis name the output folder as:
   # Electroporated: YYMMDD_ExperimentID-XXXXPa-XXXV-Xms-frameXX [replace X with an integer]
   # Aspirated Only: YYMMDD_ExperimentID-XXXXPa-0V-0ms-frame0
-  experiment_id: "260210_Experiment225BranchedCortex-1100Pa-0V-0ms-frame0"
+  experiment_id: "261126_Experiment1MFAOnlyAspiration-1100Pa-0V-0ms-frame0"
 
 # ===================================================================
 # --- 2. MICROSCOPE & EXPERIMENT SETUP ---
@@ -27,17 +27,17 @@ paths:
 # These MUST match your physical equipment settings.
 experiment_parameters:
   # Microscope Resolution: How many microns is one pixel? (Check your objective lens specs).
-  scale_factor: 0.158      # [µm/pixel] (60x = 0.629, 40x = 0.158)
+  scale_factor: 0.079      # [µm/pixel] (60x = 0.629, 40x = 0.158, 20x = 0.079)
   
   # The pressure difference driving the cell into the pipette.
   # Calculated as [P_inlet - P_waste-outlet] * 0.55; the multiplication factor is based on Jessy's comsol sim
   constant_pressure: 1100  # [Pascals] 
   
   # Time between frames. (Used as a backup if image metadata is missing).
-  frame_interval: 0.14      # [Seconds]
+  frame_interval: 1.7      # [Seconds]
   
   # Maximum number of traps to process (prevents infinite loops if detection fails)
-  max_traps: 9            
+  max_traps: 18            
 
 # ===================================================================
 # --- 3. GUV MODE ---
@@ -48,7 +48,7 @@ experiment_parameters:
 # the midpoint of the video. Enable this section when imaging GUVs.
 
 guv_settings:
-  enable: True                   # Master switch. Set True for GUV experiments.
+  enable: False                   # Master switch. Set True for GUV experiments.
 
   # GUVs produce a hollow ring after thresholding; the dark interior is NOT
   # filled by standard morphological operations. This option fills it using a
@@ -77,7 +77,7 @@ guv_settings:
 # Controls how we calculate stiffness and viscosity from the cell protrusion length.
 model_parameters:
   # Main Switch: Set to True to calculate Viscoelasticity. Set False for raw length data only.
-  perform_fitting: True 
+  perform_fitting: False 
 
   # Physical dimensions of the microfluidic channel (measured from mask or SEM)
   channel_width_um: 6.7    # [µm]
@@ -212,15 +212,15 @@ workflow_settings:
 # --- 7. DYE UPTAKE ANALYSIS (ELECTROPORATION) ---
 # ===================================================================
 dye_uptake_parameters:
-  enable: False
-  has_pulse: True                   # Set to False for control experiments without electroporation.
+  enable: True
+  has_pulse: False                   # Set to False for control experiments without electroporation.
   
   # File Naming: Strings used to identify which image is which channel.
-  membrane_channel_pattern: "C1"    # e.g., Membrane label
-  dye_channel_pattern: "C2"         # e.g., Fluorescence / TRITC/ PI dye
+  membrane_channel_pattern: "EGFP"    # e.g., Membrane label
+  dye_channel_pattern: "PI"         # e.g., Fluorescence / TRITC/ PI dye
   
   # Timing: When did you shock the cell?
-  pulse_frame: 10                   # The exact frame number of the electric pulse.
+  pulse_frame: 5                   # The exact frame number of the electric pulse.
   baseline_frames: 5                # How many frames before the pulse to check for background signal.
 
 # ===================================================================
@@ -228,8 +228,8 @@ dye_uptake_parameters:
 # ===================================================================
 actin_parameters:
   enable: True                      # Set to True to enable, False to skip
-  channel_pattern: "C3"             # Substring to identify actin images
-  cortex_thickness_px: 3            # shell depth; 3 px ≈ 1.9 µm
+  channel_pattern: "EGFP"           # Substring to identify actin images
+  cortex_thickness_px: 3            # shell depth; 3 px ≈ 1.9 µm (60 x)
   cortex_cv_threshold: 0.4          # low = cortex, high = patches
   pre_pulse_window_frames: 5        # frames before pulse for remodelling score
   post_pulse_window_frames: 10      # frames after pulse for remodelling score
