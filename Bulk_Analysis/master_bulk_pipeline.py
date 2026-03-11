@@ -9,6 +9,8 @@ from pathlib import Path
 
 import bulk_file_handling as bfh
 import bulk_plotting as bp
+import bulk_plotting_intact as bpi
+
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', datefmt='%H:%M:%S')
 logger = logging.getLogger(__name__)
@@ -70,6 +72,13 @@ def main():
 
     try: bp.plot_uptake_traces_multipanel(grouped_data, results_dir)
     except Exception as e: logger.error(f"Plot 11 Failed: {e}")
+
+    # ── INTACT-ONLY PLOTS ─────────────────────────────────────────────────
+    logger.info("--- PHASE 2B: INTACT-ONLY PLOTS ---")
+    intact_dir = results_dir / "Intact_Only"
+    intact_dir.mkdir(parents=True, exist_ok=True)
+    try: bpi.run_intact_plots(grouped_data, intact_dir)
+    except Exception as e: logger.error(f"Intact plots failed: {e}", exc_info=True)
 
     logger.info("\n=== BULK ANALYSIS COMPLETE ===")
 

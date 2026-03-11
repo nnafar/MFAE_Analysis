@@ -123,7 +123,8 @@ def static_parallel_worker(config_dict: Dict[str, Any]) -> Dict[str, Any]:
         pulse_time = None
         dye_params = params.get('dye_uptake_parameters', {})
         if dye_params.get('enable', False) and dye_params.get('has_pulse', True):
-            p_idx = dye_params.get('pulse_index', 9)
+            p_frame = dye_params.get('pulse_frame', 10)
+            p_idx = p_frame - 1  # Convert 1-based frame number to 0-based index9)
             if 0 <= p_idx < len(time_data):
                 pulse_time = time_data[p_idx]
         

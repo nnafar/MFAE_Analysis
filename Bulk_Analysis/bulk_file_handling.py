@@ -177,6 +177,13 @@ class BulkDataLoader:
                     if 'Time_s' in full_dict and len(full_dict['Time_s']) > 0:
                         full_duration = np.max(full_dict['Time_s'])
 
+            # fall back to the filtered file if we never found a full-duration
+            if full_duration == 0.0 and 'Time_s' in prot_dict and len(prot_dict['Time_s']) > 0:
+                full_duration = float(np.nanmax(prot_dict['Time_s']))
+                logger.debug(
+                    f"Using filtered time (max={full_duration:.2f}s) "
+                    f"for trap {trap_id} because no full file was present.")
+
             trap_data = TrapData(
                 trap_id=trap_id,
                 metadata=meta,
