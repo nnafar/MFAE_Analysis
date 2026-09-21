@@ -11,7 +11,8 @@ import math
 import logging
 from pathlib import Path
 from typing import List, Tuple, Dict, Union, Optional, Any
-from pydantic import BaseModel, Field, validator, ValidationError
+from pydantic import BaseModel, Field, ValidationError, ConfigDict
+from pydantic import field_validator, validator
 
 logger = logging.getLogger(__name__)
 
@@ -188,12 +189,17 @@ class RuptureDetectionConfig(BaseModel):
     rupture_offset_from_tip_px: int = 10
     rupture_window_width_px: int = 15
     
-    
     entry_protrusion_threshold_um: float = Field(default=0.5, ge=0.0, description="Length (um) to mark cell entry")
+    entry_max_prot_fraction: float = Field(default=0.9, gt=0.0, le=1.0, description="Protrusion above channel_length_um * this fraction is treated as clamped/invalid (debris filter)")
+    entry_body_area_min_um2: float = Field(default=10.0, ge=0.0, description="Noise-floor body area (um2); only rejects image artefacts, not small cells")
+    entry_confirmed_frames: int = Field(default=3, ge=1, description="Consecutive frames all entry conditions must hold before entry is confirmed; blocks transient contacts")
     exit_protrusion_threshold_um: float = Field(default=0.5, ge=0.0, description="Length drop (um) to mark cell exit")
     exit_drop_ratio: float = Field(default=0.2, ge=0.0, le=1.0, description="Fractional drop to mark cell exit")
+    exit_sustained_frames: int = Field(default=3, ge=1, description="Consecutive frames the length must remain dropped to trigger exit")
 
-    absolute_intensity_threshold: float = Field(default=6.5, gt=0.0, description="Absolute intensity signifying instant rupture")
+    doa_retention_ratio: float = Field(default=0.80, ge=0.0, le=10.0, description="Signal stays above 80% of empty trap")
+    doa_solidity_threshold: float = Field(default=0.85, ge=0.0, le=1.0, description="Mask is fragmented")
+
     max_baseline_sigma: float = Field(default=1.0, gt=0.0, description="Cap on baseline variance to prevent blinding")
     min_cusum_baseline_frames: int = Field(default=5, ge=3, description="Min frames required to calculate CUSUM baseline")
     min_intensity_noise_floor: float = Field(default=0.2, gt=0.0, description="Minimum sigma to prevent CUSUM division by zero")
@@ -221,8 +227,39 @@ class RuptureDetectionConfig(BaseModel):
     step_sigma_threshold: float = Field(default=6.0, gt=0.0)
     
     sudden_jump_threshold: float = Field(default=1.0, gt=0.0, description="Intensity difference to trigger acute rupture")
-
-    @validator('outlier_rejection_window')
+    # Pulse context detection
+    pulse_context_pre_window: int = Field(default=5, ge=1)
+    pulse_context_post_window: int = Field(default=5, ge=1)
+    pulse_context_peak_window: int = Field(default=2, ge=1)
+    pulse_context_fold_threshold: float = Field(default=1.3, gt=1.0)
+    pulse_context_abs_threshold: float = Field(default=0.5, gt=0.0)
+    
+    # Exit guards
+    pulse_exit_blanking_frames: int = Field(default=5, ge=0)
+    
+    # Anchored drift check
+    anchored_baseline_frames: int = Field(
+        default=5, ge=2,
+        description="Fixed early frames used as baseline for anchored drift detector"
+    )
+    anchored_fold_threshold: float = Field(
+        default=1.5, gt=1.0,
+        description="Later window must be this multiple of anchored baseline to flag rupture"
+    )
+    anchored_abs_threshold: float = Field(
+        default=1.0, gt=0.0,
+        description="Minimum absolute intensity rise required alongside fold threshold"
+    )
+    anchored_scan_window: int = Field(
+        default=5, ge=2,
+        description="Size of sliding window used by anchored drift detector"
+    )
+    
+    @field_validator('outlier_rejection_window')
+    @classmethod
+    def window_must_be_odd(cls, v: int) -> int:
+        if v % 2 == 0:
+            raise ValueError(f"Outlier rejection window size must be odd, got {v}")
     def window_must_be_odd(cls, v: int) -> int:
         if v % 2 == 0:
             raise ValueError(f"Outlier rejection window size must be odd, got {v}")
@@ -230,26 +267,31 @@ class RuptureDetectionConfig(BaseModel):
 
 class GuvSettings(BaseModel):
     """Settings that apply specifically to GUV (Giant Unilamellar Vesicle) experiments.
-    
-    Set enable=True to activate all GUV-specific behaviour. The individual
-    sub-flags can be turned off independently if needed.
+
+    Set enable=True to activate GUV mode. Segmentation uses edge-gradient
+    (Canny) detection rather than intensity thresholding, which produces
+    consistent masks across frames even when absolute pixel intensity drifts.
     """
     enable: bool = Field(default=False, description="Master switch for GUV mode.")
-    fill_membrane_holes: bool = Field(
-        default=True,
-        description=(
-            "Fill the hollow lumen of GUVs after thresholding using a flood-fill "
-            "from the image border. More reliable than morphological closing for "
-            "patchy or uneven membrane signals."
-        )
-    )
+
     selection_frame_index: int = Field(
         default=2,
         ge=0,
         description=(
-            "Frame used during the interactive threshold-selection step. "
-            "Early frames (e.g. 2) show an intact spherical GUV; mid-video "
-            "frames often show a deformed or ruptured one."
+            "Frame shown during the interactive threshold-selection GUI step. "
+            "Use an early frame (e.g. 2) where the membrane is still intact "
+            "and spherical."
+        )
+    )
+
+    canny_sigma: float = Field(
+        default=0.4,
+        ge=0.05,
+        le=1.0,
+        description=(
+            "Width of the auto-Canny band around the per-frame median intensity. "
+            "low = (1 - sigma) * median, high = (1 + sigma) * median. "
+            "Increase (0.5-0.6) for dim membranes; decrease (0.2-0.3) to suppress debris edges."
         )
     )
 
@@ -279,10 +321,33 @@ class ImageProcessingConstants(BaseModel):
     wall_clip_margin: float = Field(default=0.40, ge=0.0, lt=0.5)
     clahe_clip_limit: float = Field(default=2.0, ge=1.0, le=5.0)
     clahe_tile_grid_size: Tuple[int, int] = Field(default=(8, 8))
-    canny_low_threshold: int = Field(default=50)
-    canny_high_threshold: int = Field(default=150)
     gaussian_kernel_size: Tuple[int, int] = Field(default=(3, 3))
     # Note: fill_membrane_holes has moved to guv_settings in config.yaml.
+    min_area_threshold: int = Field(default=100, ge=1, description="Minimum blob area to track [pixels²]")
+    small_object_threshold: int = Field(default=50, ge=1, description="Remove objects smaller than this [pixels²]")
+    max_body_entrance_gap_px: int = Field(
+        default=8,
+        ge=1,
+        le=30,
+        description=(
+            "Maximum left-edge gap (pixels) between a body blob and the pipette entrance "
+            "for the blob to be considered the trapped cell. "
+            "The trapped cell is always pressed flush against the entrance by aspiration "
+            "pressure, so its left edge sits within a few pixels of pipette_x. "
+            "A passing cell is separated by at least one full cell diameter. "
+            "8 px (~2.5 µm at 20×, ~5 µm at 10×) works at any objective without tuning."
+        )
+    )
+    threshold_preview_clahe: bool = Field(
+        default=True,
+        description=(
+            "Apply CLAHE to the threshold-selection histogram preview. "
+            "When True, the histogram shown during manual threshold adjustment "
+            "matches the CLAHE-enhanced image that _segment_mask actually processes, "
+            "so the threshold you pick is calibrated against the correct signal. "
+            "Set to False only for diagnostic comparison of raw vs enhanced histograms."
+        )
+    )
 
     @validator('clahe_tile_grid_size')
     def grid_size_valid(cls, v: Tuple[int, int]) -> Tuple[int, int]:
@@ -343,14 +408,14 @@ class DyeUptakeConfig(BaseModel):
     dye_channel_pattern: str = Field(default="C2", description="Substring to identify dye images")
     
     # Analysis parameters
-    pulse_frame: int = Field(default=10, ge=1, description="Frame number where pulse is applied (1-based index)")
-    pulse_index: int = Field(default=9, description="0-based index calculated automatically")
+    # pulse_frame is 1-based (matches the frame number shown in your imaging software).
+    # To get the 0-based array index, use: max(0, int(pulse_frame) - 1)
+    pulse_frame: float = Field(default=10.0, ge=0.1, le=1000.0, description="Frame number where pulse is applied (1-based index)")
     baseline_frames: int = Field(default=5, ge=1, description="Number of pre-pulse frames to average for baseline")
     
     @validator('pulse_index', always=True)
     def calculate_pulse_index(cls, v, values):
         return max(0, values.get('pulse_frame', 10) - 1)
-    
 class ActinConfig(BaseModel):
     """Configuration for actin distribution analysis."""
     enable: bool = False
@@ -378,25 +443,23 @@ class MFAConfig(BaseModel):
         extra = 'forbid'
         
 # =============================================================================
-# 4. VALIDATION FUNCTION (THIS WAS MISSING)
+# 4. VALIDATION FUNCTION
 # =============================================================================
 
-def validate_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
+def validate_config(config_dict: Dict[str, Any]) -> 'MFAConfig':
     """
-    Validates the raw dictionary against the MFAConfig schema.
-    Returns the validated configuration as a dictionary (with defaults applied).
+    Validates the raw dictionary from config.yaml against the MFAConfig schema.
+
+    Returns the validated MFAConfig object (not a plain dict), so field types,
+    defaults, and constraints remain accessible throughout the pipeline.
+
+    Workers cannot receive Pydantic objects directly across process boundaries,
+    so MFAAnalysis.__init__ calls .model_dump() once and stores the plain dict
+    as self.params for worker dispatch.  Everything upstream of that boundary
+    should use the typed object.
     """
     try:
-        # Create Pydantic model (performs validation)
-        config_obj = MFAConfig(**config_dict)
-        
-        # Convert back to dictionary for compatibility with existing scripts
-        # Attempt .model_dump() (Pydantic v2) or fallback to .dict() (Pydantic v1)
-        if hasattr(config_obj, 'model_dump'):
-            return config_obj.model_dump()
-        else:
-            return config_obj.dict()
-            
+        return MFAConfig(**config_dict)
     except ValidationError as e:
         logger.error(f"Configuration Validation Failed!\n{e}")
         raise e

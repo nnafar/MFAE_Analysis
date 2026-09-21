@@ -80,47 +80,184 @@ def setup_logging(debug_mode: bool = False, log_file: Path = Path('mfa_analysis.
     # Suppress overly verbose logs from third-party libraries
     logging.getLogger('matplotlib').setLevel(logging.WARNING)
     logging.getLogger('PIL').setLevel(logging.WARNING)
+    # fontTools: matplotlib delegates PDF font embedding (pdf.fonttype=42) to
+    # fontTools, which by default logs an INFO line per glyph-table subset and
+    # a DEBUG line per table read. Silencing the parent logger covers every
+    # child (fontTools.subset, fontTools.ttLib.ttFont, fontTools.subset.timer,
+    # fontTools.ttLib.tables.otBase, ...).
+    logging.getLogger('fontTools').setLevel(logging.WARNING)
 
 # =============================================================================
 # 2. PLOTTING AND STYLING UTILITIES
 # =============================================================================
+# This block was ported from the GUV chapter's plotting.py so that every
+# figure in every chapter of the thesis prints at the same physical size,
+# with the same fonts, at the same target point size. The core idea: define
+# ONE canonical printed width (page_textwidth_in, derived from an A5 page at
+# hscale=0.75) and one target point size for each text role (title, label,
+# tick, legend, annot). Figures drawn at a non-standard width use
+# _fs_for_width() so their fonts are scaled to come out at the right point
+# size after LaTeX resizes them on the final page.
+#
+# The categorical data palette has been swapped to the same blue ramp used
+# in the GUV chapter so both chapters read as one visual family. The blue
+# -> red time gradient (kymographs / time-color sequences) is kept — it
+# encodes time DIRECTION, which a monochrome ramp cannot express.
+#
+# Pulse and rupture event markers use warm accent hues so they stay
+# distinguishable against the now-all-blue data traces.
+# =============================================================================
 
-# --- Centralized Color Palette (Blue to Red Scheme) ---
-# Extracted from user reference image 'Blue to Red'
+import seaborn as sns  # required by set_paper_style() below
+
+# --- Centralized Color Palette (Blue-family with warm event accents) -------
 MFA_COLORS = {
-    # Reference Palette (Hex)
-    'dark_blue':   '#1065AB', # R 016, G 101, B 171
-    'medium_blue': '#3A93C3', # R 058, G 147, B 195
-    'light_blue':  '#8EC4DE', # R 142, G 196, B 222
-    'pale_blue':   '#D1E5F0', # R 209, G 229, B 240
-    'light_grey':  '#E7E6E3', # R 231, G 230, B 227
-    'white':       '#F9F9F9', # R 249, G 249, B 249
-    'pale_red':    '#FDDBC7', # R 254, G 219, B 199
-    'light_red':   '#F6A482', # R 246, G 164, B 130
-    'medium_red':  '#D75F4C', # R 215, G 095, B 076
-    'dark_red':    '#B31529', # R 179, G 021, B 041
-    
-    # UI Semantic Mapping
-    'ui_guide':    '#3A93C3', # Medium Blue (ROI Box, Rotation Line)
-    'ui_pipette':  '#1065AB', # Dark Blue   (Pipette Entrance Line)
-    'ui_mask':     '#B31529', # Dark Red    (Threshold Mask)
-    'ui_text':     '#F9F9F9', # White       (Overlay Text)
+    # ── Blue ramp (canonical categorical palette) ──────────────────────────
+    # Same hex codes as the GUV chapter's CONDITION_PALETTE. Legacy keys
+    # 'dark_blue' / 'medium_blue' / 'light_blue' / 'pale_blue' are kept so
+    # any old references still resolve — they just now point at blue-purple
+    # tones instead of the previous saturated-blue tones.
+    'dark_blue':   '#1a243d',
+    'medium_blue': '#34487a',
+    'light_blue':  '#5d6ea6',
+    'pale_blue':   '#9896bb',
 
-    # Plotting Defaults
-    'primary':     '#000000', # Black (Raw Data Points / Main Trace)
-    'secondary':   '#D75F4C', # Medium Red (Protrusion / Fits)
-    'tertiary':    '#8EC4DE', # Light Blue (Cell Body / Mask Overlay)
-    'quaternary':  '#B31529', # Dark Red (Rupture Haze / Intensity Trace)
-    
-    'pulse':       '#3A93C3', # Medium Blue (Vertical line for pulse)
-    'rupture':     '#B31529', # Dark Red (Vertical line for rupture)
-    
-    'grid':        '#D1E5F0', # Pale Blue
+    # ── Neutrals for grid lines, empty states, etc. ────────────────────────
+    'light_grey':  '#E7E6E3',
+    'white':       '#F9F9F9',
+
+    # ── Warm accents (RESERVED for event markers / annotations) ────────────
+    # Data traces should not draw from these — they are reserved so pulse
+    # and rupture vertical lines stay visible against blue data.
+    'pale_red':    '#FDDBC7',
+    'light_red':   '#F6A482',
+    'medium_red':  '#D75F4C',
+    'dark_red':    '#B31529',
+
+    # ── UI semantic mapping (OpenCV overlays — kept unchanged) ─────────────
+    # OpenCV UI elements sit on live microscopy frames, not data plots, so
+    # they keep their high-contrast blue/red hues for clarity against
+    # grayscale image data.
+    'ui_guide':    '#3A93C3',
+    'ui_pipette':  '#1065AB',
+    'ui_mask':     '#B31529',
+    'ui_text':     '#F9F9F9',
+
+    # ── Plotting defaults (semantic slots — DO NOT rename) ─────────────────
+    # Downstream plotting code references these by name. Only the hex
+    # values have been rewired to the blue palette; keys are unchanged.
+    'primary':     '#1a243d',  # darkest blue — main trace / raw points
+    'secondary':   '#5d6ea6',  # medium blue  — protrusion / fits
+    'tertiary':    '#9896bb',  # pale blue    — cell body
+    'quaternary':  '#34487a',  # dark blue    — total / intensity trace
+
+    # ── Event markers (warm, for contrast against blue data) ───────────────
+    'pulse':       '#D75F4C',  # medium red — pulse vertical dashed line
+    'rupture':     '#B31529',  # dark red   — rupture vertical dashed line
+
+    'grid':        '#D9E4E9',
     'background':  '#FFFFFF',
-    
-    'time_gradient_start': '#1065AB', 
-    'time_gradient_end':   '#B31529'
+
+    # ── Blue -> red time gradient (kymograph / time-colored traces) ────────
+    # Diverging on purpose. Blue = early, red = late is the strongest
+    # time-direction cue available and no monochrome ramp matches it.
+    'time_gradient_start': '#1a243d',
+    'time_gradient_end':   '#B31529',
 }
+
+# --- Region palette (parallel to bulk_plotting's PALETTE_REGION) -----------
+# Mirrors the GUV cortex-density gradient logic: the region of primary
+# interest sits at medium tone, contextual regions at lighter tones, and
+# aggregate summaries at the darkest tone.
+MFA_REGION_PALETTE = {
+    'Protrusion': '#5d6ea6',  # medium — the focal region of interest
+    'Body':       '#9896bb',  # light  — contextual backdrop
+    'Total':      '#1a243d',  # darkest — aggregate summary
+    'Tip':        '#34487a',  # dark   — top-N% subregion within protrusion
+}
+
+# =============================================================================
+# 2a. PAGE-AWARE FIGURE SIZING (ported from GUV chapter plotting.py)
+# =============================================================================
+
+# The single shared "settings sheet" for every figure. Downstream plotting
+# code should read canvas widths and target font sizes from here so a
+# single edit changes the whole thesis's visual proportions.
+PLOT_STYLE = {
+    "font_family":          "Arial",
+    "sns_style":            "ticks",
+    "sns_context":          "paper",
+
+    # A5 page 17 cm wide x hscale 0.75 = 12.75 cm = 5.02 in.
+    # This is the width _fs() targets when computing font sizes, so text
+    # is drawn at the correct point size after LaTeX resizes the figure
+    # to fit this width on the final page.
+    "page_textwidth_in":    5.02,
+
+    # Target PRINTED font sizes (points) on the final page.
+    "fontsize_title_pt":    12.0,
+    "fontsize_label_pt":    12.0,
+    "fontsize_tick_pt":     12.0,
+    "fontsize_legend_pt":   12.0,
+    "fontsize_annot_pt":    12.0,
+
+    # Line widths (unitless — no pt-conversion needed).
+    "axes_linewidth":       1.5,
+    "tick_linewidth":       1.5,
+
+    # Canvas widths (inches). "Single column" = one Axes.
+    # Grids multiply per_panel_* by nrows / ncols.
+    "single_col_width_in":      7.0,
+    "single_col_height_in":     5.5,
+    "per_panel_width_in":       3.0,
+    "per_panel_height_in":      3.6,
+
+    "dpi_raster":               600,   # for raster elements embedded in PDF
+}
+
+
+def _fs(role: str) -> float:
+    """
+    Returns the matplotlib fontsize needed for text to PRINT at the target
+    point size in PLOT_STYLE, assuming the figure is drawn at the standard
+    single-column width. Roles: title, label, tick, legend, annot.
+
+    For grids or other non-standard widths, use _fs_for_width() instead —
+    pass in that figure's actual width so the conversion accounts for how
+    much the figure will be scaled on the printed page.
+    """
+    return _fs_for_width(role, PLOT_STYLE["single_col_width_in"])
+
+
+def _fs_for_width(role: str, drawn_width_in: float) -> float:
+    """
+    Same as _fs() but for figures whose canvas width isn't the standard
+    single-column width. Pass in the width (inches) actually used in
+    plt.subplots(figsize=(drawn_width_in, ...)).
+    """
+    target_pt = PLOT_STYLE[f"fontsize_{role}_pt"]
+    scale_factor = PLOT_STYLE["page_textwidth_in"] / drawn_width_in
+    return target_pt / scale_factor
+
+
+def _get_figsize_single_col() -> Tuple[float, float]:
+    """Standard (width, height) in inches for a one-panel figure."""
+    return (PLOT_STYLE["single_col_width_in"], PLOT_STYLE["single_col_height_in"])
+
+
+def _get_figsize_grid(nrows: int, ncols: int) -> Tuple[float, float]:
+    """
+    (width, height) in inches for an nrows x ncols grid. Because width
+    scales with ncols, downstream code MUST use _fs_for_width(role, width)
+    when setting fonts on grid figures.
+    """
+    width  = PLOT_STYLE["per_panel_width_in"]  * ncols
+    height = PLOT_STYLE["per_panel_height_in"] * nrows
+    return (width, height)
+
+# =============================================================================
+# 2b. OPENCV UI COLORS (unchanged)
+# =============================================================================
 
 def hex_to_bgr(hex_color: str) -> Tuple[int, int, int]:
     """Converts hex string to BGR tuple for OpenCV."""
@@ -145,61 +282,114 @@ def get_bgr_color(color_name: str) -> Tuple[int, int, int]:
     hex_val = MFA_COLORS.get(color_name, MFA_COLORS['white'])
     return hex_to_bgr(hex_val)
 
-def set_paper_style(base_fontsize: int = 14, dpi: int = 300) -> None:
-    """Applies publication-quality style to Matplotlib plots."""
-    plt.rcdefaults() 
+# =============================================================================
+# 2c. GLOBAL STYLE + SAVE HELPERS
+# =============================================================================
+
+def set_paper_style(*_legacy_args, **_legacy_kwargs) -> None:
+    """
+    Applies the shared seaborn theme and matplotlib rcParams used by every
+    figure in the pipeline. Ports the GUV chapter's set_paper_style():
+        - seaborn "ticks" style, "paper" context
+        - Arial (falling back to DejaVu Sans)
+        - top/right spines off
+        - pdf.fonttype = 42 (Type-3-free PDFs)
+        - Tick/label/title/legend sizes come from PLOT_STYLE via _fs()
+
+    Grid figures with a non-standard width should still call
+    _fs_for_width(role, width) locally when setting sizes; the rcParams
+    here only cover the standard-width case.
+
+    *args/**kwargs are absorbed so legacy call sites that used to pass
+    base_fontsize / dpi still work — those parameters are now controlled
+    centrally through PLOT_STYLE.
+    """
+    sns.set_theme(
+        style   = PLOT_STYLE["sns_style"],
+        context = PLOT_STYLE["sns_context"],
+    )
     mpl.rcParams.update({
-        'font.family': 'sans-serif',
-        'font.sans-serif': ['Arial', 'DejaVu Sans'],
-        'font.size': base_fontsize,
-        'axes.labelsize': base_fontsize,
-        'axes.titlesize': base_fontsize + 2,
-        'axes.titleweight': 'bold',
-        'legend.fontsize': base_fontsize - 2,
-        'legend.frameon': True,
-        'figure.dpi': dpi,
-        'figure.facecolor': 'white',
-        'axes.spines.top': False,
-        'axes.spines.right': False,
-        'grid.alpha': 0.4,
-        'grid.color': MFA_COLORS['grid'],
-        'lines.linewidth': 2.5,
-        'axes.prop_cycle': mpl.cycler(color=[
-            MFA_COLORS['primary'],    # Black
-            MFA_COLORS['secondary'],  # Medium Red
-            MFA_COLORS['tertiary']    # Dark Blue
-        ])
+        "font.family":        "sans-serif",
+        "font.sans-serif":    [PLOT_STYLE["font_family"], "DejaVu Sans"],
+        "axes.spines.top":    False,
+        "axes.spines.right":  False,
+        "axes.linewidth":     PLOT_STYLE["axes_linewidth"],
+        "xtick.major.width":  PLOT_STYLE["tick_linewidth"],
+        "ytick.major.width":  PLOT_STYLE["tick_linewidth"],
+        "xtick.labelsize":    _fs("tick"),
+        "ytick.labelsize":    _fs("tick"),
+        "axes.labelsize":     _fs("label"),
+        "axes.titlesize":     _fs("title"),
+        "legend.fontsize":    _fs("legend"),
+        "legend.frameon":     False,
+        "figure.facecolor":   MFA_COLORS['background'],
+        "grid.color":         MFA_COLORS['grid'],
+        "grid.alpha":         0.4,
+        "pdf.fonttype":       42,
+        "svg.fonttype":       "none",
     })
 
 def get_time_colormap(n_steps: int) -> List[Tuple[float, float, float, float]]:
-    """Returns a list of colors forming the full Blue -> Red gradient."""
-    # Define the full 9-color gradient from the user's palette
+    """
+    Discrete sample of the blue -> red time gradient. Kept diverging on
+    purpose: blue -> red encodes time direction in kymographs and time-
+    colored trace overlays. No monochrome ramp is equivalent.
+    """
     colors = [
-        MFA_COLORS['dark_blue'], MFA_COLORS['medium_blue'], MFA_COLORS['light_blue'],
-        MFA_COLORS['pale_blue'], MFA_COLORS['light_grey'], MFA_COLORS['pale_red'],
-        MFA_COLORS['light_red'], MFA_COLORS['medium_red'], MFA_COLORS['dark_red']
+        MFA_COLORS['dark_blue'],   MFA_COLORS['medium_blue'], MFA_COLORS['light_blue'],
+        MFA_COLORS['pale_blue'],   MFA_COLORS['light_grey'],  MFA_COLORS['pale_red'],
+        MFA_COLORS['light_red'],   MFA_COLORS['medium_red'],  MFA_COLORS['dark_red'],
     ]
     cmap = mpl.colors.LinearSegmentedColormap.from_list("mfa_full_gradient", colors)
+    if n_steps == 1:
+        return [cmap(0.5)]
     return [cmap(i / (n_steps - 1)) for i in range(n_steps)]
 
 def get_mfa_continuous_cmap() -> mpl.colors.LinearSegmentedColormap:
-    """Returns a continuous matplotlib colormap for Kymographs (Blue->White->Red)."""
-    # Optimized for heatmaps: Dark Blue (Low) -> White (Mid) -> Dark Red (High)
+    """
+    Continuous colormap for kymographs (Black -> Blue -> White -> Red).
+    Same rationale as get_time_colormap: kymographs need direction, not
+    category, so the diverging axis is preserved.
+    """
     nodes = [0.0, 0.2, 0.5, 0.8, 1.0]
     colors = [
-        '#000000', # Black (Background)
+        '#000000',
         MFA_COLORS['dark_blue'],
         MFA_COLORS['light_blue'],
         MFA_COLORS['medium_red'],
-        MFA_COLORS['dark_red']
+        MFA_COLORS['dark_red'],
     ]
     return mpl.colors.LinearSegmentedColormap.from_list("mfa_kymo", list(zip(nodes, colors)))
 
-def save_plot_png(save_path: Union[str, Path], dpi: int = 300) -> None:
-    save_path_png = Path(save_path).with_suffix(".png")
-    save_path_png.parent.mkdir(parents=True, exist_ok=True)
-    plt.savefig(str(save_path_png), dpi=dpi, bbox_inches='tight', format='png')
-    logger.info(f"Plot saved: {save_path_png.name}")
+def save_plot_pdf(save_path: Union[str, Path], dpi: Optional[int] = None) -> None:
+    """
+    Saves the current matplotlib figure as a PDF at the standardized DPI.
+
+    Why PDF instead of PNG:
+        PDFs store drawings as vectors, so they stay perfectly sharp at any
+        print/zoom level — important for thesis figures embedded in LaTeX.
+        dpi still matters for RASTER elements baked into the figure (e.g.
+        scatter markers, imshow images); PLOT_STYLE["dpi_raster"] controls
+        that so it's consistent across every figure.
+
+    Whatever extension is in save_path is replaced with '.pdf'. This keeps
+    existing call sites — which pass '.png' paths — working during the
+    migration.
+    """
+    if dpi is None:
+        dpi = PLOT_STYLE["dpi_raster"]
+    save_path_pdf = Path(save_path).with_suffix(".pdf")
+    save_path_pdf.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(str(save_path_pdf), dpi=dpi, bbox_inches='tight', format='pdf')
+    logger.info(f"Plot saved: {save_path_pdf.name}")
+
+# Backward-compat alias: any legacy code still calling save_plot_png() now
+# transparently writes a PDF. Safe to remove once every call site has been
+# migrated to save_plot_pdf().
+def save_plot_png(save_path: Union[str, Path], dpi: Optional[int] = None) -> None:
+    """DEPRECATED shim during the PNG -> PDF migration.
+    Writes a PDF regardless of the extension in save_path."""
+    save_plot_pdf(save_path, dpi=dpi)
 
 # =============================================================================
 # 3. IMAGE PROCESSING AND DISPLAY UTILITIES
@@ -263,39 +453,47 @@ def generate_dual_masks(image: np.ndarray, pipette_x: int, threshold_prot: int,
     """
     img_8u = normalize_to_8bit(image)
     gray = img_8u if len(img_8u.shape) == 2 else cv2.cvtColor(img_8u, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
     
     img_params = params.get('image_processing', {})
     guv_settings = params.get('guv_settings', {})
+    is_guv = guv_settings.get('enable', False)
+    
+    # FIX: Explicitly abort if called in GUV mode to prevent thresholding the lumen
+    if is_guv:
+        logger.error("generate_dual_masks called in GUV mode! Thresholding is invalid for GUVs. Returning empty masks.")
+        return np.zeros((h, w), dtype=np.uint8), np.zeros((h, w), dtype=np.uint8)
+
     margin_fraction = img_params.get('wall_clip_margin', 0.25)
-    # fill_holes is driven entirely by guv_settings so it stays in one place.
-    fill_holes = (
-        guv_settings.get('enable', False) and
-        guv_settings.get('fill_membrane_holes', True)
-    )
+
+    # fill_membrane_holes is a GUV-specific technique: it fills the hollow
+    # interior of a vesicle membrane ring using convex hulls.  For regular cells,
+    # applying convex hulls replaces the actual (possibly irregular/concave) cell
+    # boundary with a smoothed bounding polygon — exactly what causes the mask to
+    # not follow the cell contour.  Default is False so this never fires unless
+    # the config explicitly sets it, which only makes sense in GUV mode.
+    fill_holes = guv_settings.get('fill_membrane_holes', False)
     
     clahe = cv2.createCLAHE(clipLimit=img_params.get('clahe_clip_limit', 2.0), tileGridSize=(8,8))
     enhanced = clahe.apply(gray)
     blurred = cv2.GaussianBlur(enhanced, tuple(img_params.get('gaussian_kernel_size', (3,3))), 0)
     
-    h, w = gray.shape
     margin = int(h * margin_fraction)
     pip_x = max(0, min(w, int(pipette_x)))
     
-    # 1. Protrusion Mask (Left of pipette, walls clipped)
+    # 1. Protrusion Mask 
     _, bin_prot = cv2.threshold(blurred, threshold_prot, 255, cv2.THRESH_BINARY)
-    
-    # Pass pip_x to allow optional split-convex hull filling before clipping
     mask_prot = _clean_mask_internal(bin_prot, fill_holes, pip_x)
-    
     if margin > 0:
         mask_prot[:margin, :] = 0
         mask_prot[h-margin:, :] = 0
     mask_prot[:, pip_x:] = 0
     
-    # 2. Body Mask (Right of pipette)
+    # 2. Body Mask 
     _, bin_body = cv2.threshold(blurred, threshold_body, 255, cv2.THRESH_BINARY)
     mask_body = _clean_mask_internal(bin_body, fill_holes, pip_x)
     mask_body[:, :pip_x] = 0
+    mask_body = _keep_blob_nearest_to_x(mask_body, pip_x)
 
     return mask_prot, mask_body
 
@@ -379,6 +577,158 @@ def _keep_connected_to_pipette_internal(mask: np.ndarray, pip_x: int, tolerance:
         if (x + w) >= (pip_x - tolerance):
             new_mask[labels == i] = 255
     return new_mask
+
+
+# =============================================================================
+# 3b. SHARED SPATIAL-ZONE UTILITIES
+#
+# These are consumed by both ActinQuantification and UptakeQuantification so
+# the two modules use identical geometric definitions for the "tip" region and
+# for the four-zone split.  Keeping the logic here is the single source of
+# truth; any change to how a zone is defined propagates to every downstream
+# quantification module.
+# =============================================================================
+
+def build_zone_masks(mask_prot: np.ndarray,
+                     mask_body: np.ndarray) -> Dict[str, np.ndarray]:
+    """
+    Split the protrusion and body into four spatial zones based on their
+    x-column extents.
+
+    Protrusion (leftward of the pipette entrance):
+        tip  -> left half (deepest in channel, farthest from entrance)
+        base -> right half (nearest to entrance)
+
+    Body (rightward of the pipette entrance):
+        perinuclear -> near 1/3 of the body (adjacent to entrance)
+        distal      -> far  2/3 of the body (away from entrance)
+
+    Empty inputs return zero-filled masks so downstream mean() calls stay
+    graceful.
+    """
+    # --- Protrusion split at midpoint --------------------------------------
+    prot_cols = np.where(mask_prot.any(axis=0))[0]
+    if prot_cols.size >= 2:
+        tip_x_start = int(prot_cols[0])     # deepest column
+        prot_x_end  = int(prot_cols[-1])    # column nearest entrance
+        midpoint    = (tip_x_start + prot_x_end) // 2
+
+        mask_tip  = mask_prot.copy()
+        mask_tip[:, midpoint + 1:] = 0
+
+        mask_base = mask_prot.copy()
+        mask_base[:, :midpoint + 1] = 0
+    else:
+        mask_tip  = np.zeros_like(mask_prot)
+        mask_base = np.zeros_like(mask_prot)
+
+    # --- Body split at 1/3 -------------------------------------------------
+    body_cols = np.where(mask_body.any(axis=0))[0]
+    if body_cols.size >= 2:
+        body_x_start = int(body_cols[0])
+        body_x_end   = int(body_cols[-1])
+        body_extent  = body_x_end - body_x_start
+        split_x      = body_x_start + max(1, body_extent // 3)
+
+        mask_perinuclear = mask_body.copy()
+        mask_perinuclear[:, split_x + 1:] = 0
+
+        mask_distal = mask_body.copy()
+        mask_distal[:, :split_x + 1] = 0
+    else:
+        mask_perinuclear = np.zeros_like(mask_body)
+        mask_distal      = np.zeros_like(mask_body)
+
+    return {
+        'tip':         mask_tip,
+        'base':        mask_base,
+        'perinuclear': mask_perinuclear,
+        'distal':      mask_distal,
+    }
+
+
+def build_tip_mask(mask_prot: np.ndarray) -> np.ndarray:
+    """
+    Convenience wrapper that returns only the protrusion-tip mask (far half
+    of the protrusion, deepest in channel).  Uses the same midpoint split as
+    build_zone_masks so both are consistent by construction.
+    """
+    prot_cols = np.where(mask_prot.any(axis=0))[0]
+    if prot_cols.size < 2:
+        return np.zeros_like(mask_prot)
+
+    tip_x_start = int(prot_cols[0])
+    prot_x_end  = int(prot_cols[-1])
+    midpoint    = (tip_x_start + prot_x_end) // 2
+
+    mask_tip = mask_prot.copy()
+    mask_tip[:, midpoint + 1:] = 0
+    return mask_tip
+
+
+# =============================================================================
+# 3c. PULSE-FRAME INDEX HELPERS
+#
+# The imaging software counts frames starting at either 0 (files t0000, t0001,
+# ...) or 1 (files t0001, t0002, ...).  The config field `pulse_frame` refers
+# to the filename suffix of the pulsed frame -- e.g. pulse_frame: 10 means
+# file t0010 -- but the analysis pipeline needs a 0-based position within the
+# sorted file list.  The offset between "filename suffix" and "list position"
+# equals the first file's numeric suffix, so we detect it once and reuse.
+# =============================================================================
+
+import re as _re  # local alias to avoid re-importing at module top
+
+
+def extract_frame_number_from_filename(filename) -> Optional[int]:
+    """
+    Parse the numeric suffix from a frame filename.
+
+    Recognizes '_t123' (preferred) and, as a fallback, trailing digits before
+    the '.tif' / '.tiff' extension.  Returns None if no number can be parsed.
+    """
+    name = str(filename)
+    # Preferred pattern: '_t' followed by digits
+    m = _re.search(r'_t(\d+)', name)
+    if m:
+        return int(m.group(1))
+    # Fallback: trailing digits before .tif / .tiff
+    m = _re.search(r'(\d+)\.(tif|tiff)$', name, _re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def get_first_frame_number(file_list) -> int:
+    """
+    Return the numeric suffix of the first file in a sorted file list.
+    Defaults to 1 (the historical assumption in this codebase) if the number
+    can't be parsed, since t0001-start is the more common Zeiss convention.
+    """
+    if not file_list:
+        return 1
+    n = extract_frame_number_from_filename(file_list[0])
+    return n if n is not None else 1
+
+
+def pulse_frame_to_index(config_pulse_frame, first_frame_number: int = 1) -> int:
+    """
+    Convert the config's `pulse_frame` (which matches the filename suffix
+    of the pulsed frame) into a 0-based array position within the sorted
+    file list.
+
+    Example:
+        Files start at t0000: first_frame_number = 0
+            pulse_frame = 10 -> file t0010 -> position 10
+        Files start at t0001: first_frame_number = 1
+            pulse_frame = 10 -> file t0010 -> position 9
+
+    General rule: position = pulse_frame - first_frame_number.
+    Clamped to >= 0 for safety.
+    """
+    if config_pulse_frame is None:
+        return 0
+    return max(0, int(config_pulse_frame) - int(first_frame_number))
 
 # =============================================================================
 # 4. INTERACTIVE WINDOW UTILITIES

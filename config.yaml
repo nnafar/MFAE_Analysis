@@ -13,21 +13,22 @@
 paths:
   # Folder containing your raw image sequence (.tif/.tiff)
 
-<<<<<<< HEAD
-  data_folder: "D:\\A_Data\\C_MFAE\\Experiments_2026\\11.2.2026_MFA Experiment_OnlyAspiration\\B_rawdatatiff\\Experiment1"
-=======
-  data_folder: "M:\\tnw\\bn\\gk\\NN\\2_Data-Analysis\\MFAE\\260128_Experiment5-100V-5ms-frame10"
->>>>>>> b8ea4520d0ec9cff788da290eccd79a59fe94e75
+  data_folder: "D:\A_Data\C_MFAE\Experiments_2026\11.2.2026_MFA Experiment_OnlyAspiration\B_rawdatatiff\Experiment1"
 
   # Name for this analysis run. New output folders will be created with this name.
   # For bulk analysis name the output folder as:
   # Electroporated: YYMMDD_ExperimentID-XXXXPa-XXXV-Xms-frameXX [replace X with an integer]
   # Aspirated Only: YYMMDD_ExperimentID-XXXXPa-0V-0ms-frame0
-<<<<<<< HEAD
   experiment_id: "261126_Experiment1MFAOnlyAspiration-1100Pa-0V-0ms-frame0"
 =======
-  experiment_id: "260128_Experiment5-1100Pa-100V-5ms-frame10"
->>>>>>> b8ea4520d0ec9cff788da290eccd79a59fe94e75
+  data_folder: 'M:\tnw\bn\gk\NN\2_Data-Analysis\MFAE\260128_MDAMB231_WT_Device1_Experiment3-1100Pa-100V-5ms-frame10'
+
+  # Name for this analysis run. New output folders will be created with this name.
+  # For bulk analysis name the output folder as:
+  # Electroporated: YYMMDD_CellType_Condition_DeviceNumber_ExperimentID-XXXXPa-XXXV-Xms-frameXX [replace X with an integer]
+  # Aspirated Only: YYMMDD_CellType_Condition_DeviceNumber_ExperimentID-XXXXPa-0V-0ms-frame0
+  experiment_id: "260128_MDAMB231_WT_Device1_Experiment3-1100Pa-100V-5ms-frame10"
+>>>>>>> 19307641b004f45a34a02d687f888f6b5fe38ad5
 
 # ===================================================================
 # --- 2. MICROSCOPE & EXPERIMENT SETUP ---
@@ -35,11 +36,10 @@ paths:
 # These MUST match your physical equipment settings.
 experiment_parameters:
   # Microscope Resolution: How many microns is one pixel? (Check your objective lens specs).
-<<<<<<< HEAD
   scale_factor: 0.079      # [µm/pixel] (60x = 0.629, 40x = 0.158, 20x = 0.079)
 =======
-  scale_factor: 0.629      # [µm/pixel] (60x = 0.629, 40x = 0.158)
->>>>>>> b8ea4520d0ec9cff788da290eccd79a59fe94e75
+  scale_factor: 0.315      # [µm/pixel] (10x = 0.629, 20x = 0.315, 40x = 0.158)
+>>>>>>> 19307641b004f45a34a02d687f888f6b5fe38ad5
   
   # The pressure difference driving the cell into the pipette.
   # Calculated as [P_inlet - P_waste-outlet] * 0.55; the multiplication factor is based on Jessy's comsol sim
@@ -60,27 +60,28 @@ experiment_parameters:
 # the midpoint of the video. Enable this section when imaging GUVs.
 
 guv_settings:
-  enable: False                   # Master switch. Set True for GUV experiments.
-
-  # GUVs produce a hollow ring after thresholding; the dark interior is NOT
-  # filled by standard morphological operations. This option fills it using a
-  # flood-fill from the image border, which reliably captures even patchy rings.
-  fill_membrane_holes: True
+  # Master switch. Set True for GUV experiments.
+  enable: False
 
   # Which frame to display during the threshold-selection step.
   # For GUVs, use an early frame (e.g. 2) where the membrane is still intact
   # and spherical. The middle-of-video default used for cells often catches a
   # partially-entered or ruptured GUV, making thresholding unreliable.
-  selection_frame_index: 5
+  selection_frame_index: 1
 
-  # Closing kernel size used to merge the broken membrane ring fragments into one
-  # connected blob before convex-hull filling. Units are pixels (odd numbers only;
-  # the code auto-corrects even values).
-  # Rule of thumb: set to roughly half the gap width between arc fragments visible
-  # after thresholding.
-  #   Small / dim GUV, narrow gaps  → 8–12
-  #   Large / bright GUV, wide gaps → 15–25
-  guv_close_kernel_px: 8
+  # Controls the sensitivity of the auto-Canny edge detector used for GUV
+  # segmentation. Canny thresholds are derived from the median pixel intensity
+  # of each frame: low = (1 - sigma) * median, high = (1 + sigma) * median.
+  # This means you never need to set absolute threshold values -- the detector
+  # adapts to your illumination automatically.
+  #
+  # Tuning guide:
+  #   0.2 - 0.3  ->  Only the strongest, sharpest membrane edges detected.
+  #                  Use if you are getting false edges from debris or background.
+  #   0.4        ->  Default. Works well for most GUV labelling protocols.
+  #   0.5 - 0.6  ->  Picks up fainter membrane arcs.
+  #                  Use if the GUV membrane is dim or the mask has gaps.
+  canny_sigma: 0.4
 
 # ===================================================================
 # --- 4. PHYSICS MODEL ---
@@ -118,15 +119,53 @@ rupture_detection:
   rupture_window_width_px: 5         # Width of the monitoring box [pixels]
   
   # --- TIMING & CELL PRESENCE ---
-  entry_protrusion_threshold_um: 0.5  # Protrusion length marking cell entry (replaces entry_velocity_threshold_px)
+  entry_protrusion_threshold_um: 5.0  # Protrusion length marking cell entry
   exit_protrusion_threshold_um: 0.5   # Absolute length indicating the cell left the trap
-  exit_drop_ratio: 0.15               # Fractional drop (85% of its length) from previous frame indicating cell slip
-  cusum_settling_buffer: 0            # [Was 3] Start immediately after entry
+  exit_drop_ratio: 0.05               # Fractional drop (95% of its length) from previous frame indicating cell slip
+  exit_sustained_frames: 3            # Number of consecutive frames the length must remain dropped
+  cusum_settling_buffer: 3            # Start immediately after entry once physics are gated
   min_cusum_baseline_frames: 5        # Keep at 5 for good statistics
-  cusum_baseline_lag: 2               # [Was 3] 2 frames is enough to skip the ramp
+  cusum_baseline_lag: 2               # 2 frames is enough to skip the ramp
 
-  # Pre-entry DOA scan
-  pre_entry_scan_frames: 10
+  # --- DYNAMIC DOA VERIFICATION ---
+  # Identifies cells that enter the trap already dead or ruptured.
+  # The pipeline runs two independent pattern checks — both are described below.
+
+  # Pattern B (original): Cell enters but fails to displace fluid AND has poor morphology.
+  doa_retention_ratio: 0.80           # Post-entry signal must stay at >= 80% of empty trap baseline
+  doa_solidity_threshold: 0.85        # Structural marker: cell must lack smooth boundaries (Solidity < 0.85)
+
+  # Pattern A: Post-Entry Haze Collapse.
+  # Catches the case where the monitoring window was already bright at entry
+  # (dead/leaky cell upstream), then the signal DROPPED after the cell entered.
+  # This is the opposite of a rupture signal (Trap 1 is the canonical example).
+  # It fires even when entry_idx = 0, covering cases the original check misses.
+  #
+  # Trigger conditions (both must be true):
+  #   1. Entry haze was unusually bright:
+  #      early_mean > noise_floor * doa_elevated_entry_factor
+  #   2. Signal then collapsed in the next 3-10 frames:
+  #      later_mean < early_mean * doa_haze_collapse_ratio
+  #
+  # Tuning guide:
+  #   doa_elevated_entry_factor — raise (e.g. 8.0) if clean channels occasionally
+  #     have entry spikes that falsely look bright. Lower (e.g. 4.0) for dimmer imaging.
+  #   doa_haze_collapse_ratio — raise toward 0.6 if the collapse is partial;
+  #     lower toward 0.25 if you want only strong collapses to trigger.
+  doa_elevated_entry_factor: 6.0      # Entry haze must exceed noise_floor * this factor
+  doa_haze_collapse_ratio: 0.4        # Later haze must drop below this fraction of entry haze
+
+  # Pattern B Variant: Pre-Contaminated Channel.
+  # When the entire pre-entry baseline is elevated (contamination upstream),
+  # and the signal then drops once the cell properly seals the pipette entrance.
+  # Requires at least one pre-entry frame; acts as a complement to Pattern A.
+  #
+  # Tuning guide:
+  #   doa_elevated_baseline_factor — same logic as doa_elevated_entry_factor above.
+  #   doa_channel_drop_ratio — raise toward 0.8 if cells produce only a modest
+  #     drop on entry. Lower toward 0.4 for channels with strong contamination signal.
+  doa_elevated_baseline_factor: 6.0   # Empty baseline must exceed noise_floor * this factor
+  doa_channel_drop_ratio: 0.6         # Entry signal must be below this fraction of the elevated baseline
 
   # --- ALGORITHM TUNING (MULTI-MODE) ---
   
@@ -157,6 +196,43 @@ rupture_detection:
   anchored_abs_threshold: 3.0       # [Was 1] (require 3 a.u. absolute rise too)
   anchored_scan_window: 7           # [Was 5] (require the rise to be sustained over more frames)
 
+  # --- LENGTH-DROP VETO ---
+  # A true membrane rupture causes volume loss, so protrusion length must DROP
+  # at or after the rupture candidate frame. Gradual dye uptake (successful
+  # electroporation) keeps the cell intact, so length stays flat or grows.
+  # This veto removes candidates that don't show the expected length signature,
+  # eliminating false positives from slow dye accumulation (Traps 2 and 4).
+  #
+  # DOA candidates are always exempted from this veto — their classification
+  # is structural, not based on acute length change.
+  #
+  # Tuning guide:
+  #   enable_length_veto — set False only if you need to debug veto behaviour
+  #     or are running an experiment where length data is unreliable.
+  #   length_veto_window — increase (e.g. 15) if frame-to-frame length noise
+  #     is high (smoothing is off). Decrease (e.g. 5) if ruptures are fast.
+  #   rupture_length_drop_ratio — the post/pre length ratio below which an
+  #     event is considered a genuine rupture. 0.90 means the protrusion must
+  #     be at least 10% shorter after the event. Raise toward 0.95 if you are
+  #     missing slow retractions; lower toward 0.85 for stricter filtering.
+  enable_length_veto: True
+  length_veto_window: 10             # Frames each side of candidate to average
+  rupture_length_drop_ratio: 0.90    # post/pre ratio threshold; below this = real rupture
+
+  # Haze-bypass exception: if the haze jump at the candidate frame is large enough
+  # on its own, the length-drop veto is skipped. This handles cases where aspiration
+  # pressure keeps the protrusion extended even after genuine rupture (Trap 7 pattern).
+  # Both thresholds must be satisfied simultaneously to prevent noisy small jumps from
+  # exploiting this bypass.
+  #
+  # Tuning guide:
+  #   veto_bypass_fold_threshold — lower toward 1.5 if genuine ruptures have modest
+  #     haze jumps. Raising toward 2.5 makes the bypass harder to trigger.
+  #   veto_bypass_abs_threshold  — raise if background noise produces fold-ratio hits
+  #     on very dim channels (the absolute check filters those out).
+  veto_bypass_fold_threshold: 2.0    # Haze must at least double (post/pre >= 2.0)
+  veto_bypass_abs_threshold: 5.0     # And rise by at least 5 a.u. in absolute terms
+
   # --- PULSE CONTEXT DETECTION (Electroporation Ruptures) ---
   #    Compares intensity in a window before vs. after the known pulse frame.
   #    Only activates when dye_uptake_parameters.enable is True.
@@ -181,7 +257,7 @@ rupture_detection:
 
   # --- DATA CLEANING & SAFETY NETS ---
   exclude_early_fraction: 0.03  
-  absolute_intensity_threshold: 5   # [Was 8] Catch cells already ruptured at entry
+  absolute_intensity_threshold: 8   # [Was 8] Catch cells already ruptured at entry
   max_baseline_sigma: 1.0           # Prevent entry noise from blinding the detector
 
   # Outlier Removal
@@ -209,7 +285,7 @@ workflow_settings:
   n_workers: 3    
   
   # Memory: How many frames to keep in RAM (lowering this saves memory but slows processing).               
-  max_cache_size: 50
+  max_cache_size: 25
   
   # Auto-Detection: How far apart are your traps? (1.5 = 1.5x the height of a trap).
   trap_spacing_factor: 1.50
@@ -227,18 +303,14 @@ workflow_settings:
   
   # Setup Screen: Which part of the video to show during setup? (0.5 = Middle of video).
   # This is ignored when guv_settings.enable is True (guv_settings.selection_frame_index is used instead).
-  selection_frame_fraction: 0.5
+  selection_frame_fraction: 0.3
 
 # ===================================================================
 # --- 7. DYE UPTAKE ANALYSIS (ELECTROPORATION) ---
 # ===================================================================
 dye_uptake_parameters:
   enable: True
-<<<<<<< HEAD
   has_pulse: False                   # Set to False for control experiments without electroporation.
-=======
-  has_pulse: True                   # Set to False for control experiments without electroporation.
->>>>>>> b8ea4520d0ec9cff788da290eccd79a59fe94e75
   
   # File Naming: Strings used to identify which image is which channel.
   membrane_channel_pattern: "EGFP"    # e.g., Membrane label
@@ -253,13 +325,8 @@ dye_uptake_parameters:
 # ===================================================================
 actin_parameters:
   enable: True                      # Set to True to enable, False to skip
-<<<<<<< HEAD
   channel_pattern: "EGFP"           # Substring to identify actin images
   cortex_thickness_px: 3            # shell depth; 3 px ≈ 1.9 µm (60 x)
-=======
-  channel_pattern: "C1"             # Substring to identify actin images
-  cortex_thickness_px: 3            # shell depth; 3 px ≈ 1.9 µm
->>>>>>> b8ea4520d0ec9cff788da290eccd79a59fe94e75
   cortex_cv_threshold: 0.4          # low = cortex, high = patches
   pre_pulse_window_frames: 5        # frames before pulse for remodelling score
   post_pulse_window_frames: 10      # frames after pulse for remodelling score
@@ -273,12 +340,25 @@ image_processing:
   min_area_threshold: 100          # Minimum cell area to track [pixels²]
   small_object_threshold: 50       # Remove objects smaller than this [pixels²]
   wall_clip_margin: 0.25           # Ignore top/bottom 75% of the ROI.
-  clahe_clip_limit: 2.0            # Contrast enhancement strength.
-  clahe_tile_grid_size: [8, 8]     # Grid size for contrast adjustment.
-  canny_low_threshold: 50          # Edge detection sensitivity (Lower limit).
-  canny_high_threshold: 150        # Edge detection sensitivity (Upper limit).
-  gaussian_kernel_size: [3, 3]     # Blur amount to reduce noise before detection.
+  clahe_clip_limit: 3.0            # [Was 1] Contrast enhancement strength.
+  clahe_tile_grid_size: [16, 16]   # [8, 8] Grid size for contrast adjustment.
+  gaussian_kernel_size: [5, 5]     # [Was 3,3] Blur amount to reduce noise before detection.
   # fill_membrane_holes has moved to the guv_settings section above.
+
+  # Passing-cell rejection: body blobs whose centroid is further than this many
+  # pixels from the pipette entrance are treated as passing cells and ignored.
+  # Increase if your trapped cells sit unusually far into the pocket (large cells).
+  # Decrease if passing-cell contamination still appears in the mask.
+  max_body_centroid_dist_px: 20
+
+  # Threshold preview CLAHE:
+  # The pipeline always applies CLAHE before thresholding internally. When this
+  # flag is True (recommended), the interactive histogram shown during manual
+  # threshold selection is also computed on the CLAHE-enhanced image, so what
+  # you see matches what the algorithm actually processes. This fixes a mismatch
+  # that made threshold tuning unreliable for dim or unevenly-lit cells.
+  # Set to False only if you want to see the raw signal for comparison.
+  threshold_preview_clahe: true
 
 kymograph_parameters:
   default_kymograph_width_px: 100  # Width of the generated space-time image.

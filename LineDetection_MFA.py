@@ -95,11 +95,18 @@ class LineDetectionMFA:
             'signal': 'stop',               # Flow control signal (confirm/restart/stop)
             'protrusion_lengths_px': [],    # Raw length data in pixels
             'protrusion_lengths_um': [],    # Converted length in microns
-            'protrusion_area_um2': [],      # Protrusion Area
-            'body_area_um2': [],            # Body Area
-            'total_area_um2': [],           # Total cell area
+            'protrusion_area_um2': [],      # Protrusion Area  (count_px × sf²)
+            'body_area_um2': [],            # Body Area        (count_px × sf²)
+            'total_area_um2': [],           # Total cell area  (count_px × sf²)
+            'linear_size_prot_um': [],      # sqrt(count_px) × sf  [μm]
+            'linear_size_body_um': [],      # sqrt(count_px) × sf  [μm]
+            'linear_size_total_um': [],     # sqrt(count_px) × sf  [μm]
+            'volume_prot_um3': [],          # (count_px × sf²)^1.5  [μm³]
+            'volume_body_um3': [],          # (count_px × sf²)^1.5  [μm³]
+            'volume_total_um3': [],         # (count_px × sf²)^1.5  [μm³]
             'body_solidity': [],            # Cell body solidity
             'entry_frame_index': None,      # Cell enters trap
+            'entry_confirmed': True,        # False when protrusion never sustained a valid window
             'exit_frame_index': None,       # Cell Exit Handling
             # Rupture Detection
             'downstream_intensities': [],   # Brightness values inside the pipette (for rupture)'
@@ -140,12 +147,40 @@ class LineDetectionMFA:
         """
         Runs detection without user intervention (Batch Mode).
         Automatically calculates thresholds using Otsu's method on the middle frame.
+        In GUV mode, thresholds are not used; the early selection frame is used instead
+        of the middle frame to ensure the membrane is still intact for pipette-x lookup.
         """
         if not self.roi_images or all(frame is None for frame in self.roi_images):
             self.results['signal'] = 'stop'
             return self.results
 
-        # 1. Select Reference Frame (Middle of sequence is usually best)
+        # --- GUV mode: bypass Otsu entirely and use the configured early frame ---
+        # The middle frame (used for cells) often shows a partially entered or
+        # ruptured GUV, making it useless as a reference. Edge-based segmentation
+        # in _segment_guv_* ignores thresholds, so we store 0 as neutral placeholders.
+        guv_settings_cfg = self.params.get('guv_settings', {})
+        is_guv = guv_settings_cfg.get('enable', False)
+
+        if is_guv:
+            sel_idx = int(guv_settings_cfg.get('selection_frame_index', 1))
+            sel_idx = max(0, min(sel_idx, len(self.roi_images) - 1))
+            ref_image = self.roi_images[sel_idx]
+            if ref_image is None:
+                ref_image = next((f for f in self.roi_images if f is not None), None)
+            if ref_image is None:
+                self.results['signal'] = 'stop'
+                return self.results
+
+            pipette_x = self.pipette_coords[0]
+            pipette_x = max(1, min(ref_image.shape[1] - 1, pipette_x))
+
+            # Neutral placeholder thresholds — not used by GUV segmentation paths.
+            self.results['threshold_prot'] = 0
+            self.results['threshold_body'] = 0
+            logger.debug(f"GUV auto mode: using frame {sel_idx} as reference, thresholds bypassed.")
+            return self.run_detection_with_parameters(pipette_x, 0, threshold_body=0)
+
+        # 1. Select Reference Frame (Middle of sequence is usually best for cells)
         mid_idx = len(self.roi_images) // 2
         ref_image = self.roi_images[mid_idx] if self.roi_images[mid_idx] is not None else self.roi_images[0]
         
@@ -173,8 +208,7 @@ class LineDetectionMFA:
             
         logger.debug(f"Auto-calculated thresholds: Prot={threshold_prot}, Body={threshold_body}")
         
-        self.results['threshold_body'] = threshold_body
-        return self.run_detection_with_parameters(pipette_x, threshold_prot)
+        return self.run_detection_with_parameters(pipette_x, threshold_prot, threshold_body=threshold_body)
 
     def run_detection(self) -> Dict[str, Any]:
         """
@@ -207,24 +241,42 @@ class LineDetectionMFA:
             return self.results
         self.results['pipette_start_x_used'] = pipette_start_x
 
-        # --- Step 2: User sets Protrusion Threshold (Standard Mode) ---
-        # Focus on the protrusion area (clipped walls)
-        logger.info("Step 2: Protrusion Threshold (Wall Clipping Active)")
-        signal, thr_prot = self._interactive_threshold_selection(test_image, pipette_start_x, clip_walls=True)
-        if signal in ('restart', 'stop'):
-            self.results['signal'] = signal
-            return self.results
-        self.results['threshold_prot'] = thr_prot
-        
-        # --- Step 3: Cell Body Threshold  ---
-        # Separate threshold for the body (Full ROI Height)
-        logger.info("Step 3: Cell Body Threshold (Full ROI Height)")
-        signal, thr_body = self._interactive_threshold_selection(test_image, pipette_start_x, clip_walls=False)
-        if signal in ('restart', 'stop'):
-            self.results['signal'] = signal
-            return self.results
-            self.results['threshold_body'] = thr_body        
-            
+        # --- Steps 2 & 3: Threshold / Canny Sigma Selection ---
+        # GUV mode uses edge-gradient segmentation — a threshold slider is
+        # meaningless. Instead, show a live Canny preview so the user can
+        # verify sigma and confirm before batch processing begins.
+        guv_settings_cfg = self.params.get('guv_settings', {})
+        is_guv = guv_settings_cfg.get('enable', False)
+
+        if is_guv:
+            logger.info("Step 2: GUV Canny Preview (edge sensitivity)")
+            signal, confirmed_sigma = self._interactive_canny_preview(test_image, pipette_start_x)
+            if signal in ('restart', 'stop'):
+                self.results['signal'] = signal
+                return self.results
+            # Write the confirmed sigma back into params so _segment_guv_*
+            # methods pick it up for every frame during batch processing.
+            self.params.setdefault('guv_settings', {})['canny_sigma'] = confirmed_sigma
+            # Threshold values are not used in GUV mode; set neutral placeholders
+            # so downstream code that reads these keys does not crash.
+            self.results['threshold_prot'] = 0
+            self.results['threshold_body'] = 0
+            thr_prot = 0
+        else:
+            # Standard cell mode: two separate threshold steps
+            logger.info("Step 2: Protrusion Threshold (Wall Clipping Active)")
+            signal, thr_prot = self._interactive_threshold_selection(test_image, pipette_start_x, clip_walls=True)
+            if signal in ('restart', 'stop'):
+                self.results['signal'] = signal
+                return self.results
+            self.results['threshold_prot'] = thr_prot
+
+            logger.info("Step 3: Cell Body Threshold (Full ROI Height)")
+            signal, thr_body = self._interactive_threshold_selection(test_image, pipette_start_x, clip_walls=False)
+            if signal in ('restart', 'stop'):
+                self.results['signal'] = signal
+                return self.results
+            self.results['threshold_body'] = thr_body
         # --- Step 4: Automated Processing (Protrusion Detection) ---
         # We only process length using the protrusion threshold here
         self._process_all_frames(pipette_start_x, thr_prot)
@@ -236,14 +288,28 @@ class LineDetectionMFA:
         
         return self.results
 
-    def run_detection_with_parameters(self, pipette_start_x: int, threshold_prot: int) -> Dict[str, Any]:
+    def run_detection_with_parameters(self, pipette_start_x: int, threshold_prot: int, threshold_body: Optional[int] = None) -> Dict[str, Any]:
         """
         Batch Mode. Runs processing without UI using provided params.
-        NOTE: This only runs the length detection using threshold_prot.
+
+        Parameters
+        ----------
+        pipette_start_x : int
+            X-coordinate of the pipette entrance (zero-point for length calculations).
+        threshold_prot : int
+            Intensity threshold for the protrusion region (left of pipette entrance).
+        threshold_body : int, optional
+            Intensity threshold for the cell body region (right of pipette entrance).
+            When None, falls back to threshold_prot so batch processing matches
+            what the interactive two-step setup would have produced.
+            Always 0 in GUV mode (edge-based segmentation ignores this value).
         """
         self.results['pipette_start_x_used'] = pipette_start_x
         self.results['threshold_prot'] = threshold_prot
-        # threshold_body is not used for length detection, so we ignore it here.
+        # Store the body threshold explicitly so _process_all_frames can read it
+        # via self.results['threshold_body'].  Using 'or' here would misfire when
+        # the caller legitimately passes 0 (GUV mode), so we check for None directly.
+        self.results['threshold_body'] = threshold_body if threshold_body is not None else threshold_prot
         
         self._process_all_frames(pipette_start_x, threshold_prot)
         self._generate_comprehensive_results()
@@ -317,6 +383,174 @@ class LineDetectionMFA:
         cv2.destroyAllWindows()
         return 'stop', None
 
+    def _interactive_canny_preview(self, test_image: np.ndarray, pipette_start_x: int) -> Tuple[str, float]:
+        """
+        GUV-only interactive step: shows a live preview of the edge-based mask
+        so the user can tune canny_sigma before batch processing.
+
+        Layout (same two-panel structure as threshold selection):
+          Left panel  — image with the combined GUV mask (protrusion + body)
+                        overlaid in cyan, plus the pipette line in white.
+          Right panel — a sigma scale bar (0.05 → 1.0) with a draggable marker,
+                        plus the computed low/high Canny values derived from the
+                        current frame's median intensity.
+
+        Controls:
+          Mouse drag on right panel  — adjust sigma continuously
+          W / S                      — +/- 0.05
+          D / A                      — +/- 0.01
+          ENTER                      — confirm and return sigma
+          R                          — restart (re-run pipette positioning)
+          ESC                        — stop
+        """
+        window_name = "GUV Edge Preview (Canny Sigma)"
+        utils.create_centered_window(window_name, self.window_width, self.window_height)
+
+        img_panel_w  = int(self.window_width * 0.55)
+        ctrl_panel_w = int(self.window_width - img_panel_w)
+
+        # Compute the per-image median once so the displayed low/high values
+        # are accurate representations of what the detector will use.
+        img_8bit = utils.normalize_to_8bit(test_image)
+        gray = img_8bit if len(img_8bit.shape) == 2 else cv2.cvtColor(img_8bit, cv2.COLOR_BGR2GRAY)
+        blurred_prev = cv2.GaussianBlur(gray, (5, 5), 1.0)
+        h_img, w_img = blurred_prev.shape
+        margin = int(h_img * self.wall_clip_margin)
+
+        # Use the body region (right of pipette) for median since that is where
+        # most of the GUV signal sits.
+        body_crop = blurred_prev[:, pipette_start_x:]
+        roi_px    = body_crop[margin:h_img - margin, :]
+        valid_px  = roi_px[roi_px > 0]
+        median_val = float(np.median(valid_px)) if valid_px.size > 0 else 64.0
+
+        # Starting sigma: read from config if available, else 0.4
+        initial_sigma = float(self.params.get('guv_settings', {}).get('canny_sigma', 0.4))
+        initial_sigma = max(0.05, min(1.0, initial_sigma))
+
+        SIGMA_MIN = 0.05
+        SIGMA_MAX = 1.0
+
+        state = {'sigma': initial_sigma, 'dragging': False}
+
+        def sigma_mouse_callback(event, x, y, flags, param):
+            bar_x_start = img_panel_w
+            bar_w = ctrl_panel_w
+
+            def update_sigma_from_mouse(mouse_x):
+                rel_x = max(0, mouse_x - bar_x_start)
+                frac  = rel_x / bar_w
+                raw   = SIGMA_MIN + frac * (SIGMA_MAX - SIGMA_MIN)
+                # Snap to nearest 0.01
+                param['sigma'] = round(max(SIGMA_MIN, min(SIGMA_MAX, raw)), 2)
+
+            if event == cv2.EVENT_LBUTTONDOWN:
+                if x >= bar_x_start:
+                    param['dragging'] = True
+                    update_sigma_from_mouse(x)
+            elif event == cv2.EVENT_MOUSEMOVE:
+                if param['dragging']:
+                    update_sigma_from_mouse(x)
+            elif event == cv2.EVENT_LBUTTONUP:
+                param['dragging'] = False
+
+        cv2.setMouseCallback(window_name, sigma_mouse_callback, state)
+
+        while True:
+            sigma = state['sigma']
+
+            # ── Generate live mask ────────────────────────────────────────
+            # Temporarily override the sigma in params so the edge methods
+            # use exactly what is shown on screen.
+            self.params.setdefault('guv_settings', {})['canny_sigma'] = sigma
+            mask_body = self._segment_guv_body_by_edges(test_image, pipette_start_x)
+            mask_prot = self._segment_guv_protrusion_by_edges(test_image, pipette_start_x)
+            combined_mask = cv2.bitwise_or(mask_prot, mask_body)
+
+            # ── Left panel: image + mask overlay ─────────────────────────
+            display_img = self._create_overlay_panel(
+                test_image, combined_mask, pipette_start_x,
+                clip_walls=False,           # show full frame
+                width=img_panel_w, height=self.window_height
+            )
+
+            # ── Right panel: sigma scale bar ──────────────────────────────
+            ctrl = np.zeros((self.window_height, ctrl_panel_w, 3), dtype=np.uint8)
+
+            guide_color = utils.get_ui_color('guide')
+            mask_color  = utils.get_ui_color('mask')
+
+            # Scale bar geometry
+            bar_top    = int(self.window_height * 0.15)
+            bar_bottom = int(self.window_height * 0.85)
+            bar_left   = int(ctrl_panel_w * 0.1)
+            bar_right  = int(ctrl_panel_w * 0.9)
+            bar_h      = bar_bottom - bar_top
+
+            # Background track
+            cv2.rectangle(ctrl, (bar_left, bar_top), (bar_right, bar_bottom), (60, 60, 60), -1)
+
+            # Filled region up to current sigma
+            frac   = (sigma - SIGMA_MIN) / (SIGMA_MAX - SIGMA_MIN)
+            fill_x = bar_left + int(frac * (bar_right - bar_left))
+            cv2.rectangle(ctrl, (bar_left, bar_top), (fill_x, bar_bottom), (50, 100, 50), -1)
+
+            # Marker line
+            cv2.line(ctrl, (fill_x, bar_top - 10), (fill_x, bar_bottom + 10), guide_color, 3)
+
+            # Tick marks at 0.2 intervals
+            for tick_val in [0.2, 0.4, 0.6, 0.8, 1.0]:
+                tick_frac = (tick_val - SIGMA_MIN) / (SIGMA_MAX - SIGMA_MIN)
+                tick_x = bar_left + int(tick_frac * (bar_right - bar_left))
+                cv2.line(ctrl, (tick_x, bar_bottom), (tick_x, bar_bottom + 8), (150, 150, 150), 1)
+                cv2.putText(ctrl, f"{tick_val:.1f}", (tick_x - 10, bar_bottom + 22),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (150, 150, 150), 1)
+
+            # Labels
+            cv2.putText(ctrl, "Canny Sigma", (bar_left, bar_top - 22),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
+
+            # Current sigma value (large)
+            utils.draw_ui_text(ctrl, f"sigma = {sigma:.2f}", (bar_left, bar_top - 50),
+                                scale=0.7, color=guide_color)
+
+            # Derived low/high thresholds
+            canny_low  = max(5,   int((1.0 - sigma) * median_val))
+            canny_high = min(255, int((1.0 + sigma) * median_val))
+            cv2.putText(ctrl, f"low={canny_low}  high={canny_high}  (median={int(median_val)})",
+                        (bar_left, bar_bottom + 45),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (160, 160, 160), 1)
+
+            # ── Combine and display ───────────────────────────────────────
+            combined_display = np.hstack((display_img, ctrl))
+
+            utils.add_text_overlay(combined_display, [
+                f"Canny sigma: {sigma:.2f}",
+                "Mouse: Drag bar to adjust",
+                "W/S: +/- 0.05 | A/D: +/- 0.01",
+                "ENTER: Confirm | R: Restart | ESC: Stop"
+            ])
+            cv2.imshow(window_name, combined_display)
+
+            key = cv2.waitKey(30) & 0xFF
+            if key == 13:    # ENTER
+                cv2.destroyAllWindows()
+                return 'confirm', sigma
+            if key == 27:    # ESC
+                cv2.destroyAllWindows()
+                return 'stop', sigma
+            if key in (ord('r'), ord('R')):
+                cv2.destroyAllWindows()
+                return 'restart', sigma
+            if key in (ord('w'), ord('W')):
+                state['sigma'] = round(min(SIGMA_MAX, sigma + 0.05), 2)
+            elif key in (ord('s'), ord('S')):
+                state['sigma'] = round(max(SIGMA_MIN, sigma - 0.05), 2)
+            elif key in (ord('d'), ord('D')):
+                state['sigma'] = round(min(SIGMA_MAX, sigma + 0.01), 2)
+            elif key in (ord('a'), ord('A')):
+                state['sigma'] = round(max(SIGMA_MIN, sigma - 0.01), 2)
+
     def _interactive_threshold_selection(self, test_image: np.ndarray, pipette_start_x: int, clip_walls: bool) -> Tuple[str, Optional[int]]:
         """
         Opens a GUI window. User adjusts a threshold to separate Cell from Background.
@@ -324,6 +558,24 @@ class LineDetectionMFA:
         Includes mouse interaction for dragging the threshold line.
         """
         test_image_8bit = utils.normalize_to_8bit(test_image)
+
+        # --- Align preview with pipeline processing ---
+        # _segment_mask always applies CLAHE before thresholding. Without this
+        # block, the histogram shown here is computed from the raw 8-bit image,
+        # so the threshold the user picks is calibrated against signal that the
+        # pipeline never actually sees. Applying the same CLAHE here fixes that
+        # mismatch and makes the histogram a true representation of what gets
+        # thresholded — especially helpful for dim or unevenly-lit cells where
+        # the raw histogram has a wide, flat cell peak that gives Otsu a poor
+        # starting guess.
+        image_params = self.params.get('image_processing', {})
+        if image_params.get('threshold_preview_clahe', True):
+            _clahe_preview = cv2.createCLAHE(
+                clipLimit=image_params.get('clahe_clip_limit', 2.0),
+                tileGridSize=tuple(image_params.get('clahe_tile_grid_size', (8, 8)))
+            )
+            test_image_8bit = _clahe_preview.apply(test_image_8bit)
+
         h, w = test_image_8bit.shape[:2]
         
         # 1. Determine ROI for statistics/histogram based on mode
@@ -510,18 +762,41 @@ class LineDetectionMFA:
 
     def _segment_mask(self, image: np.ndarray, threshold: int, clip_walls: bool = True, limit_x_max: Optional[int] = None) -> np.ndarray:
         """
-        Creates a binary mask based on the provided threshold and geometry settings.
-        
-        Args:
-            image: Raw image.
-            threshold: Binary threshold value.
-            clip_walls: If True, blacks out top/bottom margins (Standard for protrusion).
-            limit_x_max: If provided, blacks out everything to the right of this X.
+        Creates a binary mask using the user-defined threshold.
+        Applies specific cleaning logic based on GUV vs Cell mode.
+
+        In GUV mode, thresholding is not used. The method branches early and
+        calls the edge-based segmentation methods instead. The 'threshold'
+        argument is accepted but ignored in that path.
         """
+        guv_settings = self.params.get('guv_settings', {})
+        is_guv = guv_settings.get('enable', False)
+
+        # --- GUV EARLY EXIT ---
+        # Threshold-based segmentation cannot reliably fill the hollow GUV
+        # lumen, so we bypass the entire threshold path and delegate to the
+        # edge-gradient methods. pip_x is taken from limit_x_max when
+        # provided (protrusion mode), or from stored results (body mode).
+        if is_guv:
+            if limit_x_max is not None:
+                pip_x = int(limit_x_max)
+            elif hasattr(self, 'results') and 'pipette_start_x_used' in self.results:
+                pip_x = int(self.results['pipette_start_x_used'])
+            elif self.pipette_coords:
+                pip_x = int(self.pipette_coords[0])
+            else:
+                h_img, w_img = utils.normalize_to_8bit(image).shape[:2]
+                pip_x = w_img // 2
+            if clip_walls:
+                return self._segment_guv_protrusion_by_edges(image, pip_x)
+            else:
+                return self._segment_guv_body_by_edges(image, pip_x)
+
         image_8bit = utils.normalize_to_8bit(image)
+        
+        # 1. Pre-processing (Common)
         gray = image_8bit if len(image_8bit.shape) == 2 else cv2.cvtColor(image_8bit, cv2.COLOR_BGR2GRAY)
         
-        # 1. Enhance & Blur (Updated to use image_processing parameters)
         image_params = self.params.get('image_processing', {})
         clahe = cv2.createCLAHE(
             clipLimit=image_params.get('clahe_clip_limit', 2.0), 
@@ -534,109 +809,245 @@ class LineDetectionMFA:
             0
         )
         
-        # 2. Threshold
-        _, binary_mask = cv2.threshold(blurred, threshold, 255, cv2.THRESH_BINARY)
+        # 2. Thresholding (User Controlled)
+        # We use the global 'threshold' variable so the UI slider works.
+        _, binary = cv2.threshold(blurred, threshold, 255, cv2.THRESH_BINARY)
         
         # 3. Geometric Constraints
-        h, w = binary_mask.shape
-        
-        # A. Clip Walls (Standard for protrusion detection)
+        h, w = binary.shape
         if clip_walls:
             margin = int(h * self.wall_clip_margin) 
             if margin > 0:
-                binary_mask[:margin, :] = 0
-                binary_mask[h-margin:, :] = 0
+                binary[:margin, :] = 0
+                binary[h-margin:, :] = 0
         
-        # B. Clip Right side (if we only want protrusion length)
         if limit_x_max is not None:
             safe_limit = max(0, min(w, limit_x_max))
-            binary_mask[:, safe_limit:] = 0
+            binary[:, safe_limit:] = 0
+            
+        # 4. Mode-Specific Cleaning (Cell mode only — GUV is handled above)
+        return self._clean_binary_mask(binary)
+        
+    def _segment_guv_body_by_edges(self, image: np.ndarray, pip_x: int) -> np.ndarray:
+        """
+        Edge-gradient-based mask for the GUV body (region right of the pipette entrance).
 
-        # 4. Filter Noise (small specks)     
-        return self._clean_binary_mask(binary_mask)
+        Why edges instead of threshold
+        --------------------------------
+        GUVs have a bright membrane ring with a hollow dark interior.
+        A threshold captures only the ring pixels, and morphological closing
+        can only bridge gaps up to the kernel radius — far too small for a
+        GUV lumen that is typically 15–40 px across. Canny edge detection
+        instead captures the membrane boundary as a stable gradient signal.
+        That gradient is consistent frame-to-frame even when absolute pixel
+        intensity drifts, which is the main source of mask inconsistency.
+
+        After detecting edges, we:
+          1. Close small ring gaps with a moderate kernel.
+          2. Identify the best contour: largest area, good solidity, near the
+             pipette entrance.
+          3. Fill the convex hull of that contour → a smooth, solid GUV mask.
+
+        The convex hull step is intentional: for a roughly spherical GUV,
+        the hull equals the true boundary. For a slightly deformed one, the
+        hull gives a clean mask that avoids jagged edge artefacts.
+
+        Returns a full-frame binary mask (uint8, 0/255) with the GUV body
+        region filled.
+        """
+        img_8bit = utils.normalize_to_8bit(image)
+        gray = img_8bit if len(img_8bit.shape) == 2 else cv2.cvtColor(img_8bit, cv2.COLOR_BGR2GRAY)
+
+        # Mild Gaussian blur to suppress pixel-level noise while preserving
+        # the strong membrane gradient. We do NOT apply CLAHE here because
+        # CLAHE locally brightens the dark hollow lumen, which can create
+        # false edges inside the GUV interior.
+        blurred = cv2.GaussianBlur(gray, (5, 5), 1.0)
+
+        h, w = blurred.shape
+        margin = int(h * self.wall_clip_margin)
+
+        # Crop to the body region (right of pipette entrance)
+        body_crop = blurred[:, pip_x:].copy()
+        body_h, body_w = body_crop.shape
+
+        # ── Auto-Canny ──────────────────────────────────────────────────────
+        # The "sigma trick": derive low and high thresholds from the median
+        # pixel intensity in the body region. This adapts automatically to
+        # varying illumination across experiments, removing the need for
+        # manual threshold tuning.
+        # sigma is read from guv_settings.canny_sigma in config.yaml.
+        roi_pixels = body_crop[margin:body_h - margin, :]
+        valid_pixels = roi_pixels[roi_pixels > 0]
+        median_val = float(np.median(valid_pixels)) if valid_pixels.size > 0 else 64.0
+        sigma = float(self.params.get('guv_settings', {}).get('canny_sigma', 0.4))
+        canny_low  = max(5,   int((1.0 - sigma) * median_val))
+        canny_high = min(255, int((1.0 + sigma) * median_val))
+        edges = cv2.Canny(body_crop, canny_low, canny_high)
+
+        # Remove edges touching the top/bottom channel walls
+        if margin > 0:
+            edges[:margin, :]         = 0
+            edges[body_h - margin:, :] = 0
+
+        # ── Close ring gaps ──────────────────────────────────────────────────
+        # A GUV membrane can have small discontinuities at the imaging limit.
+        # An elliptical closing kernel bridges these without grossly expanding
+        # the overall ring shape.
+        kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        closed_edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel_close)
+
+        # ── Pick the best contour ────────────────────────────────────────────
+        contours, _ = cv2.findContours(closed_edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        body_mask = np.zeros((body_h, body_w), dtype=np.uint8)
+
+        if contours:
+            best_contour = None
+            best_score   = -1.0
+
+            for c in contours:
+                area = cv2.contourArea(c)
+                if area < self.min_area_threshold:
+                    continue
+
+                # Solidity tells us how round the contour is.
+                # GUVs are round; debris and cell aggregates are jagged.
+                hull      = cv2.convexHull(c)
+                hull_area = cv2.contourArea(hull)
+                solidity  = float(area) / hull_area if hull_area > 0 else 0.0
+
+                # Centroid location
+                M = cv2.moments(c)
+                if M['m00'] == 0:
+                    continue
+                cx = M['m10'] / M['m00']   # x in body-crop coordinates
+                cy = M['m01'] / M['m00']
+
+                # Score: favour large area, high roundness, proximity to the
+                # pipette entrance (small cx), and vertical centring.
+                dist_penalty = cx + abs(cy - h / 2.0)
+                score = (area * (solidity ** 2)) / (dist_penalty + 10.0)
+
+                if score > best_score:
+                    best_score   = score
+                    best_contour = c
+
+            if best_contour is not None:
+                # Fill the convex hull of the winning contour.
+                # The outer boundary of the closed edge-ring encloses
+                # the entire GUV (ring + hollow interior), so filling it
+                # produces a solid disk matching the GUV outer diameter.
+                hull = cv2.convexHull(best_contour)
+                cv2.drawContours(body_mask, [hull], -1, 255, cv2.FILLED)
+
+        # ── Rebuild full-frame mask ──────────────────────────────────────────
+        full_mask = np.zeros((h, w), dtype=np.uint8)
+        full_mask[:, pip_x:] = body_mask
+        return full_mask
+
+    def _segment_guv_protrusion_by_edges(self, image: np.ndarray, pip_x: int) -> np.ndarray:
+        """
+        Edge-gradient-based mask for the GUV protrusion (region left of the
+        pipette entrance, i.e. the membrane tongue inside the aspiration channel).
+
+        The protrusion region is spatially constrained by the channel walls, so
+        the problem is simpler than the body. The membrane forms a curved cap
+        that opens to the right at the pipette entrance. We:
+          1. Detect edges via auto-Canny.
+          2. Apply a horizontally-biased closing kernel (channel is wide, not tall).
+          3. Seal the right edge to close the open "C" shape into a "D".
+          4. Fill the largest enclosed contour.
+
+        Returns a full-frame binary mask (uint8, 0/255) with the protrusion
+        region filled.
+        """
+        img_8bit = utils.normalize_to_8bit(image)
+        gray = img_8bit if len(img_8bit.shape) == 2 else cv2.cvtColor(img_8bit, cv2.COLOR_BGR2GRAY)
+        blurred = cv2.GaussianBlur(gray, (5, 5), 1.0)
+
+        h, w = blurred.shape
+        margin = int(h * self.wall_clip_margin)
+
+        # Crop to the protrusion region (left of pipette entrance)
+        prot_crop = blurred[:, :pip_x].copy()
+        prot_h, prot_w = prot_crop.shape
+
+        # ── Auto-Canny (same adaptive logic as the body method) ──────────────
+        roi_pixels  = prot_crop[margin:prot_h - margin, :]
+        valid_pixels = roi_pixels[roi_pixels > 0]
+        median_val  = float(np.median(valid_pixels)) if valid_pixels.size > 0 else 64.0
+        sigma = float(self.params.get('guv_settings', {}).get('canny_sigma', 0.4))
+        canny_low  = max(5,   int((1.0 - sigma) * median_val))
+        canny_high = min(255, int((1.0 + sigma) * median_val))
+        edges = cv2.Canny(prot_crop, canny_low, canny_high)
+
+        # Remove wall-touching edges
+        if margin > 0:
+            edges[:margin, :]          = 0
+            edges[prot_h - margin:, :] = 0
+
+        # ── Close with a horizontally-biased kernel ──────────────────────────
+        # The membrane inside the channel runs primarily left-right, so a
+        # wider-than-tall rectangle bridges horizontal gaps better.
+        kernel_prot = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 3))
+        closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel_prot)
+
+        # ── Seal the pipette entrance edge ───────────────────────────────────
+        # The protrusion opens to the right at x = pip_x.
+        # Drawing a vertical line at the right edge of this crop closes the
+        # "C" shape into a "D", allowing contour fill to work correctly.
+        cv2.line(closed, (prot_w - 1, 0), (prot_w - 1, prot_h - 1), 255, 2)
+
+        # ── Fill the largest enclosed contour ────────────────────────────────
+        prot_mask = self._keep_largest_contour(closed, min_area=30, fill=True)
+
+        # ── Rebuild full-frame mask ──────────────────────────────────────────
+        full_mask = np.zeros((h, w), dtype=np.uint8)
+        full_mask[:, :pip_x] = prot_mask
+        return full_mask
+
+
+    def _keep_largest_contour(self, mask: np.ndarray, min_area: int, fill: bool) -> np.ndarray:
+        """Helper to keep only the largest valid object and optionally fill it."""
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        out = np.zeros_like(mask)
+        
+        if not contours:
+            return out
+            
+        # Find largest contour
+        c = max(contours, key=cv2.contourArea)
+        if cv2.contourArea(c) < min_area:
+            return out
+            
+        # Draw (Fill or Outline)
+        if fill:
+            cv2.drawContours(out, [c], -1, 255, thickness=cv2.FILLED)
+        else:
+            cv2.drawContours(out, [c], -1, 255, thickness=1)
+            
+        return out
     
     def _clean_binary_mask(self, binary_mask: np.ndarray) -> np.ndarray:
-        """Standard morphological cleaning for masks.
-
-        Standard cell mode:
-            Remove specks → bridge small gaps (7×7 close) → remove border blobs → light open.
-
-        GUV mode:
-            GUV membranes produce a bright ring around a dark hollow interior.
-            After thresholding, that ring usually appears as several disconnected arc
-            fragments rather than one closed loop. The standard 7×7 close is too small
-            to bridge those gaps, so downstream contour-fill only fills each tiny fragment
-            individually — not the full disc.
-
-            The GUV path therefore uses a much larger closing kernel (20×20) to merge the
-            arc fragments into one rough connected blob, then keeps only the single largest
-            blob (discarding background fluorescence halos that may have been pulled in by
-            the large close), and finally replaces that blob with its convex hull filled
-            solid. The convex hull is the tightest polygon that wraps around all pixels of
-            the blob; even a badly broken ring produces a hull that closely approximates
-            the full GUV disc.
         """
-        guv_settings = self.params.get('guv_settings', {})
-        guv_fill = guv_settings.get('enable', False) and guv_settings.get('fill_membrane_holes', True)
-
+        Standard morphological cleaning for non-GUV cells.
+        """
         # --- Step 1: Remove tiny specks (noise) ---
-        # connectedComponentsWithStats labels every separate white blob. We keep
-        # only blobs that are at least min_area_threshold pixels in size.
         num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary_mask)
         filtered = np.zeros_like(binary_mask)
-        for i in range(1, num_labels):  # start at 1 to skip the background (label 0)
+        for i in range(1, num_labels):
             if stats[i, cv2.CC_STAT_AREA] >= self.min_area_threshold:
                 filtered[labels == i] = 255
 
-        if guv_fill:
-            # --- GUV Step 2: Large close to merge ring fragments ---
-            # Grows each bright arc fragment outward, bridging gaps between fragments to
-            # fuse them into one connected blob, then shrinks back (that's what MORPH_CLOSE
-            # does: dilate then erode).
-            #
-            # The kernel size controls how far the dilation reaches. It must be large enough
-            # to bridge the gap between arc fragments, but if it's too large it merges
-            # adjacent GUVs or background blobs into the main shape.
-            #
-            # Rule of thumb: set guv_close_kernel_px to roughly half the gap width between
-            # the largest arc fragments you can see after thresholding.
-            # - Small / dim GUV with narrow gaps → try 8–12
-            # - Large / bright GUV with wide gaps → try 15–25
-            # OpenCV requires kernel dimensions to be odd numbers, so we enforce that below.
-            close_px = guv_settings.get('guv_close_kernel_px', 15)
-            close_px = max(3, close_px)                        # must be at least 3
-            close_px = close_px if close_px % 2 == 1 else close_px + 1  # must be odd
-            kernel_guv = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close_px, close_px))
-            merged = cv2.morphologyEx(filtered, cv2.MORPH_CLOSE, kernel_guv)
+        # --- Step 2: Morphological close (bridges small gaps) ---
+        kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        filled = cv2.morphologyEx(filtered, cv2.MORPH_CLOSE, kernel_close)
 
-            # --- GUV Step 3: Keep only the largest blob ---
-            # The large close may pull in background fluorescence halos and fuse them with
-            # the GUV ring, or leave them as separate blobs. Because the GUV ring is always
-            # the dominant structure in the ROI, keeping only the single largest connected
-            # component discards all background contamination before the hull is computed.
-            # If the mask is entirely empty (no GUV detected), this step returns zeros
-            # safely so the pipeline continues without crashing.
-            merged = self._keep_largest_blob(merged)
-
-            # --- GUV Step 4: Convex-hull fill ---
-            # Now that only the GUV blob remains, compute its convex hull and paint it
-            # solid. The hull spans the full extent of the fused ring pixels and produces
-            # a clean filled disc even if the ring is still slightly patchy.
-            filled = self._fill_convex_hulls(merged)
-
-        else:
-            # --- Standard Step 2: Morphological close (bridges small gaps) ---
-            # Net effect: small gaps in the cell boundary get bridged.
-            kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-            filled = cv2.morphologyEx(filtered, cv2.MORPH_CLOSE, kernel_close)
-
-        # --- Step 5: Remove any blob touching the left image border ---
-        # These are usually channel walls leaking into the ROI, not the cell.
+        # --- Step 3: Remove any blob touching the left image border ---
         cleaned = self._remove_left_border_objects(filled)
 
-        # --- Step 6: Final gentle cleanup ---
-        # The open operation (erode then dilate) removes thin spurs and tiny specks
-        # without shrinking the main blob.
+        # --- Step 4: Final gentle cleanup ---
         kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         opened = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel_open)
 
@@ -668,6 +1079,102 @@ class LineDetectionMFA:
         output = np.zeros_like(binary_mask)
         output[labels == largest_label] = 255
         return output
+
+    def _keep_closest_blob(self, binary_mask: np.ndarray, pipette_x: int, is_protrusion: bool) -> np.ndarray:
+        """Retains only the blob that belongs to the cell being tracked.
+
+        For the protrusion (left of pipette):
+            Keeps the blob whose right edge is closest to pipette_x.
+            No further guard needed — debris is already removed by min_area_threshold.
+
+        For the body (right of pipette):
+            Uses a two-pass entrance-proximity strategy.
+
+            Physical basis:
+                generate_dual_masks zeros every pixel left of pipette_x, so every
+                blob in the body mask starts at x >= pipette_x.  The trapped cell is
+                held against the pipette entrance by aspiration pressure, so its left
+                edge is always within a few pixels of pipette_x (0–3 px typically, up
+                to ~5 px after morphological processing).  A passing cell behind it
+                is spatially separated by at least one full cell diameter — at 20×
+                that is ≥ 30 px, at 10× ≥ 16 px.
+
+            Pass 1 (preferred):
+                Keep the largest-area blob whose left-edge bounding box is within
+                max_body_entrance_gap_px of pipette_x.  Because the gap threshold
+                represents a physical distance in the microfluidic device geometry —
+                not a cell-size property — the same value works regardless of
+                objective.  8 px (~2.5 µm at 20×, ~5 µm at 10×) is always much
+                smaller than one cell diameter, yet always larger than the maximum
+                morphological erosion at the left edge.
+
+            Pass 2 (fallback):
+                If no blob passes Pass 1 (e.g. cell not yet fully seated at entry),
+                fall back to the nearest-left-edge blob so the mask is never empty.
+
+            Why this is better than the centroid-distance approach:
+                Centroid distance is proportional to cell size.  Any threshold in
+                pixels needs manual re-tuning when the objective changes (cell appears
+                larger → centroid further from entrance → needs a bigger threshold).
+                max_body_entrance_gap_px is a device constant and never needs changing.
+        """
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary_mask)
+        out = np.zeros_like(binary_mask)
+
+        if num_labels <= 1:
+            return out
+
+        # The entrance gap tolerance is a device-geometry constant, not a cell-size
+        # parameter.  Default 8 px survives morphological erosion at the left edge
+        # and is always far smaller than a passing cell's separation distance.
+        max_entrance_gap = self.params.get('image_processing', {}).get(
+            'max_body_entrance_gap_px', 8
+        )
+
+        if is_protrusion:
+            # ── Protrusion: right edge closest to pipette_x ───────────────────
+            min_dist   = float('inf')
+            best_label = -1
+            for i in range(1, num_labels):
+                if stats[i, cv2.CC_STAT_AREA] < self.min_area_threshold:
+                    continue
+                edge_x = stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH]
+                dist = abs(pipette_x - edge_x)
+                if dist < min_dist:
+                    min_dist   = dist
+                    best_label = i
+
+        else:
+            # ── Body pass 1: largest blob touching the entrance ───────────────
+            best_label = -1
+            best_area  = -1
+            for i in range(1, num_labels):
+                if stats[i, cv2.CC_STAT_AREA] < self.min_area_threshold:
+                    continue
+                edge_x = stats[i, cv2.CC_STAT_LEFT]
+                if abs(edge_x - pipette_x) > max_entrance_gap:
+                    continue          # not at the entrance → passing cell or debris
+                area = stats[i, cv2.CC_STAT_AREA]
+                if area > best_area:
+                    best_area  = area
+                    best_label = i
+
+            # ── Body pass 2: fallback when nothing touches the entrance ───────
+            if best_label == -1:
+                min_dist = float('inf')
+                for i in range(1, num_labels):
+                    if stats[i, cv2.CC_STAT_AREA] < self.min_area_threshold:
+                        continue
+                    edge_x = stats[i, cv2.CC_STAT_LEFT]
+                    dist = abs(pipette_x - edge_x)
+                    if dist < min_dist:
+                        min_dist   = dist
+                        best_label = i
+
+        if best_label != -1:
+            out[labels == best_label] = 255
+
+        return out
 
     def _fill_convex_hulls(self, binary_mask: np.ndarray) -> np.ndarray:
         """Replace each white blob with its convex hull, painted solid.
@@ -705,7 +1212,7 @@ class LineDetectionMFA:
                 continue
 
             points = np.column_stack((xs, ys))     # shape: (N, 2)
-            hull = cv2.convexHull(points)           # shape: (M, 1, 2)
+            hull = cv2.convexHull(points)          # shape: (M, 1, 2)
 
             # Draw the convex hull polygon as a solid filled shape.
             cv2.fillConvexPoly(output, hull, color=255)
@@ -802,13 +1309,35 @@ class LineDetectionMFA:
         scale_factor = self.params.get('experiment_parameters', {}).get('scale_factor', 0.629)
         protrusion_px_list = []
         downstream_int_list = []
-        
+
+        # Small causal buffer used to compute a running median of protrusion length
+        # specifically for positioning the haze monitoring window.
+        #
+        # Why do this at all?
+        # tip_x = pipette_start_x - protrusion_len_px.  When smoothing is off,
+        # the raw per-frame length can jump ±1–2 px from noise alone (visible as
+        # the zig-zag in the length trace).  Because the haze window is anchored
+        # to tip_x, those jumps physically move the sampling region each frame,
+        # creating artificial intensity spikes that corrupt rupture detection.
+        # A 3-frame causal running median damps that jitter without introducing
+        # a lag that would matter for detection (rupture events are at least
+        # 2–3 frames wide).  The stored protrusion_lengths_px is still the raw
+        # unsmoothed value — this buffer only affects where the haze box sits.
+        _tip_buf: List[float] = []
+        _TIP_BUF_N = 3
+
         for i, image in enumerate(self.roi_images):
             if image is None:
                 protrusion_px_list.append(0); downstream_int_list.append(0)
                 self.results['protrusion_area_um2'].append(0.0)
                 self.results['body_area_um2'].append(0.0)
-                self.results['total_area_um2'].append(0.0)    
+                self.results['total_area_um2'].append(0.0)
+                self.results['linear_size_prot_um'].append(0.0)
+                self.results['linear_size_body_um'].append(0.0)
+                self.results['linear_size_total_um'].append(0.0)
+                self.results['volume_prot_um3'].append(0.0)
+                self.results['volume_body_um3'].append(0.0)
+                self.results['volume_total_um3'].append(0.0)
                 self.results['body_solidity'].append(0.0)     
                 self.results['debug_images'].append(None)
                 self.results['detection_confidence'].append(0.0)
@@ -820,15 +1349,26 @@ class LineDetectionMFA:
             
             # 1. GENERATE MASKS & PROTRUSION DETECTION
             thr_prot = self.results.get('threshold_prot', threshold)
-            # 'threshold_body' is initialised to None and only gets a real
-            # value during interactive runs.  dict.get(key, default) does NOT
-            # fire the default when the key exists but holds None — so we use
-            # 'or' to fall back to thr_prot in non-interactive batch mode.
-            thr_body = self.results.get('threshold_body') or threshold
-            
-            # A) Generate masks for cell body, protrusion, and total cell
-            _, mask_body_standard = utils.generate_dual_masks(image, pipette_start_x, thr_prot, thr_body, self.params)
-            mask_prot= self._segment_mask(image, threshold, clip_walls=True, limit_x_max=pipette_start_x)
+            # Use None-safe fallback: dict.get() does not trigger the default when the
+            # key exists but holds None, so we check explicitly instead of using 'or'.
+            _stored_body = self.results.get('threshold_body')
+            thr_body = _stored_body if _stored_body is not None else threshold
+
+            guv_settings = self.params.get('guv_settings', {})
+            is_guv = guv_settings.get('enable', False)
+
+            # A) Generate masks for cell body, protrusion, and total cell.
+            if is_guv:
+                mask_body_standard = self._segment_guv_body_by_edges(image, pipette_start_x)
+                mask_prot          = self._segment_guv_protrusion_by_edges(image, pipette_start_x)
+            else:
+                _, mask_body_standard = utils.generate_dual_masks(image, pipette_start_x, thr_prot, thr_body, self.params)
+                mask_prot = self._segment_mask(image, thr_prot, clip_walls=True, limit_x_max=pipette_start_x)
+
+            # Filter out debris by strictly keeping the blob nearest the entrance
+            mask_prot = self._keep_closest_blob(mask_prot, pipette_start_x, is_protrusion=True)
+            mask_body_standard = self._keep_closest_blob(mask_body_standard, pipette_start_x, is_protrusion=False)
+
             mask_total = cv2.bitwise_or(mask_prot, mask_body_standard)
             
             # Measure length and area
@@ -836,14 +1376,29 @@ class LineDetectionMFA:
             protrusion_px_list.append(protrusion_len_px)
             
             # Measure Morphology (Total Area & Body Solidity) using the un-erased body mask
-            a_prot, a_body, a_tot, solidity = self._calculate_morphology(mask_prot, mask_body_standard, mask_total)
+            (a_prot, a_body, a_tot,
+             ls_prot, ls_body, ls_tot,
+             vol_prot, vol_body, vol_tot,
+             solidity) = self._calculate_morphology(mask_prot, mask_body_standard, mask_total)
             self.results['protrusion_area_um2'].append(a_prot)
             self.results['body_area_um2'].append(a_body)
             self.results['total_area_um2'].append(a_tot)
+            self.results['linear_size_prot_um'].append(ls_prot)
+            self.results['linear_size_body_um'].append(ls_body)
+            self.results['linear_size_total_um'].append(ls_tot)
+            self.results['volume_prot_um3'].append(vol_prot)
+            self.results['volume_body_um3'].append(vol_body)
+            self.results['volume_total_um3'].append(vol_tot)
             self.results['body_solidity'].append(solidity)
             
             # Measure Rupture Intensity
-            tip_x = pipette_start_x - protrusion_len_px
+            # Use a 3-frame running median of protrusion length to position the
+            # haze window, instead of the raw (noisy) per-frame value.
+            # See the _tip_buf initialisation above for a full explanation.
+            _tip_buf.append(protrusion_len_px)
+            if len(_tip_buf) > _TIP_BUF_N:
+                _tip_buf.pop(0)
+            tip_x = pipette_start_x - float(np.median(_tip_buf))
             downstream_int_list.append(self._measure_downstream_intensity(gray_image, tip_x, pipette_start_x))
             
             # 3. DEBUG VISUALIZATION
@@ -863,43 +1418,152 @@ class LineDetectionMFA:
         
         # --- ENTRY AND EXIT SYNCHRONIZATION ---
         protrusions = self.results['protrusion_lengths_um']
-        entry_thresh = self.params.get('rupture_detection', {}).get('entry_protrusion_threshold_um', 0.5)
-        exit_thresh = self.params.get('rupture_detection', {}).get('exit_protrusion_threshold_um', 0.5)
-        exit_ratio = self.params.get('rupture_detection', {}).get('exit_drop_ratio', 0.2)
-        
-        # 1. Entry: Target the frame prior to initial detection spike
+        _r_params_entry = self.params.get('rupture_detection', {})
+        entry_thresh = _r_params_entry.get('entry_protrusion_threshold_um', 0.5)
+        exit_thresh  = _r_params_entry.get('exit_protrusion_threshold_um', 0.5)
+        exit_ratio   = _r_params_entry.get('exit_drop_ratio', 0.2)
+
+        # -----------------------------------------------------------------
+        # Entry guard: two conditions that are BOTH cell-size-independent.
+        #
+        # CONDITION 1 — protrusion is NOT clamped at the ROI boundary.
+        #   When the protrusion tip is at or beyond the far end of the
+        #   protrusion ROI, the measurement simply reports "ROI width" as
+        #   the length.  Debris that occupies the full channel (seen in
+        #   traps #5, #6, #10, #11 as a flat line at 40 µm) produces this
+        #   clamped reading continuously, whereas a real protrusion is
+        #   always well inside the ROI (5–15 µm for typical cells).
+        #   The ceiling is derived from the configured channel length so
+        #   that it adapts automatically if you change the device geometry.
+        channel_len_um = self.params.get('model_parameters', {}).get('channel_length_um', 40.0)
+        # A safety margin of 10 % gives tolerance for sub-pixel rounding.
+        # Any protrusion ≥ this value is treated as "tracking failed / clamped".
+        max_valid_prot_um = channel_len_um * _r_params_entry.get('entry_max_prot_fraction', 0.9)
+
+        # CONDITION 2 — a cell body is present at the entrance.
+        #   This gates out the minority case where short debris or a cell
+        #   fragment happens to produce a non-clamped protrusion reading
+        #   without an actual cell sitting at the entrance.
+        #   The threshold here is intentionally LOW — it is NOT a cell-size
+        #   discriminator.  It is only a noise floor: a segmented object
+        #   occupying fewer than ~10 µm² is likely an image artefact, not
+        #   a cell body (even the smallest mammalian cells exceed 30 µm²).
+        #   Cell size variation is irrelevant because any real body, large
+        #   or small, vastly exceeds this floor.
+        entry_body_noise_floor_um2 = _r_params_entry.get('entry_body_area_min_um2', 10.0)
+        body_areas = self.results.get('body_area_um2', [])
+
+        # CONDITION 3 — entry must be SUSTAINED for N consecutive frames.
+        #
+        #   A cell briefly touching the entrance (transient contact, pre-entry
+        #   debris, passing cell) can pass conditions 1 and 2 for 1–2 frames
+        #   before the protrusion collapses back to 0.  A cell that genuinely
+        #   seats itself takes several frames to decelerate and stabilise.
+        #   Requiring N consecutive valid frames filters these brief contacts
+        #   without imposing any cell-size dependency.
+        entry_sustained_n = _r_params_entry.get('entry_confirmed_frames', 3)
+
+        # 1. Entry: first run of N consecutive frames satisfying ALL conditions.
+        #    first_candidate tracks the start of the current valid run so we can
+        #    step back one frame once confirmation is reached, keeping the last
+        #    empty-channel frame inside the pre-entry haze baseline.
         entry_idx = 0
+        entry_confirmed = False
+        consecutive_valid = 0
+        first_candidate = None
+
         for i, p in enumerate(protrusions):
-            if p > entry_thresh:
-                entry_idx = max(0, i - 1)
-                break
+            # --- Check all conditions ---
+            valid = True
+
+            if p <= entry_thresh:
+                valid = False
+
+            elif p >= max_valid_prot_um:
+                valid = False   # clamped — still inside debris / channel-filling object
+
+            else:
+                body_a = body_areas[i] if i < len(body_areas) else 0.0
+                if isinstance(body_a, float) and np.isnan(body_a):
+                    body_a = 0.0
+                if body_a < entry_body_noise_floor_um2:
+                    valid = False   # no body signal — no cell at the entrance
+
+            # --- Count run / reset ---
+            if valid:
+                if consecutive_valid == 0:
+                    first_candidate = i      # remember where this run started
+                consecutive_valid += 1
+                if consecutive_valid >= entry_sustained_n:
+                    # Confirmed.  Step back to one frame before the run started.
+                    entry_idx = max(0, first_candidate - 1)
+                    entry_confirmed = True
+                    break
+            else:
+                consecutive_valid = 0
+                first_candidate = None
+
+        # --- FAILURE MODE: loop exhausted without finding a valid entry ---
+        #
+        #   This happens when the protrusion is clamped at the ROI boundary for
+        #   the entire recording (e.g. a very stiff or large cell that fills the
+        #   channel from the start, or a cell that was never properly aspirated).
+        #
+        #   Defaulting silently to entry_idx = 0 is worse than no result because
+        #   the rupture detectors then scan the full trace from frame 0 and almost
+        #   always fire a false positive.  Instead, flag the trap so downstream
+        #   code can exclude it from analysis, and keep entry_idx = 0 as a safe
+        #   placeholder (it is never used for analysis when the flag is set).
+        if not entry_confirmed:
+            logger.warning(
+                "Entry not confirmed for this trap: protrusion was either always "
+                "clamped at the ROI boundary or never sustained a valid tracking "
+                "window for %d consecutive frames.  Rupture detection will be "
+                "disabled and this trap will be flagged as indeterminate.",
+                entry_sustained_n,
+            )
+            self.results['rupture_detected']    = False
+            self.results['rupture_frame_index'] = None
+            self.results['rupture_reason']      = 'Entry indeterminate: no sustained valid protrusion found'
+
         self.results['entry_frame_index'] = entry_idx
+        self.results['entry_confirmed']   = entry_confirmed
         
         # 2. Exit: Detect cell slip or massive loss after stable period.
-        #
-        # PULSE GUARD: During an electroporation pulse, the electric field can briefly
-        # disrupt the image — either the cell appears to vanish (triggering exit_thresh)
-        # or the length spikes then collapses (triggering exit_ratio). Both are artefacts,
-        # not real exits. We skip the exit check for a short blanking window around the
-        # known pulse frame so these frames cannot cause a false early exit.
         pulse_frame = self.params.get('dye_uptake_parameters', {}).get('pulse_frame', None)
         pulse_blanking = self.params.get('rupture_detection', {}).get('pulse_exit_blanking_frames', 5)
 
-        # Build the set of frames to skip (only when a pulse frame is known)
         if pulse_frame is not None:
-            blanked_frames = set(range(pulse_frame - 1, pulse_frame + pulse_blanking + 1))
+            p_idx = int(pulse_frame)
+            blanked_frames = set(range(p_idx - 1, p_idx + pulse_blanking + 1))
         else:
             blanked_frames = set()
 
         exit_idx = len(protrusions)
+        exit_sustained_frames = self.params.get('rupture_detection', {}).get('exit_sustained_frames', 3)
+        consecutive_exits = 0
+        exit_candidate_idx = None
+
         for i in range(entry_idx + 5, len(protrusions)):
             if i in blanked_frames:
-                continue  # Skip — pulse artefact window, not a real exit
+                consecutive_exits = 0  # Reset counter if entering a blanked window
+                continue  
+            
             p = protrusions[i]
             p_prev = protrusions[i-1]
+            
             if p < exit_thresh or (p_prev > 3.0 and p < exit_ratio * p_prev):
-                exit_idx = i
-                break
+                if consecutive_exits == 0:
+                    exit_candidate_idx = i  # Mark the frame where the drop started
+                consecutive_exits += 1
+                
+                if consecutive_exits >= exit_sustained_frames:
+                    exit_idx = exit_candidate_idx
+                    break
+            else:
+                consecutive_exits = 0
+                exit_candidate_idx = None
+                
         self.results['exit_frame_index'] = exit_idx
         
         # Nullify out-of-bounds data physically isolated to the active period
@@ -966,7 +1630,7 @@ class LineDetectionMFA:
         cv2.line(debug_img, (pipette_x, 0), (pipette_x, debug_img.shape[0]), c_pip, 1)
         
         # 4. Detected Tip (Medium Red - Secondary)
-        c_tip = utils.get_ui_color('pipette')
+        c_tip = utils.get_ui_color('secondary')
         tip_x = int(pipette_x - protrusion_len)
         cv2.line(debug_img, (tip_x, 0), (tip_x, debug_img.shape[0]), c_tip, 1)
 
@@ -992,35 +1656,64 @@ class LineDetectionMFA:
         self.results['signal'] = signal
         return self.results    
     
-    def _calculate_morphology(self, mask_prot: np.ndarray, mask_body: np.ndarray, mask_total: np.ndarray) -> Tuple[float, float, float, float]:
-        """Calculates areas and strictly isolates solidity to the cell body."""
+    def _calculate_morphology(self, mask_prot: np.ndarray, mask_body: np.ndarray, mask_total: np.ndarray) -> Tuple[float, float, float, float, float, float, float, float, float, float]:
+        """
+        Calculates per-frame morphological measurements and body solidity.
+
+        All size metrics derive from the same pixel count (countNonZero) so that
+        UptakeQuantification — which receives the same masks via frame_masks — can
+        reproduce identical values by applying the same formulas to its own counts.
+
+        Formulas (sf = scale_factor in μm/px):
+            area       (μm²) = count_px × sf²
+            linear_size (μm) = sqrt(count_px) × sf   [= sqrt(area)]
+            volume     (μm³) = (count_px × sf²)^1.5  [= area^1.5]
+        """
         scale_factor = self.params.get('experiment_parameters', {}).get('scale_factor', 0.629)
         sf2 = scale_factor ** 2
-        
-        # 1. Individual Areas
-        prot_area = cv2.countNonZero(mask_prot) * sf2
-        body_area = cv2.countNonZero(mask_body) * sf2
-        total_area = cv2.countNonZero(mask_total) * sf2
-        
-        # 2. Body Solidity
-        # Performed specifically on the cell body to bypass empty spatial defects surrounding protrusions
+
+        # --- Pixel counts ---
+        n_prot  = cv2.countNonZero(mask_prot)
+        n_body  = cv2.countNonZero(mask_body)
+        n_total = cv2.countNonZero(mask_total)
+
+        # --- Area (μm²): count_px × sf² ---
+        prot_area  = n_prot  * sf2
+        body_area  = n_body  * sf2
+        total_area = n_total * sf2
+
+        # --- Linear size (μm): sqrt(count_px) × sf ---
+        linear_prot  = np.sqrt(n_prot)  * scale_factor
+        linear_body  = np.sqrt(n_body)  * scale_factor
+        linear_total = np.sqrt(n_total) * scale_factor
+
+        # --- Volume proxy (μm³): (count_px × sf²)^1.5 = area^1.5 ---
+        vol_prot  = prot_area  ** 1.5
+        vol_body  = body_area  ** 1.5
+        vol_total = total_area ** 1.5
+
+        # --- Body solidity ---
+        # Computed on the cell body only to avoid artifacts from the protrusion cutout.
         mask_body_u8 = mask_body.astype(np.uint8)
         contours, _ = cv2.findContours(mask_body_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
+
         solidity = 0.0
         if contours:
             cnt = max(contours, key=cv2.contourArea)
             area_px = cv2.contourArea(cnt)
             if area_px == 0:
                 area_px = cv2.countNonZero(mask_body_u8)
-                
-            if len(cnt) >= 3: 
+
+            if len(cnt) >= 3:
                 hull = cv2.convexHull(cnt)
                 hull_area = cv2.contourArea(hull)
                 if hull_area > 0:
                     solidity = float(area_px) / hull_area
-                    
-        return prot_area, body_area, total_area, solidity
+
+        return (prot_area, body_area, total_area,
+                linear_prot, linear_body, linear_total,
+                vol_prot, vol_body, vol_total,
+                solidity)
 
     # =========================================================================
     #                       RUPTURE DETECTION LOGIC
@@ -1029,19 +1722,56 @@ class LineDetectionMFA:
     def _generate_comprehensive_results(self) -> None:
         """Runs multiple detectors strictly inside the validated cell-presence bounds."""
         intensities = self.results['downstream_intensities']
-        
+        r_params    = self.params.get('rupture_detection', {})
+
+        # Skip all rupture analysis if entry was never confirmed.
+        # The flag is set by _process_all_frames when the sustained-entry loop
+        # exhausted without finding a valid run (e.g. protrusion always clamped).
+        # Running detectors from frame 0 in this situation produces near-certain
+        # false positives and corrupts downstream statistics.
+        if not self.results.get('entry_confirmed', True):
+            return
         entry_idx = self.results.get('entry_frame_index', 0)
         exit_idx = self.results.get('exit_frame_index', len(intensities))
         
-        # Expand the window slightly past the physical exit ---
-        # When a cell pops, it disappears (exit_idx), but the haze flush 
-        # happens at that exact frame or slightly after. 
+        # Expand the window slightly past the physical exit
         analysis_end = min(len(intensities), exit_idx + 3)
         valid_intensities = intensities[entry_idx:analysis_end]
         
         candidates = []
         
-        # --- 1. Run temporal event detectors first ---
+        # --- 1. DYNAMIC DOA VERIFICATION ---
+        if entry_idx > 0 and entry_idx < len(intensities):
+            # 1. Establish Empty Trap Baseline
+            empty_trap_vals = intensities[:entry_idx]
+            baseline_empty = float(np.median(empty_trap_vals))
+            
+            # 2. Measure Post-Entry Signal
+            entry_scan_end = min(len(intensities), entry_idx + 3)
+            entry_vals = intensities[entry_idx:entry_scan_end]
+            entry_signal = float(np.median(entry_vals)) if len(entry_vals) > 0 else 0.0
+            
+            # 3. Measure Structural Solidity at Entry
+            # Fallback to 1.0 if the index is out of bounds to prevent false positives
+            solidity_list = self.results.get('body_solidity', [])
+            entry_solidity = solidity_list[entry_idx] if entry_idx < len(solidity_list) else 1.0
+            
+            # Parameters
+            retention_threshold = r_params.get('doa_retention_ratio', 0.80) 
+            solidity_threshold = r_params.get('doa_solidity_threshold', 0.85) 
+            
+            # 4. Verify DOA
+            # Clamp the baseline to the established noise floor to prevent noise amplification
+            valid_baseline = max(baseline_empty, self.min_intensity_noise_floor)
+            
+            failed_to_displace = entry_signal >= (valid_baseline * retention_threshold)
+            structurally_compromised = entry_solidity < solidity_threshold
+            
+            # Strict enforcement: Requires both poor fluid displacement and fragmented morphology
+            if failed_to_displace and structurally_compromised:
+                candidates.append((entry_idx, 'DOA: Failed Displacement & Low Solidity'))
+        
+        # --- 2. Run temporal event detectors ---
         
         # A. Spike (Transient Burst)
         if self.enable_spike:
@@ -1055,57 +1785,185 @@ class LineDetectionMFA:
 
         # C. Direct Difference (Catches acute haze jumps smoothed out by CUSUM buffer logic)
         # the entry ramp is never included in the diff calculation.
-        jump_thresh = self.params.get('rupture_detection', {}).get('sudden_jump_threshold', 1.0)
-        jump_settling = self.params.get('rupture_detection', {}).get('cusum_settling_buffer', 0)
+        jump_thresh = r_params.get('sudden_jump_threshold', 1.0)
+        jump_settling = r_params.get('cusum_settling_buffer', 3)
 
         if len(valid_intensities) > 1 + jump_settling:
-            # Only look at the trace AFTER the settling period
             scan_region = valid_intensities[jump_settling:]
             diffs = np.diff(scan_region)
             max_diff_idx = np.argmax(diffs)
-            # Use a conservative floor here. This detector finds the single largest
-            # frame-to-frame jump in the entire trace — a low threshold makes it prone
-            # to noise over long recordings. Pulse-context transient bursts are handled
-            # instead by the peak-based check inside _detect_pulse_context_rupture,
-            # which is gated to the pulse frame and therefore far less prone to false positives.
+            
             if diffs[max_diff_idx] > max(jump_thresh, self.min_drift):
-                # Translate the index back into the full valid_intensities coordinate space
                 adjusted_idx = max_diff_idx + jump_settling + 1
                 candidates.append((entry_idx + adjusted_idx, 'Sudden Haze Jump'))
 
         # D. CUSUM (Slow Drift)
         is_cusum, cusum_idx = self._detect_cusum_drift(valid_intensities)
         if is_cusum: candidates.append((entry_idx + cusum_idx, 'Haze Drift'))
-
-        # E. Pulse Context (Pulse-Induced Rupture)
-        # If dye_uptake is disabled, the key won't exist and this block is skipped.
-        pulse_frame_idx = self.params.get('rupture_detection', {}).get('pulse_frame_idx', None)
+        # E. Anchored Drift Check (catches slow monotonic leaks)
+        anchored_len  = r_params.get('anchored_baseline_frames', 5)
+        anchored_fold = r_params.get('anchored_fold_threshold', 1.5)
+        anchored_abs  = r_params.get('anchored_abs_threshold', 1.0)
+        scan_window   = r_params.get('anchored_scan_window', 5)
+        
+        if len(valid_intensities) > anchored_len + scan_window:
+            fixed_baseline = float(np.median(valid_intensities[:anchored_len]))
+            
+            if fixed_baseline >= self.min_intensity_noise_floor:
+                for j in range(anchored_len, len(valid_intensities) - scan_window + 1):
+                    window_median = float(np.median(valid_intensities[j : j + scan_window]))
+                    fold_rise = window_median / fixed_baseline
+                    abs_rise  = window_median - fixed_baseline
+                    
+                    if fold_rise >= anchored_fold and abs_rise >= anchored_abs:
+                        candidates.append((entry_idx + j, 'Anchored Haze Rise'))
+                        break 
+        
+        # F. Pulse Context (Pulse-Induced Rupture)
+        # Primary source: an explicit 'pulse_frame_idx' key under rupture_detection
+        # (allows per-trap overrides in edge cases).
+        # Fallback: dye_uptake_parameters.pulse_frame — the normal place where the
+        # experiment-level pulse frame is stored.  The original code only checked
+        # the primary source, so this detector silently never fired for any
+        # standard experiment configured via the dye_uptake block.
+        pulse_frame_idx = r_params.get('pulse_frame_idx')
+        if pulse_frame_idx is None:
+            _dup = self.params.get('dye_uptake_parameters', {})
+            if _dup.get('enable', False) and _dup.get('has_pulse', False):
+                pulse_frame_idx = _dup.get('pulse_frame')
         if pulse_frame_idx is not None:
             is_pulse_rupture, pulse_rupt_idx = self._detect_pulse_context_rupture(
-                intensities,      # Pass the FULL array — pulse_frame_idx is an absolute index
+                intensities,      
                 entry_idx,
                 pulse_frame_idx
             )
             if is_pulse_rupture:
                 candidates.append((pulse_rupt_idx, 'Pulse-Induced Rupture'))
 
-        # --- 2. Evaluate DOA Context ---
-        abs_threshold = self.params.get('rupture_detection', {}).get('absolute_intensity_threshold', 6.5)
+        # --- 2.5 LENGTH-DROP VETO ---
+        # A true membrane rupture causes volume loss, so protrusion length must DROP at or
+        # after the candidate frame. Gradual dye uptake (successful electroporation) keeps
+        # the cell intact, so length stays flat or grows — those candidates are removed here.
+        #
+        # DOA candidates are always exempt: their classification is structural, not based
+        # on acute length change.
+        #
+        # Exception — haze bypass: if the haze jump itself is large enough to be
+        # unambiguous (e.g. Trap 7, where aspiration pressure prevents retraction even
+        # after genuine rupture), the veto is skipped for that candidate regardless of
+        # what the length does. Both a fold threshold and an absolute threshold must be
+        # met to bypass, so small noisy jumps cannot exploit this path.
 
-        if len(valid_intensities) > 0 and np.median(valid_intensities[:3]) >= abs_threshold:
-            # High initial intensity detected. We need to decide: did this cell rupture
-            # upon entry (DOA), or did it enter intact and rupture later (e.g. at the pulse)?
-            # guard here: only count acute events that occur AFTER a minimum
-            doa_min_delay = self.params.get('rupture_detection', {}).get('doa_min_acute_delay_frames', 3)
+        use_length_veto    = r_params.get('enable_length_veto', True)
+        veto_window        = r_params.get('length_veto_window', 10)
+        veto_drop_ratio    = r_params.get('rupture_length_drop_ratio', 0.90)
+        bypass_fold        = r_params.get('veto_bypass_fold_threshold', 2.0)
+        bypass_abs         = r_params.get('veto_bypass_abs_threshold', 5.0)
+        global_bypass_fold = r_params.get('veto_global_bypass_fold_threshold', 1.7)
+        global_bypass_abs  = r_params.get('veto_global_bypass_abs_threshold', 3.0)
 
-            acute_events = [
-                c for c in candidates
-                if c[1] in ('Intensity Spike', 'Intensity Step', 'Sudden Haze Jump', 'Pulse-Induced Rupture')
-                and c[0] >= entry_idx + doa_min_delay   # Must be meaningfully after entry
-            ]
+        if use_length_veto and candidates:
+            lengths_px = self.results.get('protrusion_lengths_px', [])
 
-            if not acute_events:
-                candidates.append((entry_idx, 'DOA: Sustained High Haze'))
+            # Fixed early-entry haze baseline for the global bypass check.
+            # Using the first 5 frames of valid_intensities (post-entry) avoids
+            # contamination from the empty-trap period before the cell arrived.
+            _bn = min(5, len(valid_intensities))
+            global_baseline_haze = float(np.median(valid_intensities[:_bn])) if _bn > 0 else 0.0
+
+            vetted = []
+
+            for (c_idx, c_reason) in candidates:
+
+                # --- Unconditional bypasses ---
+
+                # DOA candidates are structural classifications — no length check.
+                if 'DOA' in c_reason:
+                    vetted.append((c_idx, c_reason))
+                    continue
+
+                # Pulse-Induced candidates fire at a KNOWN event time (the pulse
+                # frame).  A haze increase right after a pulse is reliable evidence
+                # of membrane disruption regardless of what length does.  EP events
+                # show a haze rise with STABLE or RISING length — the veto would
+                # incorrectly remove all of them.
+                if 'Pulse-Induced' in c_reason:
+                    vetted.append((c_idx, c_reason))
+                    logger.debug(
+                        f"Length-veto bypassed for Pulse-Induced candidate at frame {c_idx}"
+                    )
+                    continue
+
+                # --- Haze-based bypasses ---
+                haze_pre_slice  = intensities[max(0, c_idx - 5) : c_idx]
+                haze_post_slice = intensities[c_idx : min(len(intensities), c_idx + 5)]
+
+                if len(haze_pre_slice) >= 2 and len(haze_post_slice) >= 2:
+                    h_pre  = float(np.median(haze_pre_slice))
+                    h_post = float(np.median(haze_post_slice))
+
+                    # Local bypass: large SUDDEN haze jump (fold and abs both high
+                    # relative to the frames immediately surrounding this candidate).
+                    # Handles cases where aspiration pressure keeps length extended
+                    # despite genuine rupture.
+                    if (h_pre > 0 and
+                            h_post / h_pre >= bypass_fold and
+                            h_post - h_pre >= bypass_abs):
+                        vetted.append((c_idx, c_reason))
+                        logger.debug(
+                            f"Length-veto bypass (local): '{c_reason}' at frame {c_idx} "
+                            f"(haze fold={h_post/h_pre:.2f}, abs rise={h_post-h_pre:.1f})"
+                        )
+                        continue
+
+                    # Global bypass: large TOTAL haze rise relative to the fixed
+                    # early-entry baseline.  Catches slow EP-type rises where the
+                    # local fold is small even when the cumulative change is large
+                    # (e.g. Trap 7: haze doubles over 30 s but any 10-frame window
+                    # shows only a modest slope).
+                    if (global_baseline_haze > 0 and
+                            h_post / global_baseline_haze >= global_bypass_fold and
+                            h_post - global_baseline_haze >= global_bypass_abs):
+                        vetted.append((c_idx, c_reason))
+                        logger.debug(
+                            f"Length-veto bypass (global): '{c_reason}' at frame {c_idx} "
+                            f"(haze vs baseline fold={h_post/global_baseline_haze:.2f}, "
+                            f"abs rise={h_post-global_baseline_haze:.1f})"
+                        )
+                        continue
+
+                # ── Length check ─────────────────────────────────────────────
+                # Average the protrusion length in a window before and after the
+                # candidate, skipping NaN values (which mark out-of-bounds frames).
+                pre_slice  = lengths_px[max(0, c_idx - veto_window) : c_idx]
+                post_slice = lengths_px[c_idx : min(len(lengths_px), c_idx + veto_window)]
+
+                pre_vals  = [v for v in pre_slice
+                             if v is not None and not (isinstance(v, float) and np.isnan(v))]
+                post_vals = [v for v in post_slice
+                             if v is not None and not (isinstance(v, float) and np.isnan(v))]
+
+                # Not enough data to judge — let the candidate through.
+                if len(pre_vals) < 3 or len(post_vals) < 3:
+                    vetted.append((c_idx, c_reason))
+                    continue
+
+                pre_mean  = float(np.mean(pre_vals))
+                post_mean = float(np.mean(post_vals))
+
+                # "Dropping" = post is at least (1 - veto_drop_ratio) shorter than pre.
+                length_is_dropping = (pre_mean > 0) and (post_mean / pre_mean < veto_drop_ratio)
+
+                if length_is_dropping:
+                    vetted.append((c_idx, c_reason))
+                else:
+                    logger.debug(
+                        f"Length-veto removed '{c_reason}' at frame {c_idx} "
+                        f"(pre={pre_mean:.1f}px, post={post_mean:.1f}px, "
+                        f"ratio={post_mean/pre_mean:.2f}, threshold={veto_drop_ratio})"
+                    )
+
+            candidates = vetted
 
         # --- 3. Arbitrate ---
         # Pick the earliest detected event among valid candidates
@@ -1318,23 +2176,57 @@ class LineDetectionMFA:
         return np.mean(roi) if roi.size > 0 else 0.0
     
     def export_results_to_csv(self, output_dir: Union[str, Path], experiment_id: str = "experiment", 
-                              dir_full: Optional[Path] = None, dir_filtered: Optional[Path] = None) -> List[Path]:
+                              dir_full: Optional[Path] = None, dir_filtered: Optional[Path] = None,
+                              time_points: Optional[List[float]] = None) -> List[Path]:
         """
         Saves two CSV files:
         1. `..._full.csv`: Contains every frame of data.
         2. `..._filtered.csv`: Cuts off data after a rupture is detected (cleaner for plotting).
+
+        Time_s is taken from `time_points` when supplied (these are the
+        per-frame timestamps extracted from image metadata upstream). If
+        `time_points` is missing or the length does not match the number of
+        detection frames, we fall back to reconstructing Time_s from the
+        config's `frame_interval`, which is only correct when acquisition
+        is uniform at that interval. The fallback is logged so silent
+        drift between real acquisition times and the config value cannot
+        go unnoticed.
         """
-        frame_interval = self.params.get('experiment_parameters', {}).get('frame_interval', 0.2)
         num_frames = len(self.results['protrusion_lengths_px'])
-        time_points = [i * frame_interval for i in range(num_frames)]
+
+        if time_points is not None and len(time_points) == num_frames:
+            time_col = list(time_points)
+        else:
+            frame_interval = self.params.get('experiment_parameters', {}).get('frame_interval', 0.2)
+            time_col = [i * frame_interval for i in range(num_frames)]
+            if time_points is None:
+                logger.warning(
+                    f"export_results_to_csv ({experiment_id}): no time_points supplied; "
+                    f"Time_s reconstructed from config frame_interval={frame_interval}s. "
+                    f"This will be wrong for non-uniform or non-{frame_interval}s acquisition."
+                )
+            else:
+                logger.warning(
+                    f"export_results_to_csv ({experiment_id}): time_points length "
+                    f"({len(time_points)}) != num_frames ({num_frames}); falling back to "
+                    f"frame_interval={frame_interval}s. Time_s will be wrong for this trap."
+                )
 
         df = pd.DataFrame({
             'Frame': list(range(num_frames)),
-            'Time_s': time_points,
+            'Time_s': time_col,
             'Protrusion_Length_px': self.results['protrusion_lengths_px'],
             'Protrusion_Length_um': self.results['protrusion_lengths_um'],
-            'Total_Area_um2': self.results['total_area_um2'],    
-            'Body_Solidity': self.results['body_solidity'],      
+            'Protrusion_Area_um2': self.results['protrusion_area_um2'],
+            'Body_Area_um2': self.results['body_area_um2'],
+            'Total_Area_um2': self.results['total_area_um2'],
+            'Linear_Size_Prot_um': self.results['linear_size_prot_um'],
+            'Linear_Size_Body_um': self.results['linear_size_body_um'],
+            'Linear_Size_Total_um': self.results['linear_size_total_um'],
+            'Volume_Prot_um3': self.results['volume_prot_um3'],
+            'Volume_Body_um3': self.results['volume_body_um3'],
+            'Volume_Total_um3': self.results['volume_total_um3'],
+            'Body_Solidity': self.results['body_solidity'],
             'Downstream_Intensity': self.results['downstream_intensities'],
             'Detection_Confidence': self.results['detection_confidence']
         })
