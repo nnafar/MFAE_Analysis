@@ -5,6 +5,7 @@ Plotting Module for Bulk MFAE Analysis.
 
 import logging
 import math
+import re
 import warnings
 import numpy as np
 import pandas as pd
@@ -283,6 +284,72 @@ def parse_chip_id(experiment_folder: str) -> str:
     return "Unknown"
 
 
+def duration_seconds(label) -> float:
+    """'100us' / '100 µs' -> 1e-4, '5ms' -> 5e-3, '1 s' -> 1; unknown -> inf (sorts last)."""
+    t = str(label).strip().lower().replace(' ', '').replace('µ', 'u').replace('μ', 'u')
+    for unit, factor in (('us', 1e-6), ('ms', 1e-3), ('s', 1.0)):
+        if t.endswith(unit):
+            try:
+                return float(t[:-len(unit)]) * factor
+            except ValueError:
+                return float('inf')
+    return float('inf')
+
+
+def as_voltage(v):
+    """A voltage as a number (None when missing)."""
+    try:
+        f = float(v)
+        return None if f != f else f
+    except (TypeError, ValueError):
+        return None
+
+
+def sort_pulse_conditions(combos) -> list:
+    """(voltage, duration_label) pairs: lower voltage first, then shorter pulse."""
+    return sorted(combos, key=lambda vd: (vd[0] if vd[0] is not None else 1e9, duration_seconds(vd[1])))
+
+
+# Clearly different hues (colour-blind safe, Okabe-Ito) for pulse conditions
+# that have no fixed colour in PULSE_TRACE_PALETTE.
+DISTINCT_CONDITION_COLOURS = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000"]
+
+
+def pulse_condition_colours(combos) -> Dict:
+    """
+    {(voltage, duration_label): colour}, a clearly different colour per pulse
+    condition. With a single voltage the fixed duration palette is used where
+    it exists (100 µs mid blue, 5 ms deep blue); otherwise, or when two
+    conditions would share a colour, distinct hues are assigned in order.
+    """
+    combos = sort_pulse_conditions(list(dict.fromkeys(combos)))
+    one_voltage = len({v for v, _d in combos}) <= 1
+    out, used = {}, set()
+    free = iter(c for c in DISTINCT_CONDITION_COLOURS)
+    for v, d in combos:
+        c = PULSE_TRACE_PALETTE.get(("EP", str(d))) if one_voltage else None
+        if c is None or c in used:
+            c = next(free, "#808080")
+            while c in used:
+                c = next(free, "#808080")
+                if c == "#808080":
+                    break
+        used.add(c)
+        out[(v, d)] = c
+    return out
+
+
+def duration_display(label) -> str:
+    """'100us' -> '100 µs', '5ms' -> '5 ms', '1 ms' -> '1 ms'; anything else unchanged."""
+    if label is None or (isinstance(label, float) and label != label):
+        return ""
+    m = re.fullmatch(r"\s*([0-9.]+)\s*(us|µs|μs|ms|s)\s*", str(label), flags=re.IGNORECASE)
+    if not m:
+        return str(label)
+    unit = m.group(2).lower().replace('us', 'µs').replace('μs', 'µs')
+    return f"{m.group(1)} {unit}"
+
+
 def format_condition_label(condition_type: str,
                            voltage_v: Optional[float] = None,
                            duration_label: Optional[str] = None,
@@ -313,10 +380,8 @@ def format_condition_label(condition_type: str,
     if str(condition_type).upper() == "ASP":
         base = "No pulse"
     else:
-        dur_disp = {"100us": "100 µs", "100µs": "100 µs",
-                    "5ms": "5 ms"}.get(str(duration_label),
-                                       str(duration_label) if duration_label else "")
-        
+        dur_disp = duration_display(duration_label)
+
         if include_voltage and voltage_v is not None:
             base = f"{int(voltage_v)} V, {dur_disp}"
         else:
@@ -1858,7 +1923,7 @@ def _prepulse_new_category_label(row: pd.Series) -> str:
         duration_label=row.get('Duration_label'),
         fate_status=row.get('Fate_Status'),
         with_fate=True,
-        include_voltage=False
+        include_voltage=True       # 50 V and 100 V are separate categories
     )
 
 
@@ -1884,19 +1949,16 @@ def _prepulse_category_order(df: pd.DataFrame) -> List[str]:
         if cyt_candidate in present:
             ordered.append(cyt_candidate)
 
-    # Sort EP durations: shorter pulses first (100us -> 5ms).
-    dur_priority = {'100us': 0, '100µs': 0, '5ms': 1}
-    dur_labels = sorted(
-        {str(d) for d in df.loc[df['Condition_Type'] == 'EP',
-                                'Duration_label'].dropna().unique()},
-        key=lambda d: dur_priority.get(d, 99),
-    )
-    for dur in dur_labels:
+    # EP categories: lower voltage first, then shorter pulses first, intact before ruptured.
+    ep = df.loc[df['Condition_Type'] == 'EP', ['Voltage_V', 'Duration_label']].dropna().drop_duplicates()
+    combos = sorted(((float(v), str(d)) for v, d in ep.itertuples(index=False)),
+                    key=lambda vd: (vd[0], duration_seconds(vd[1])))
+    for volt, dur in combos:
         for fate in ('intact', 'ruptured_post'):
             lab = format_condition_label(
-                condition_type='EP', voltage_v=100,
+                condition_type='EP', voltage_v=volt,
                 duration_label=dur, fate_status=fate, with_fate=True)
-            if lab in present:
+            if lab in present and lab not in ordered:
                 ordered.append(lab)
 
     # Append anything else that happens to be present (safety net).

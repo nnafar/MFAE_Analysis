@@ -7,13 +7,10 @@ statistics and figures.
 
 Each setup folder in Output/ (e.g. Symmetric_Efield/, Asymmetric_Efield/) is
 analysed on its own and never pooled with another: results go to
-Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/ with a README.txt
-(layout and file names in mfae/bulk/layout.py):
-    0_Tables/                 one row per trap, attrition, Figure_Data/
-    1_Aspiration_Mechanics/   aspiration-only mechanics (<Treatment>/, All_treatments/)
-    2_Before_Pulse/           pulsed vs aspiration-only before the pulse
-    3_At_Pulse/               fate, uptake and actin at the pulse
-    4_Whole_Trace/            whole-recording fits and uptake
+Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/ with a README.txt, in
+folders by topic (layout and file names in mfae/bulk/layout.py):
+    Tables/  Fate/  Mechanics/{Viscoelastic_before_pulse, Model-free_whole_recording,
+    Individual_fits, Controls}/  Uptake/{Individual_fits}/  Actin/
 """
 
 import logging
@@ -31,6 +28,7 @@ from mfae.bulk import figure_data as tfd
 from mfae.bulk import mechanics as bm
 from mfae.bulk.plots import figures as tp
 from mfae.bulk.plots import common as bp
+from mfae.bulk.figure_style import house_style
 from mfae.bulk.plots.uptake import register_uptake_plots
 from mfae.bulk import utils
 from mfae.bulk import layout as bl
@@ -198,17 +196,20 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
     # Working caches (pickled trap data); removed when the run ends.
     cache_root  = results_dir / "_cache"
     try:
-        _run(output_root_dir, results_dir, cache_root, control_dirs or [])
+        with house_style():         # no titles, readable text (mfae/bulk/figure_style.py)
+            _run(output_root_dir, results_dir, cache_root, control_dirs or [])
     finally:
         shutil.rmtree(cache_root, ignore_errors=True)
         if results_dir.is_dir():
             try:
                 renamed = bl.rename_outputs(results_dir)
-                if renamed:
-                    logger.info(f"Named {len(renamed)} output file(s) by what they show "
-                                "(see README.txt; the table is in mfae/bulk/layout.py).")
+                moved = bl.organise(results_dir)
+                if renamed or moved:
+                    logger.info(f"Named {len(renamed)} output file(s) by what they show and sorted "
+                                f"{len(moved)} into topic folders (Tables, Fate, Mechanics, Uptake, "
+                                "Actin; see README.txt and mfae/bulk/layout.py).")
             except Exception as e:
-                logger.error(f"Renaming the output files failed: {e}")
+                logger.error(f"Renaming / sorting the output files failed: {e}")
             try:
                 bl.write_readme(results_dir, output_root_dir, controls=control_dirs)
             except Exception as e:
@@ -264,6 +265,8 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
         elif m.condition_type == 'EP':
             pulses.add((m.voltage, m.duration_label))
     out = bl.build(results_dir, asp_treatments, pulses)
+    # Working folders while the plots are made; at the end of the run every
+    # file is moved to its topic folder (layout.organise / TOPIC_OF).
     claim1_combined_dir      = out['asp_all']           # 1_Aspiration_Mechanics/All_treatments
     claim1_treatment_map     = out['asp_by_treatment']  # 1_Aspiration_Mechanics/<Treatment>
     prepulse_combined_dir    = out['pre_all']           # 2_Before_Pulse/All_conditions

@@ -83,7 +83,8 @@ def test_bulk_results_go_to_one_folder_with_a_folder_per_setup(tmp_path, monkeyp
     rel = sorted(p.relative_to(out).parts[:2] for p in made)
     assert rel == [("Bulk_Analysis_results", "Asymmetric_Efield"), ("Bulk_Analysis_results", "Symmetric_Efield")]
     for r in made:
-        assert (r / "2_Before_Pulse" / "All_conditions" / "Protrusion_length_before_pulse_by_condition.pdf").exists()
+        assert (r / "Mechanics" / "Viscoelastic_before_pulse" / "Protrusion_length_before_pulse_by_condition.pdf").exists()
+        assert not (r / "2_Before_Pulse").exists()          # working folders are gone
         assert "Protrusion_length_before_pulse_by_condition.pdf" in (r / "README.txt").read_text()
     # a second run does not treat Bulk_Analysis_results as a setup
     assert [d.name for d in bulk_run.find_setups(out)] == ["Asymmetric_Efield", "Symmetric_Efield"]
@@ -112,3 +113,73 @@ def test_the_main_treatment_is_that_of_the_pulsed_cells():
     asp_only = pd.DataFrame({'Treatment': ['CytD', 'WT'], 'Condition_Type': ['ASP', 'ASP']})
     assert common.base_treatment(asp_only) == 'WT'
     assert bl.plain_name("Thesis_LifeAct_MeanUptakeTrace.pdf") == "Uptake_over_time_by_condition_LifeAct.pdf"
+
+
+@pytest.mark.parametrize("name, topic", [
+    ("Fate_pie_LifeAct.pdf", "Fate"),
+    ("Viscoelastic_fit_per_cell_WT.png", "Mechanics/Individual_fits"),
+    ("Model-free_fit_per_cell_whole_recording_X.png", "Mechanics/Individual_fits"),
+    ("Viscoelastic_parameters_before_pulse_by_fate.pdf", "Mechanics/Viscoelastic_before_pulse"),
+    ("Protrusion_length_whole_recording_by_fate.pdf", "Mechanics/Model-free_whole_recording"),
+    ("Uptake_fit_per_cell_LifeAct.png", "Uptake/Individual_fits"),
+    ("Uptake_over_time_by_condition_LifeAct.pdf", "Uptake"),
+    ("Actin_around_pulse_1ms.pdf", "Actin"),
+    ("Max_protrusion_length_per_trap_by_condition.pdf", "Mechanics/Controls"),
+])
+def test_each_figure_has_a_topic_folder(name, topic):
+    assert bl.topic_of(name) == topic
+
+
+def test_organise_moves_files_into_topic_folders(tmp_path):
+    (tmp_path / "0_Tables").mkdir()
+    (tmp_path / "0_Tables" / "mechanics_results_all_traps.csv").write_text("x")
+    (tmp_path / "3_At_Pulse" / "100us").mkdir(parents=True)
+    (tmp_path / "3_At_Pulse" / "100us" / "Fate_pie_WT.pdf").write_text("x")
+    (tmp_path / "4_Whole_Trace").mkdir()
+    (tmp_path / "4_Whole_Trace" / "Uptake_fit_per_cell_WT.png").write_text("x")
+    bl.organise(tmp_path)
+    assert (tmp_path / "Tables" / "mechanics_results_all_traps.csv").exists()
+    assert (tmp_path / "Fate" / "Fate_pie_WT.pdf").exists()
+    assert (tmp_path / "Uptake" / "Individual_fits" / "Uptake_fit_per_cell_WT.png").exists()
+    assert not (tmp_path / "0_Tables").exists() and not (tmp_path / "3_At_Pulse").exists()
+
+
+def test_figures_are_saved_without_titles_and_with_readable_text(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from mfae.bulk.figure_style import house_style, MIN_TICK
+    fig, ax = plt.subplots(figsize=(6, 4))
+    ax.plot([0, 1], [0, 1])
+    ax.set_title("A title")
+    fig.suptitle("A suptitle")
+    ax.tick_params(labelsize=4)
+    ax.set_xticks([0, 0.5, 1])
+    ax.set_xticklabels(["a very long condition name"] * 3)
+    with house_style():
+        fig.savefig(tmp_path / "f.pdf")
+    assert ax.get_title() == "" and fig._suptitle.get_text() == ""
+    assert min(t.get_fontsize() for t in ax.get_yticklabels()) >= MIN_TICK
+    assert ax.get_xticklabels()[0].get_rotation() > 0         # overlapping labels slanted
+    # multi-panel figures keep their panel labels
+    fig2, axs = plt.subplots(1, 2)
+    for a, t in zip(axs, ("Trap 1", "Trap 2")):
+        a.plot([0, 1]); a.set_title(t)
+    with house_style():
+        fig2.savefig(tmp_path / "g.pdf")
+    assert [a.get_title() for a in axs] == ["Trap 1", "Trap 2"]
+    plt.close("all")
+
+
+def test_pulse_conditions_are_kept_apart_and_get_distinct_colours():
+    import pandas as pd
+    from mfae.bulk.plots import common
+    df = pd.DataFrame({'Condition_Type': ['EP'] * 4, 'Treatment': ['LifeAct'] * 4,
+                       'Voltage_V': [100, 50, 100, 50], 'Duration_label': ['1ms'] * 4,
+                       'Fate_Status': ['intact', 'intact', 'ruptured_post', 'ruptured_post']})
+    df['Category'] = df.apply(common._prepulse_new_category_label, axis=1)
+    assert common._prepulse_category_order(df) == ["50 V, 1 ms (Intact)", "50 V, 1 ms (Ruptured)",
+                                                   "100 V, 1 ms (Intact)", "100 V, 1 ms (Ruptured)"]
+    colours = common.pulse_condition_colours([(100.0, '1ms'), (50.0, '1ms')])
+    assert len(set(colours.values())) == 2
+    assert common.duration_display('100us') == '100 µs' and common.duration_display('5ms') == '5 ms'

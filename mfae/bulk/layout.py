@@ -90,6 +90,7 @@ RENAMES = [
     (r"^Thesis_Combined_PrePulse_Trace_by_Fate$",        "Protrusion_length_before_pulse_by_fate"),
     (r"^Thesis_PrePulse_Visco_Parameter_Boxplots$",      "Viscoelastic_parameters_before_pulse_by_condition"),
     (r"^Thesis_Fate_PrePulse_Visco_Boxplots$",           "Viscoelastic_parameters_before_pulse_by_fate"),
+    (r"^Thesis_MI_Boxplots$",                            "Max_protrusion_length_per_trap_by_condition"),
     (r"^Thesis_MI_Boxplot_(.+)$",                        "Max_protrusion_length_per_trap_{1}"),
     (r"^Thesis_MI_PerTrap_Params_(.+)$",                 "Model-free_parameters_per_trap_before_pulse_{1}"),
     (r"^Thesis_MI_Parameter_Boxplots$",                  "Model-free_parameters_before_pulse_by_condition"),
@@ -186,9 +187,108 @@ def rename_outputs(root: Union[str, Path]) -> Dict[str, str]:
     return done
 
 
+# --------------------------------------------------------------------------
+# Final folders: by topic
+# --------------------------------------------------------------------------
+# The plot code writes into the working folders of build() (FOLDERS above);
+# at the end of a run organise() moves every file, by its plain name, into
+# one folder per topic. Each figure compares all conditions of the setup;
+# the file name says how they are grouped (_by_pulse, _by_fate, ...).
+TOPICS = {
+    # folder:                                   description
+    "Tables":                                   "The numbers: one row per cell (every fitted parameter and fit-quality "
+                                                "flag), which cells were analysed or excluded and why, and every value "
+                                                "behind the figures (Figure_Data/).",
+    "Fate":                                     "Intact vs ruptured cells: per pulse and per trap position.",
+    "Mechanics/Viscoelastic_before_pulse":      "Viscoelastic fits (Kelvin-Voigt / Jeffreys / Burgers) of the protrusion "
+                                                "length L(t) before the pulse (aspiration-only cells: the same window): mean "
+                                                "L(t) and SuperPlots of the fitted parameters.",
+    "Mechanics/Model-free_whole_recording":     "Model-free fits (linear, power law) of L(t) over the whole recording: mean "
+                                                "L(t) and SuperPlots of the fitted parameters.",
+    "Mechanics/Individual_fits":                "The fit of every single cell (viscoelastic and model-free).",
+    "Mechanics/Controls":                       "Checks: parameters against trap position and cell size, maximum "
+                                                "protrusion length per trap, correlations between parameters.",
+    "Uptake":                                   "Dye uptake: mean uptake over time, uptake against mechanics and "
+                                                "protrusion length, kinetics and correlation tables.",
+    "Uptake/Individual_fits":                   "The uptake fit of every single cell.",
+    "Actin":                                    "Actin: intensity over time, around the pulse, before vs after the pulse, "
+                                                "baselines.",
+    "Other":                                    "Files not sorted into a topic above.",
+}
+
+# (plain-name prefix, topic folder); first match wins
+TOPIC_OF = [
+    ("Fate_",                                    "Fate"),
+    ("Viscoelastic_fit_per_cell",                "Mechanics/Individual_fits"),
+    ("Model-free_fit_per_cell",                  "Mechanics/Individual_fits"),
+    ("Uptake_fit_per_cell",                      "Uptake/Individual_fits"),
+    ("Protrusion_length_before_pulse",           "Mechanics/Viscoelastic_before_pulse"),
+    ("Protrusion_length_over_time_by_treatment", "Mechanics/Viscoelastic_before_pulse"),
+    ("Viscoelastic_",                            "Mechanics/Viscoelastic_before_pulse"),
+    ("Protrusion_length_whole_recording",        "Mechanics/Model-free_whole_recording"),
+    ("Model-free_",                              "Mechanics/Model-free_whole_recording"),
+    ("Protrusion_length_around_pulse",           "Mechanics/Model-free_whole_recording"),
+    ("Mechanics_uptake_and_trap_position",       "Uptake"),
+    ("Uptake_",                                  "Uptake"),
+    ("Actin_",                                   "Actin"),
+    ("Mechanics_by_trap_position",               "Mechanics/Controls"),
+    ("Body_volume_vs",                           "Mechanics/Controls"),
+    ("Max_protrusion_length",                    "Mechanics/Controls"),
+    ("Cell_size_by_trap_position",               "Mechanics/Controls"),
+    ("Trap_position_heatmap",                    "Mechanics/Controls"),
+    ("Trend_along_the_trap_row",                 "Mechanics/Controls"),
+    ("Parameter_correlations",                   "Mechanics/Controls"),
+]
+
+
+def topic_of(name: str) -> str:
+    for prefix, folder in TOPIC_OF:
+        if name.lower().startswith(prefix.lower()):
+            return folder
+    return "Other"
+
+
+def organise(root: Union[str, Path]) -> Dict[str, str]:
+    """
+    Move every file of a run from the working folders into the topic folders
+    (TOPICS); the tables folder becomes Tables/. Returns {old path: new path}.
+    """
+    root = Path(root)
+    moved: Dict[str, str] = {}
+    tables_old = root / FOLDERS['tables'][0]
+    if tables_old.is_dir():
+        tables_new = root / "Tables"
+        tables_new.mkdir(exist_ok=True)
+        for f in sorted(tables_old.iterdir()):
+            dest = tables_new / f.name
+            if not dest.exists():
+                f.rename(dest)
+                moved[f.relative_to(root).as_posix()] = dest.relative_to(root).as_posix()
+    work = [root / name for k, (name, _) in FOLDERS.items() if k != 'tables']
+    for top in work:
+        if not top.is_dir():
+            continue
+        for f in sorted(p for p in top.rglob('*') if p.is_file()):
+            folder = root / topic_of(f.name)
+            folder.mkdir(parents=True, exist_ok=True)
+            dest, k = folder / f.name, 2
+            while dest.exists():                       # same name from two cohort folders
+                dest = folder / f"{f.stem}_{k}{f.suffix}"
+                k += 1
+            f.rename(dest)
+            moved[f.relative_to(root).as_posix()] = dest.relative_to(root).as_posix()
+    for top in [tables_old] + work:
+        if top.is_dir():
+            remove_empty_folders(top)
+            if top.is_dir() and not any(top.iterdir()):
+                top.rmdir()
+    return moved
+
+
 # File-name prefix -> what the figure shows (for README.txt). First match wins.
 PLOT_NOTES = [
     ("Viscoelastic_fit_per_cell",         "viscoelastic best fit for every aspirated cell of one treatment"),
+    ("Max_protrusion_length_per_trap_by_condition", "maximum protrusion length per trap, one panel per condition"),
     ("Max_protrusion_length_per_trap",    "maximum protrusion length per trap, one condition"),
     ("Protrusion_length_over_time_by_treatment", "mean protrusion length over time, treatments overlaid"),
     ("Protrusion_length_before_pulse_by_condition", "mean protrusion length before the pulse, cohorts overlaid"),
@@ -233,7 +333,7 @@ PLOT_NOTES = [
     ("Uptake_kinetics_table",             "uptake time constants and amplitudes (table)"),
     ("Uptake_vs_mechanics",               "mechanics against dye uptake"),
     ("Mechanics_uptake_and_trap_position_3D", "mechanics, uptake and trap position together"),
-    ("Fate_pie",                          "intact vs ruptured cells for one treatment and pulse"),
+    ("Fate_pie",                          "intact vs ruptured cells for one treatment, one pie per voltage and pulse"),
     ("Fate_per_trap",                     "intact vs ruptured per trap position"),
     ("Fate_counts_by_pulse",              "intact / ruptured counts per pulse (table)"),
     ("Cell_size_by_trap_position",        "cell size against trap position"),
@@ -337,22 +437,28 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         lines += [f"Aspiration-only controls (no pulse) added from: {c}"]
     if source is not None or controls:
         lines += [""]
+    organised = (root / "Tables").is_dir() or any((root / t).is_dir() for t in TOPICS if t != "Tables")
+    tables = "Tables" if organised else FOLDERS['tables'][0]
     lines += [
-        "Start with 0_Tables/mechanics_results_all_traps.csv (one row per trap) and",
-        "0_Tables/attrition_per_experiment.csv (which cells were analysed and why others were not).",
-        "Aspiration = no pulse; pulsed = electroporated. Pulse folders are named <voltage>_<duration>.",
+        f"Start with {tables}/mechanics_results_all_traps.csv (one row per cell) and",
+        f"{tables}/attrition_per_experiment.csv (which cells were analysed and why others were not).",
+        "Aspiration = no pulse; pulsed = electroporated (<voltage>V_<duration>, e.g. 100V_1ms).",
         "Model-free = fits of the protrusion length L(t) without a material model (linear, power law);",
         "viscoelastic = Kelvin-Voigt / Jeffreys / Burgers fits. Uptake plateau = fitted amplitude A;",
-        "uptake at 100 s = measured 100 s after the pulse.",
-        "Each figure folder has single-condition sub-folders and an All_... folder with the comparisons.",
+        "uptake at 100 s = measured 100 s after the pulse. Every figure compares all conditions of",
+        "this setup; the file name says how they are grouped (_by_pulse, _by_fate, _per_trap, ...).",
         "",
     ]
-    for key, (name, desc) in FOLDERS.items():
+    sections = ([(t, d) for t, d in TOPICS.items()] if organised
+                else [(name, desc) for name, desc in FOLDERS.values()])
+    for name, desc in sections:
         d = root / name
         if not d.is_dir():
             continue
         lines += [f"{name}/", f"    {desc}"]
-        files = sorted(p for p in d.rglob('*') if p.is_file())
+        sub_topics = [t for t in TOPICS if t.startswith(name + "/")] if organised else []
+        files = sorted(p for p in d.rglob('*') if p.is_file()
+                       and not any((root / t) in p.parents for t in sub_topics))
         for f in files:
             rel = f.relative_to(d).as_posix()
             lines.append(f"    {rel:<58} {_note(f.name)}".rstrip())

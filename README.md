@@ -606,52 +606,60 @@ Output/Bulk_Analysis_results/
 └── Symmetric_Efield/<YYMMDD_HHMM>/
 
 <setup>/<YYMMDD_HHMM>/
-├── README.txt
-├── 0_Tables/                  mechanics_results_all_traps.csv (one row per trap: fate, every fitted
-│                              parameter and fit-quality flag), attrition_per_experiment.csv (cells
-│                              found / analysed / excluded and why), Figure_Data/ (every plotted value)
-├── 1_Aspiration_Mechanics/    aspiration-only cells: viscoelastic fits, treatments compared, controls
-│   ├── <Treatment>/           one treatment (e.g. WT/, CytD/)
-│   └── All_treatments/        treatments compared
-├── 2_Before_Pulse/            pulsed vs aspiration-only cells, fitted before the pulse; fate vs mechanics
-│   ├── Aspiration/  <pulse>/  one cohort (<pulse> = e.g. 100V_5ms)
-│   └── All_conditions/        cohorts compared
-├── 3_At_Pulse/                fate (intact / ruptured) per pulse and trap, uptake and actin around the pulse
-│   ├── <pulse>/
-│   └── All_conditions/
-└── 4_Whole_Trace/             whole-recording fits, mean uptake traces, uptake per trap
-    ├── <pulse>/
-    └── All_conditions/
+├── README.txt                     every file and what it shows
+├── Tables/                        mechanics_results_all_traps.csv (one row per cell: fate, every fitted
+│                                  parameter and fit-quality flag), attrition_per_experiment.csv (cells
+│                                  found / analysed / excluded and why), Figure_Data/ (every plotted value)
+├── Fate/                          intact vs ruptured: one pie per voltage and pulse, fate per trap
+├── Mechanics/
+│   ├── Viscoelastic_before_pulse/ viscoelastic fits (Kelvin-Voigt / Jeffreys / Burgers) of the protrusion
+│   │                              length L(t) before the pulse: mean L(t), SuperPlots of the parameters
+│   ├── Model-free_whole_recording/ model-free fits (linear, power law) over the whole recording:
+│   │                              mean L(t), SuperPlots of the parameters
+│   ├── Individual_fits/           the fit of every single cell (viscoelastic and model-free)
+│   └── Controls/                  checks: parameters vs trap position and cell size, maximum
+│                                  protrusion length per trap, correlations between parameters
+├── Uptake/                        mean dye uptake over time, uptake vs mechanics and protrusion length,
+│   │                              kinetics and correlation tables
+│   └── Individual_fits/           the uptake fit of every single cell
+└── Actin/                         actin over time, around the pulse, before vs after the pulse
 ```
 
-The treatment and pulse folders are made for the conditions in your data; folders a run writes
-nothing to are removed. Figures can be redrawn from `0_Tables/Figure_Data/` without rerunning
-(`mfae.bulk.figure_data.load_all(...)`).
+Folders a run writes nothing to are left out. Figures can be redrawn from `Tables/Figure_Data/`
+without rerunning (`mfae.bulk.figure_data.load_all(...)`).
+
+**What the figures compare.** Every figure compares all cohorts of the setup side by side: the
+aspiration-only cells ("No pulse") and, for each voltage and pulse duration (e.g. `50 V, 1 ms` and
+`100 V, 1 ms` are always kept apart), the cells that stayed intact and those that ruptured.
+Figures have no titles (the file name and `README.txt` say what they show); panels of a
+multi-panel figure are labelled.
 
 **File names say what a figure shows, then how it is grouped, then the cohort**, e.g.
 `Viscoelastic_parameters_before_pulse_by_fate.pdf`, `Protrusion_length_whole_recording_by_condition.pdf`,
-`Max_protrusion_length_per_trap_100V_1ms_intact.pdf`, `Fate_pie_LifeAct_1ms.pdf`. The folder gives the
-phase (before the pulse / at the pulse / whole recording) and the condition. Words used:
+`Max_protrusion_length_per_trap_by_condition.pdf`, `Fate_pie_LifeAct.pdf`. Words used:
 
 | Word | Means |
 |---|---|
-| aspiration | aspiration only, no pulse |
+| aspiration / No pulse | aspiration only, no pulse |
 | viscoelastic | Kelvin-Voigt / Jeffreys / Burgers fits of the protrusion length L(t) |
 | model-free | fits of L(t) without a material model (linear, power law) |
-| by_condition / by_fate / by_treatment | cohorts overlaid or compared side by side |
+| before_pulse / whole_recording | the part of the recording that was fitted |
+| by_condition | all cohorts (No pulse, each voltage and pulse duration) compared |
+| by_fate | the same, with intact and ruptured cells shown separately |
+| by_treatment | treatments (e.g. WT, CytD) compared |
 | per_trap / per_cell | one value or panel per trap position / per cell |
 | uptake_plateau | the fitted dye uptake amplitude |
 | uptake_at_100s | dye uptake measured 100 s after the pulse |
 
 Each run's `README.txt` describes every file. The names are set in one table, `RENAMES` in
-`mfae/bulk/layout.py`.
+`mfae/bulk/layout.py`, and the folder of each name in `TOPIC_OF` next to it.
 
 ### Cell tags
 
 The bulk analysis takes what happened to each cell (ruptured, not viable, detection failed, ...)
 from your tags in each experiment's `Run_Info/cell_annotations.csv`; see
 [Tagging the cells](#tagging-the-cells-review). Excluded cells are only counted in the attrition
-table (`0_Tables/attrition_per_experiment.csv`). An unknown tag is reported and counted as a
+table (`Tables/attrition_per_experiment.csv`). An unknown tag is reported and counted as a
 detection failure; a row marked `CHECK: analysed cell changed` is reported and its tag used as it is.
 
 Tags written into file names the earlier way (`Trap_03_protrusion_trace_R.csv`, and older

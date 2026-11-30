@@ -578,6 +578,70 @@ def _row_bucket_fate(row: pd.Series) -> str:
     return f"{base} (intact)"
 
 
+_BUCKET_RE = re.compile(r"(?i)\bEP-(pre|whole|post)\s+([0-9.]+)\s*V\s+(\S+)(?:\s+\((intact|ruptured)\))?")
+
+
+def _bucket_condition(bucket_label: str):
+    """'EP-pre 100V 1ms (intact)' -> (100.0, '1ms'); ASP / unknown -> None."""
+    m = _BUCKET_RE.search(str(bucket_label))
+    return (float(m.group(2)), m.group(3)) if m else None
+
+
+def _bucket_display(bucket_label: str) -> str:
+    """Plain label for a bucket: 'ASP' -> 'No pulse', 'EP-pre 100V 1ms (intact)' -> '100 V, 1 ms (Intact)'.
+    Cells that entered after the pulse ('EP-post') say so."""
+    if bucket_label == 'ASP':
+        return bp.format_condition_label(condition_type='ASP')
+    m = _BUCKET_RE.search(str(bucket_label))
+    if not m:
+        return str(bucket_label)
+    fate = {'intact': 'intact', 'ruptured': 'ruptured_post'}.get((m.group(4) or '').lower())
+    lab = bp.format_condition_label(condition_type='EP', voltage_v=float(m.group(2)),
+                                    duration_label=m.group(3), fate_status=fate, with_fate=bool(fate))
+    return lab + (", entered after the pulse" if m.group(1).lower() == 'post' else "")
+
+
+def _plot_max_length_per_trap_panels(bucketed_max_records: Dict[str, list], output_dir: Path) -> None:
+    """
+    Maximum protrusion length per trap, one panel per cohort (No pulse, then
+    each voltage / pulse duration / fate), all in one figure with a shared
+    length axis: Thesis_MI_Boxplots.pdf.
+    """
+    buckets = [b for b, r in bucketed_max_records.items() if r]
+    if not buckets:
+        return
+    conds = [c for c in (_bucket_condition(b) for b in buckets) if c]
+    rank = {c: i for i, c in enumerate(bp.sort_pulse_conditions(set(conds)))}
+    buckets.sort(key=lambda b: (b != 'ASP', 'EP-post' in b, rank.get(_bucket_condition(b), 99),
+                                '(ruptured)' in b.lower(), b))
+    n = len(buckets)
+    ncol = min(n, 3)
+    nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(5.2 * ncol, 4.2 * nrow), squeeze=False, sharey=True)
+    for ax in axes.flat[n:]:
+        ax.set_visible(False)
+    for ax, bucket in zip(axes.flat, buckets):
+        df_max = pd.DataFrame(bucketed_max_records[bucket])
+        trap_order = [f"T{t}" for t in sorted(df_max['Trap_Int'].unique())]
+        sns.boxplot(data=df_max, x='Trap', y='Max_Length_um', color='lightgray',
+                    showfliers=False, boxprops=dict(alpha=0.4), order=trap_order, ax=ax)
+        sns.stripplot(data=df_max, x='Trap', y='Max_Length_um', color='black',
+                      size=6, jitter=True, edgecolor='black', linewidth=0.8,
+                      alpha=0.7, order=trap_order, ax=ax)
+        label = f"{_bucket_display(bucket)} (n={len(df_max)})"
+        if n > 1:
+            ax.set_title(label, fontweight='bold')          # panel label
+            ax.set_xlabel('Trap')
+        else:
+            ax.set_xlabel(f"Trap  ({label})")
+        ax.set_ylabel('Max protrusion length (µm)' if ax in axes[:, 0] else '')
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+    fig.tight_layout()
+    utils.save_plot_pdf(output_dir / "Thesis_MI_Boxplots.pdf")
+    plt.close(fig)
+
+
 def _parse_bucket_to_style(bucket_label: str) -> Tuple[str, str]:
     """
     Parse a bucket label produced by `_condition_bucket_fate` /
@@ -832,32 +896,7 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
                     'Max_Length_um': float(max_val),
                 })
 
-    for bucket, records in bucketed_max_records.items():
-        df_max = pd.DataFrame(records)
-        if df_max.empty:
-            continue
-
-        fig, ax = plt.subplots(figsize=(8, 6))
-        trap_order = [f"T{t}" for t in sorted(df_max['Trap_Int'].unique())]
-
-        sns.boxplot(data=df_max, x='Trap', y='Max_Length_um', color='lightgray',
-                    showfliers=False, boxprops=dict(alpha=0.4),
-                    order=trap_order, ax=ax)
-        sns.stripplot(data=df_max, x='Trap', y='Max_Length_um', color='black',
-                      size=6, jitter=True, edgecolor='black', linewidth=0.8,
-                      alpha=0.7, order=trap_order, ax=ax)
-
-        ax.set_title(bucket, fontweight='bold')
-        ax.set_xlabel('Trap ID')
-        ax.set_ylabel('Max Protrusion Length (µm)')
-        ax.tick_params(axis='x', rotation=45)
-
-        plt.tight_layout()
-        target_dir = _resolve_output_dir(bucket, output_dir, output_dir_map)
-        utils.save_plot_pdf(
-            target_dir / f"Thesis_MI_Boxplot_{_safe_filename(bucket)}.pdf"
-        )
-        plt.close()
+    _plot_max_length_per_trap_panels(bucketed_max_records, output_dir)
 
     if not bucketed_traces:
         return
@@ -869,6 +908,12 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
     # the (Treatment) axis. Colour follows (protocol) via the bucket parser
     # routed through bp.PULSE_TRACE_PALETTE; fate drives linestyle.
     cell_type_for_plot = _cell_type_from_grouped_data(grouped_data)
+    # a clearly different colour per (voltage, pulse duration)
+    ep_conditions = [c for c in (_bucket_condition(b) for b in ep_buckets) if c]
+    ep_buckets = sorted(ep_buckets, key=lambda b: (bp.sort_pulse_conditions(ep_conditions).index(_bucket_condition(b))
+                                                   if _bucket_condition(b) else 99, b))
+    ordered_buckets = (["ASP"] if "ASP" in bucketed_traces else []) + ep_buckets
+    condition_colour = bp.pulse_condition_colours(ep_conditions)
 
     # Reference styling: matches plot_thesis_combined_prepulse_trace_by_fate.
     bp.apply_thesis_rcparams()
@@ -924,8 +969,8 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
             colour = bp.NO_PULSE_COLOUR
             fate_key = 'baseline'
         else:
-            colour = bp.PULSE_TRACE_PALETTE.get(('EP', protocol),
-                                                 bp.PULSE_100US_COLOUR)
+            colour = condition_colour.get(_bucket_condition(bucket),
+                                          bp.PULSE_TRACE_PALETTE.get(('EP', protocol), bp.PULSE_100US_COLOUR))
             fate_key = fate
         is_baseline = (bucket == 'ASP') and (len(ep_buckets) > 0)
 
@@ -934,7 +979,7 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
                                           treatment=cell_type_for_plot,
                                           is_baseline=is_baseline)
         ax.plot(c_t, c_mean, markevery=bp.markevery_from(c_t),
-                label=f'{bucket} (n={n_start})', **lkw)
+                label=f'{_bucket_display(bucket)} (n={n_start})', **lkw)
         ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
                         color=colour, alpha=bp.TRACE_BAND_ALPHA,
                         linewidth=0)
@@ -1327,20 +1372,26 @@ def plot_thesis_mi_wholetrace_parameter_boxplots(mechanics_df: pd.DataFrame,
 
     df['Winner_Slope_Whole'] = df.apply(_mi_whole_winner_slope, axis=1)
 
-    # SuperPlot expects a 'Category' column identifying x-axis position.
-    df['Category'] = df['Bucket']
+    # SuperPlot expects a 'Category' column identifying x-axis position;
+    # plain labels ('100 V, 1 ms (Intact)'), lower voltage / shorter pulse first.
+    conds = [c for c in (_bucket_condition(b) for b in order) if c]
+    rank = {c: i for i, c in enumerate(bp.sort_pulse_conditions(set(conds)))}
+    order = sorted(order, key=lambda b: (b != 'ASP', 'EP-post' in b,
+                                         rank.get(_bucket_condition(b), 99), '(ruptured)' in b))
+    df['Category'] = df['Bucket'].map(_bucket_display)
+    order = [_bucket_display(b) for b in order]
 
-    # Intact-vs-Ruptured bracket pairs within each EP-whole duration.
+    # Intact-vs-Ruptured bracket pairs within each pulse condition.
     bracket_pairs: List[Tuple[int, int]] = []
     for i, cat in enumerate(order):
-        if '(intact)' in cat.lower():
-            twin = cat.replace('(intact)', '(ruptured)')
+        if '(Intact)' in cat:
+            twin = cat.replace('(Intact)', '(Ruptured)')
             if twin in order:
                 bracket_pairs.append((i, order.index(twin)))
 
     panels = [
         ('Winner_Slope_Whole',
-         r'Rate: $m$ (µm/s) if Linear; $b$ (–) if Power-Law',
+         r'Slope $m$ (µm/s) or exponent $b$ (–)',
          'Slope (winner-model)'),
         ('MI_Whole_PL_a',
          r'Amplitude $a$ (µm)',
@@ -1993,10 +2044,10 @@ def plot_thesis_fate_counts(mechanics_df: pd.DataFrame,
     ASP cells are dropped because "pulse regime" is the grouping axis;
     ASP has no pulse.
 
-    File naming: `Thesis_Fate_Pie_{Treatment}_{Duration_label}.pdf`
-                 e.g. `Thesis_Fate_Pie_WT_100us.pdf`.
+    File naming: `Thesis_Fate_Pie_{Treatment}.pdf`, one panel per
+                 (voltage, pulse duration), e.g. `Thesis_Fate_Pie_WT.pdf`.
     Counts CSV (`Thesis_Fate_Counts_by_Pulse.csv`) is keyed on
-    (Treatment, Duration_label) with the same numeric columns as before.
+    (Treatment, Voltage_V, Duration_label) with the same numeric columns as before.
     """
     if mechanics_df is None or mechanics_df.empty:
         logger.warning("Fate histogram skipped: mechanics_df is empty.")
@@ -2013,17 +2064,17 @@ def plot_thesis_fate_counts(mechanics_df: pd.DataFrame,
         logger.warning("Fate histogram skipped: no EP cells in mechanics_df.")
         return
 
-    # ---- Count intact / ruptured_post per (Treatment, Duration_label) -----
+    # ---- Count intact / ruptured_post per (Treatment, Voltage, Duration) --
+    KEYS = ['Treatment', 'Voltage_V', 'Duration_label']
+    ep_mech['Voltage_V'] = pd.to_numeric(ep_mech.get('Voltage_V'), errors='coerce')
     counts_analysis = (
-        ep_mech.groupby(['Treatment', 'Duration_label', 'Fate_Status'])
-        .size()
-        .unstack(fill_value=0)
+        ep_mech.groupby(KEYS, dropna=False)['Fate_Status'].value_counts().unstack(fill_value=0)
     )
     for col in ('intact', 'ruptured_post'):
         if col not in counts_analysis.columns:
             counts_analysis[col] = 0
 
-    # ---- Pull excluded counts per (Treatment, Duration_label) -------------
+    # ---- Pull excluded counts per (Treatment, Voltage, Duration) ---------
     EXCLUDED_BUCKETS = [
         'ruptured_pre_pulse',
         'not_viable',
@@ -2032,104 +2083,84 @@ def plot_thesis_fate_counts(mechanics_df: pd.DataFrame,
     ]
     excluded_counts = pd.Series(dtype=int)
     if attrition_df is not None and not attrition_df.empty:
-        ep_att = attrition_df.loc[attrition_df['Condition_Type'] == 'EP']
+        ep_att = attrition_df.loc[attrition_df['Condition_Type'] == 'EP'].copy()
         if not ep_att.empty and 'Treatment' in ep_att.columns:
+            ep_att['Voltage_V'] = pd.to_numeric(ep_att.get('Voltage_V'), errors='coerce')
             present_buckets = [b for b in EXCLUDED_BUCKETS if b in ep_att.columns]
             if present_buckets:
                 excluded_counts = (
                     ep_att.assign(_excluded=ep_att[present_buckets].sum(axis=1))
-                          .groupby(['Treatment', 'Duration_label'])['_excluded'].sum()
+                          .groupby(KEYS, dropna=False)['_excluded'].sum()
                 )
 
-    # ---- Assemble tidy count table (rows = (Treatment, Duration_label)) ---
+    # ---- Assemble tidy count table (rows = (Treatment, Voltage, Duration)) -
     all_keys = set(counts_analysis.index) | set(excluded_counts.index)
-    # Sort by treatment first (WT before CytD), then by duration
     treatment_order = {'WT': 0, 'CytD': 1}
     sorted_keys = sorted(
         all_keys,
-        key=lambda k: (treatment_order.get(k[0], 99), _duration_sort_key(k[1])),
+        key=lambda k: (treatment_order.get(k[0], 99), str(k[0]),
+                       k[1] if pd.notna(k[1]) else 1e9, _duration_sort_key(k[2])),
     )
     tidy = pd.DataFrame({
-        'intact'        : [int(counts_analysis.get('intact',        pd.Series()).get(k, 0)) for k in sorted_keys],
-        'ruptured_post' : [int(counts_analysis.get('ruptured_post', pd.Series()).get(k, 0)) for k in sorted_keys],
-        'excluded'      : [int(excluded_counts.get(k, 0))                                   for k in sorted_keys],
-    }, index=pd.MultiIndex.from_tuples(sorted_keys, names=['Treatment', 'Duration_label']))
+        'intact'        : [int(counts_analysis['intact'].get(k, 0))        for k in sorted_keys],
+        'ruptured_post' : [int(counts_analysis['ruptured_post'].get(k, 0)) for k in sorted_keys],
+        'excluded'      : [int(excluded_counts.get(k, 0))                  for k in sorted_keys],
+    }, index=pd.MultiIndex.from_tuples(sorted_keys, names=KEYS))
 
-    # ---- Draw: one pie per (Treatment, Duration_label) --------------------
+    # ---- Draw: one figure per treatment, one pie per (voltage, duration) --
     labels_by_key = {
         'intact'        : 'Intact',
         'ruptured_post' : 'Ruptured (post-pulse)',
         'excluded'      : 'Excluded (all reasons)',
     }
+    fallback_colours = ['#1065AB', '#D75F4C', '#2E8B57', '#8E44AD', '#E69F00', '#5DA5D5']
 
-    for (treatment, duration), row in tidy.iterrows():
-        counts = [int(row['intact']), int(row['ruptured_post']), int(row['excluded'])]
-        keys   = ('intact', 'ruptured_post', 'excluded')
-        keys_present = [k for k, c in zip(keys, counts) if c > 0]
-        vals_present = [c for c in counts if c > 0]
-        if not vals_present:
-            logger.warning(f"Fate pie ({treatment}, {duration}) skipped: all-zero counts.")
+    for treatment in dict.fromkeys(k[0] for k in sorted_keys):
+        rows = [(k, r) for k, r in tidy.iterrows() if k[0] == treatment and r.sum() > 0]
+        if not rows:
+            logger.warning(f"Fate pie ({treatment}) skipped: all-zero counts.")
             continue
-
-        # Grammar-based colours for intact/ruptured; grey for excluded.
-        # Under the flipped hatch semantics: intact = solid + white ///
-        # hatch (loud), ruptured = white bg + coloured \\\ hatch (recessive).
-        # Excluded stays neutral grey.
-        protocol = utils.get_protocol_key(
-            type('M', (), {'condition_type': 'EP', 'duration_label': duration})()
-        )
-        grammar_color = utils.get_style_color(treatment, protocol)
-
-        # Build per-wedge kwargs. Excluded goes through raw kwargs; intact
-        # and ruptured go through get_bar_kwargs so their hatch pattern
-        # matches every other bar/pie in Chapter 3.
-        wedge_kwargs_list = []
-        for k in keys_present:
-            if k == 'excluded':
-                wedge_kwargs_list.append(dict(
-                    facecolor=utils.MFA_STYLE_EXCLUDED_COLOR,
-                    edgecolor='white',
-                    hatch='',
-                    linewidth=1.0,
-                ))
-            else:
-                wedge_kwargs_list.append(utils.get_bar_kwargs(
-                    treatment, protocol, fate=k,
-                ))
-
-        fig, ax = plt.subplots(figsize=(3.6, 3.6))
-        total = sum(vals_present)
-        pie_labels  = [f"{labels_by_key[k]}\n(n={c}, {100*c/total:.0f}%)"
-                       for k, c in zip(keys_present, vals_present)]
-
-        wedges, _texts = ax.pie(
-            vals_present,
-            labels=pie_labels,
-            # Colours are set per-wedge below, so pass a neutral placeholder.
-            colors=['white'] * len(vals_present),
-            startangle=90,
-            counterclock=False,
-            textprops=dict(fontsize=8),
-        )
-        # Apply grammar-specified facecolor / edgecolor / hatch per wedge.
-        for w, wkw in zip(wedges, wedge_kwargs_list):
-            w.set_facecolor(wkw['facecolor'])
-            w.set_edgecolor(wkw['edgecolor'])
-            w.set_linewidth(wkw['linewidth'])
-            if wkw.get('hatch'):
-                w.set_hatch(wkw['hatch'])
-
-        ax.set_title(f"{treatment} - {duration} pulse  (N={total} candidates)",
-                     fontsize=10, fontweight='bold')
-        ax.axis('equal')
-
-        plt.tight_layout()
-        # Directory routing uses duration key (existing convention); the
-        # Treatment split is captured in the filename.
-        target_dir = (output_dir_map.get(duration, output_dir)
-                      if output_dir_map is not None else output_dir)
-        utils.save_plot_pdf(target_dir / f"Thesis_Fate_Pie_{treatment}_{duration}.pdf")
-        plt.close()
+        n = len(rows)
+        ncol = min(n, 3)
+        nrow = int(np.ceil(n / ncol))
+        fig, axes = plt.subplots(nrow, ncol, figsize=(4.6 * ncol, 4.4 * nrow), squeeze=False)
+        for ax in axes.flat[n:]:
+            ax.set_visible(False)
+        for i, ((_, volt, duration), row) in enumerate(rows):
+            ax = axes.flat[i]
+            counts = [int(row['intact']), int(row['ruptured_post']), int(row['excluded'])]
+            keys = ('intact', 'ruptured_post', 'excluded')
+            keys_present = [k for k, c in zip(keys, counts) if c > 0]
+            vals_present = [c for c in counts if c > 0]
+            protocol = utils.get_protocol_key(
+                type('M', (), {'condition_type': 'EP', 'duration_label': duration})()
+            )
+            colour = (utils.MFA_STYLE_COLOR.get((treatment, protocol))
+                      or fallback_colours[i % len(fallback_colours)])
+            total = sum(vals_present)
+            pie_labels = [f"{labels_by_key[k]}\n(n={c}, {100*c/total:.0f}%)"
+                          for k, c in zip(keys_present, vals_present)]
+            wedges, _texts = ax.pie(vals_present, labels=pie_labels,
+                                    colors=['white'] * len(vals_present),
+                                    startangle=90, counterclock=False,
+                                    textprops=dict(fontsize=13))
+            for w, k in zip(wedges, keys_present):
+                if k == 'excluded':
+                    w.set_facecolor(utils.MFA_STYLE_EXCLUDED_COLOR); w.set_edgecolor('white')
+                elif k == 'ruptured_post':
+                    w.set_facecolor('white'); w.set_edgecolor(colour)
+                    w.set_hatch(utils.MFA_STYLE_RUPTURED_HATCH)
+                else:
+                    w.set_facecolor(colour); w.set_edgecolor(colour)
+                w.set_linewidth(1.0)
+            cond = bp.format_condition_label('EP', voltage_v=volt if pd.notna(volt) else None,
+                                             duration_label=duration)
+            # panel label below the pie (kept even when it is the only panel)
+            ax.set_xlabel(f"{cond}  (N = {total} cells)", fontsize=15, fontweight='bold')
+            ax.axis('equal')
+        fig.tight_layout()
+        utils.save_plot_pdf(output_dir / f"Thesis_Fate_Pie_{treatment}.pdf")
+        plt.close(fig)
 
     # ---- Write counts CSV (with derived fractions) -----------------------
     tidy_out = tidy.copy()
@@ -2146,8 +2177,8 @@ def plot_thesis_fate_counts(mechanics_df: pd.DataFrame,
         np.nan,
     )
     tidy_out.to_csv(output_dir / "Thesis_Fate_Counts_by_Pulse.csv")
-    frac_lines = [f"({t},{d})={f:.2f}"
-                  for (t, d), f in tidy_out['fraction_ruptured'].items()
+    frac_lines = [f"({t},{v:g} V,{d})={f:.2f}"
+                  for (t, v, d), f in tidy_out['fraction_ruptured'].items()
                   if np.isfinite(f)]
     logger.info("Fate pies written; fractions ruptured: " + ", ".join(frac_lines))
 
@@ -3627,28 +3658,16 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     asp_pairs = set(zip(visco_pass.loc[asp_mask, 'Experiment_Folder'],
                         visco_pass.loc[asp_mask, 'Trap_ID']))
  
-    durations = sorted(
-        mechanics_df.loc[mechanics_df['Condition_Type'] == 'EP', 'Duration_label']
-                    .dropna().unique(),
-        key=_duration_sort_key,
-    )
-    if not durations:
-        logger.warning("Combined pre-pulse trace skipped: no EP durations.")
+    # EP cohorts: one per (voltage, pulse duration, fate), so 50 V and 100 V
+    # cells are never pooled.
+    ep_rows = visco_pass.loc[(visco_pass['Condition_Type'] == 'EP')
+                             & visco_pass['Fate_Status'].isin(['intact', 'ruptured_post'])]
+    ep_cohort = {(r.Experiment_Folder, r.Trap_ID): (bp.as_voltage(r.Voltage_V), str(r.Duration_label), r.Fate_Status)
+                 for r in ep_rows.itertuples(index=False)}
+    if not ep_cohort and not asp_pairs:
+        logger.warning("Combined pre-pulse trace skipped: no cells passed the pre-pulse fit.")
         return
-    target_dur = durations[0]
- 
-    intact_mask = ((visco_pass['Condition_Type'] == 'EP')
-                   & (visco_pass['Duration_label'] == target_dur)
-                   & (visco_pass['Fate_Status'] == 'intact'))
-    ep_intact_pairs = set(zip(visco_pass.loc[intact_mask, 'Experiment_Folder'],
-                              visco_pass.loc[intact_mask, 'Trap_ID']))
- 
-    rupt_mask = ((visco_pass['Condition_Type'] == 'EP')
-                 & (visco_pass['Duration_label'] == target_dur)
-                 & (visco_pass['Fate_Status'] == 'ruptured_post'))
-    ep_rupt_pairs = set(zip(visco_pass.loc[rupt_mask, 'Experiment_Folder'],
-                            visco_pass.loc[rupt_mask, 'Trap_ID']))
- 
+
     # -----------------------------------------------------------------
     # Per-cell trace extraction.
     #
@@ -3662,7 +3681,9 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     #   3. Truncate to the shared global_pre_dur window, which is now
     #      measured from cell entry.
     # -----------------------------------------------------------------
-    traces: Dict[str, list] = {'asp': [], 'intact': [], 'ruptured': []}
+    traces: Dict[object, list] = {'asp': []}
+    for k in set(ep_cohort.values()):
+        traces[k] = []
     for gk, traps in grouped_data.items():
         if not traps:
             continue
@@ -3683,9 +3704,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
                 if len(t) > 0:
                     traces['asp'].append((t, L))
  
-            elif (meta.condition_type == 'EP'
-                  and meta.duration_label == target_dur
-                  and (key in ep_intact_pairs or key in ep_rupt_pairs)):
+            elif meta.condition_type == 'EP' and key in ep_cohort:
                 pf = meta.pulse_frame
                 times = np.asarray(trap.protrusion_data.get('Time_s', []),
                                     dtype=float)
@@ -3710,10 +3729,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
                 if len(t) == 0:
                     continue
  
-                if key in ep_intact_pairs:
-                    traces['intact'].append((t, L))
-                elif key in ep_rupt_pairs:
-                    traces['ruptured'].append((t, L))
+                traces[ep_cohort[key]].append((t, L))
  
     # -----------------------------------------------------------------
     # Aggregation grid.
@@ -3753,27 +3769,20 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     if global_pre_dur is not None:
         ax.axvspan(0, float(global_pre_dur), color='0.92', alpha=0.5, zorder=0)
 
-    dur_key   = str(target_dur)
-    ep_colour = bp.PULSE_TRACE_PALETTE.get(('EP', dur_key), bp.PULSE_100US_COLOUR)
-
-    nopulse_label   = bp.format_condition_label(condition_type='ASP')
-    ep_intact_label = bp.format_condition_label(
-        condition_type='EP', voltage_v=100, duration_label=dur_key,
-        fate_status='intact', with_fate=True)
-    ep_rupt_label   = bp.format_condition_label(
-        condition_type='EP', voltage_v=100, duration_label=dur_key,
-        fate_status='ruptured_post', with_fate=True)
-
-    plot_order = [
-        ('asp',      bp.NO_PULSE_COLOUR, 'baseline',       True,  nopulse_label),
-        ('intact',   ep_colour,          'intact',         False, ep_intact_label),
-        ('ruptured', ep_colour,          'ruptured_post',  False, ep_rupt_label),
-    ]
+    combos = bp.sort_pulse_conditions({(v, d) for v, d, _f in ep_cohort.values()})
+    colours = bp.pulse_condition_colours(combos)
+    plot_order = [('asp', bp.NO_PULSE_COLOUR, 'baseline', True,
+                   bp.format_condition_label(condition_type='ASP'))]
+    for v, d in combos:
+        for fate in ('intact', 'ruptured_post'):
+            plot_order.append(((v, d, fate), colours[(v, d)], fate, False,
+                               bp.format_condition_label(condition_type='EP', voltage_v=v, duration_label=d,
+                                                         fate_status=fate, with_fate=True)))
 
     SMALL_COHORT_N = 3
 
     for key, colour, fate, is_baseline, base_label in plot_order:
-        trace_list = traces[key]
+        trace_list = traces.get(key, [])
         n = len(trace_list)
         if n == 0:
             continue
@@ -3853,54 +3862,28 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
     asp_pairs = set(zip(mi_pass.loc[asp_mask, 'Experiment_Folder'],
                         mi_pass.loc[asp_mask, 'Trap_ID']))
 
-    def _ep_pairs(dur: str, fate: str) -> set:
-        m = mi_pass.loc[
-            (mi_pass['Condition_Type'] == 'EP')
-            & (mi_pass['Duration_label'] == dur)
-            & (mi_pass['Fate_Status'] == fate)
-        ]
-        return set(zip(m['Experiment_Folder'], m['Trap_ID']))
+    # cohort tuples: (key, pairs, pulse_colour, fate, label); one EP cohort
+    # per (voltage, pulse duration, fate) so 50 V and 100 V are never pooled.
+    ep_rows = mi_pass.loc[(mi_pass['Condition_Type'] == 'EP')
+                          & mi_pass['Fate_Status'].isin(['intact', 'ruptured_post'])]
+    ep_groups: Dict[tuple, set] = {}
+    for r in ep_rows.itertuples(index=False):
+        k = (bp.as_voltage(r.Voltage_V), str(r.Duration_label), r.Fate_Status)
+        ep_groups.setdefault(k, set()).add((r.Experiment_Folder, r.Trap_ID))
+    combos = bp.sort_pulse_conditions({(v, d) for v, d, _f in ep_groups})
+    colours = bp.pulse_condition_colours(combos)
+    cohort_defs = [('asp', asp_pairs, bp.NO_PULSE_COLOUR, 'baseline',
+                    bp.format_condition_label(condition_type='ASP'))]
+    for v, d in combos:
+        for fate in ('intact', 'ruptured_post'):
+            if (v, d, fate) in ep_groups:
+                cohort_defs.append(((v, d, fate), ep_groups[(v, d, fate)], colours[(v, d)], fate,
+                                    bp.format_condition_label(condition_type='EP', voltage_v=v,
+                                                              duration_label=d, fate_status=fate,
+                                                              with_fate=True)))
 
-    # cohort tuples: (key, pairs, pulse_colour, fate, label)
-    nopulse_label = bp.format_condition_label(condition_type='ASP')
-    cohort_defs = [
-        ('asp',
-         asp_pairs,
-         bp.NO_PULSE_COLOUR,
-         'baseline',
-         nopulse_label),
-        ('100us_int',
-         _ep_pairs('100us', 'intact'),
-         bp.PULSE_TRACE_PALETTE[('EP', '100us')],
-         'intact',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='100us',
-                                    fate_status='intact', with_fate=True)),
-        ('100us_rup',
-         _ep_pairs('100us', 'ruptured_post'),
-         bp.PULSE_TRACE_PALETTE[('EP', '100us')],
-         'ruptured_post',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='100us',
-                                    fate_status='ruptured_post', with_fate=True)),
-        ('5ms_int',
-         _ep_pairs('5ms', 'intact'),
-         bp.PULSE_TRACE_PALETTE[('EP', '5ms')],
-         'intact',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='5ms',
-                                    fate_status='intact', with_fate=True)),
-        ('5ms_rup',
-         _ep_pairs('5ms', 'ruptured_post'),
-         bp.PULSE_TRACE_PALETTE[('EP', '5ms')],
-         'ruptured_post',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='5ms',
-                                    fate_status='ruptured_post', with_fate=True)),
-    ]
-
-    pair_to_cohort: Dict[Tuple[str, int], str] = {}
-    traces: Dict[str, list] = {c[0]: [] for c in cohort_defs}
+    pair_to_cohort: Dict[Tuple[str, int], object] = {}
+    traces: Dict[object, list] = {c[0]: [] for c in cohort_defs}
     for cohort_key, pairs, _colour, _fate, _label in cohort_defs:
         for p in pairs:
             pair_to_cohort[p] = cohort_key
