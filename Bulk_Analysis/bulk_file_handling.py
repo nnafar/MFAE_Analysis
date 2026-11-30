@@ -141,6 +141,202 @@ def _parse_fate_tag(stem: str) -> Tuple[str, Optional[str]]:
     return 'analysis', ANALYSIS_TAG_MAP['']
 
 
+# ---------------------------------------------------------------------------
+# Protrusion trace cleaning (applied at load time; raw data is kept)
+# ---------------------------------------------------------------------------
+# Removes points that are measurement failures rather than biology:
+#   1 zero      : length 0 / missing after the cell has entered (mask failed)
+#   2 ceiling   : tip at the left ROI edge, so the real length is unknown
+#   3 sparse    : point sits in a stretch where most frames failed
+#   4 outlier   : spike away from the local median of the remaining points
+#   5 manual    : outside a keep-window you set in trace_windows.csv
+# Removed points become NaN in 'Protrusion_Length_um'. The original values are
+# in 'Protrusion_Length_um_raw' and the reason code per frame in
+# 'Protrusion_Clean_Reason' (0 = kept).
+#
+# Manual windows: put a file 'trace_windows.csv' in the Output folder with
+# columns Experiment_Folder, Trap_ID, keep_from_s, keep_to_s (leave a value
+# empty for no limit). Only the listed traps are affected.
+CLEANING = {
+    'enable':              False,
+    'ceiling_margin_um':   1.0,   # within this distance of the ROI edge = ceiling
+    'sparse_window':       15,    # frames, centred
+    'sparse_min_fraction': 0.4,   # below this fraction of valid frames = sparse
+    'hampel_window':       11,    # valid points, centred
+    'hampel_k':            3.0,   # MAD multiples
+    'hampel_floor_um':     0.5,   # minimum noise level
+}
+CLEAN_REASONS = {0: 'kept', 1: 'zero', 2: 'ceiling', 3: 'sparse', 4: 'outlier', 5: 'manual',
+                 6: 'mask drop'}
+
+# Same idea for the PI intensity columns of the uptake CSV (Body / Prot / Tip).
+# 'zero' here means the region mask was empty, 'mask drop' that the mask
+# suddenly shrank to a fraction of its usual size (a mean over a handful of
+# pixels jumps around). Raw values go to '<col>_raw', codes to
+# '<col>_Clean_Reason'. No ceiling or manual window for intensities.
+INTENSITY_CLEANING = {
+    'enable':              True,
+    'columns':             ['Body_Intensity', 'Prot_Intensity', 'Tip_Intensity'],
+    'min_mask_px':         20,    # fewer pixels than this = no usable mean
+    'mask_drop_fraction':  0.3,   # mask below this x its running median = dropped
+    'mask_median_window':  31,    # frames, for that running median
+    'sparse_window':       15,
+    'sparse_min_fraction': 0.4,
+    'hampel_window':       11,
+    'hampel_k':            3.0,
+    'hampel_floor_frac':   0.02,  # noise floor = 2 % of the trace's median level
+}
+
+
+def clean_protrusion_trace(t: np.ndarray, L: np.ndarray,
+                           max_measurable_um: Optional[float] = None,
+                           keep_window: Optional[Tuple[float, float]] = None,
+                           settings: Optional[Dict] = None) -> Tuple[np.ndarray, np.ndarray]:
+    """Return (cleaned length, reason code per frame). See CLEANING above."""
+    cfg = dict(CLEANING, **(settings or {}))
+    t = np.asarray(t, dtype=float)
+    L = np.asarray(L, dtype=float).copy()
+    reason = np.zeros(len(L), dtype=float)
+
+    # 1. zeros / missing after entry (before the first real value is just "not entered")
+    bad = ~np.isfinite(L) | (L <= 0)
+    first = np.flatnonzero(~bad)
+    if first.size == 0:
+        return np.full_like(L, np.nan), np.where(bad, 1.0, 0.0)
+    after_entry = np.arange(len(L)) >= first[0]
+    reason[bad & after_entry] = 1
+    L[bad] = np.nan
+
+    # 2. ceiling: tip at the ROI edge
+    ceiling = None
+    if max_measurable_um is not None and np.isfinite(max_measurable_um) and max_measurable_um > 0:
+        ceiling = max_measurable_um - cfg['ceiling_margin_um']
+    else:
+        # Older CSVs without Max_Measurable_um: a clamped tip gives the *same*
+        # value frame after frame (identical pixel count), whereas a real
+        # plateau is noisy. Treat it as a ceiling only if >= 10 % of the valid
+        # points sit exactly at the maximum (within 0.01 um).
+        v = L[np.isfinite(L)]
+        top = np.nanmax(v)
+        if np.mean(v >= top - 0.01) >= 0.10:
+            ceiling = top - cfg['ceiling_margin_um']
+    if ceiling is not None:
+        hit = np.isfinite(L) & (L >= ceiling)
+        reason[hit] = 2
+        L[hit] = np.nan
+
+    # 3. sparse stretches
+    w = int(cfg['sparse_window'])
+    valid = np.isfinite(L).astype(float)
+    frac = np.convolve(valid, np.ones(w) / w, mode='same')
+    sparse = np.isfinite(L) & (frac < cfg['sparse_min_fraction'])
+    reason[sparse] = 3
+    L[sparse] = np.nan
+
+    # 4. Hampel filter on the remaining valid points
+    idx = np.flatnonzero(np.isfinite(L))
+    if idx.size >= 5:
+        vals = L[idx]
+        hw = int(cfg['hampel_window']) // 2
+        out = np.zeros(idx.size, dtype=bool)
+        for j in range(idx.size):
+            nb = vals[max(0, j - hw): j + hw + 1]
+            med = np.median(nb)
+            mad = max(1.4826 * np.median(np.abs(nb - med)), cfg['hampel_floor_um'])
+            out[j] = abs(vals[j] - med) > cfg['hampel_k'] * mad
+        reason[idx[out]] = 4
+        L[idx[out]] = np.nan
+
+    # 5. manual keep-window
+    if keep_window is not None:
+        lo, hi = keep_window
+        outside = np.zeros(len(L), dtype=bool)
+        if lo is not None and np.isfinite(lo):
+            outside |= t < lo
+        if hi is not None and np.isfinite(hi):
+            outside |= t > hi
+        reason[outside & (reason == 0) & np.isfinite(L)] = 5
+        L[outside] = np.nan
+
+    return L, reason
+
+
+def _sparse_and_hampel(y, reason, sparse_window, sparse_min_fraction,
+                       hampel_window, hampel_k, floor):
+    """Shared steps: drop isolated points in mostly-failed stretches, then
+    spikes away from the local median of the remaining points. In place."""
+    w = int(sparse_window)
+    frac = np.convolve(np.isfinite(y).astype(float), np.ones(w) / w, mode='same')
+    sparse = np.isfinite(y) & (frac < sparse_min_fraction)
+    reason[sparse] = 3
+    y[sparse] = np.nan
+    idx = np.flatnonzero(np.isfinite(y))
+    if idx.size >= 5:
+        vals = y[idx]
+        hw = int(hampel_window) // 2
+        out = np.zeros(idx.size, dtype=bool)
+        for j in range(idx.size):
+            nb = vals[max(0, j - hw): j + hw + 1]
+            med = np.median(nb)
+            mad = max(1.4826 * np.median(np.abs(nb - med)), floor)
+            out[j] = abs(vals[j] - med) > hampel_k * mad
+        reason[idx[out]] = 4
+        y[idx[out]] = np.nan
+
+
+def clean_intensity_trace(y: np.ndarray, mask_count: Optional[np.ndarray] = None,
+                          settings: Optional[Dict] = None) -> Tuple[np.ndarray, np.ndarray]:
+    """Return (cleaned intensity, reason code per frame). See INTENSITY_CLEANING."""
+    cfg = dict(INTENSITY_CLEANING, **(settings or {}))
+    y = np.asarray(y, dtype=float).copy()
+    reason = np.zeros(len(y), dtype=float)
+
+    empty = ~np.isfinite(y) | (y == 0)          # 0.0 is the "no mask" sentinel
+    if mask_count is not None:
+        c = np.asarray(mask_count, dtype=float)[:len(y)]
+        if len(c) == len(y):
+            empty |= ~np.isfinite(c) | (c < cfg['min_mask_px'])
+            ok = ~empty
+            if ok.sum() >= 5:
+                # running median of the mask size over the frames where it exists
+                hw = int(cfg['mask_median_window']) // 2
+                cv = np.where(ok, c, np.nan)
+                run = np.array([np.nanmedian(cv[max(0, i - hw): i + hw + 1])
+                                if np.isfinite(cv[max(0, i - hw): i + hw + 1]).any() else np.nan
+                                for i in range(len(c))])
+                drop = ok & np.isfinite(run) & (c < cfg['mask_drop_fraction'] * run)
+                reason[drop] = 6
+                y[drop] = np.nan
+    reason[empty] = 1
+    y[empty] = np.nan
+
+    finite = y[np.isfinite(y)]
+    if finite.size == 0:
+        return y, reason
+    floor = cfg['hampel_floor_frac'] * float(np.median(np.abs(finite)))
+    _sparse_and_hampel(y, reason, cfg['sparse_window'], cfg['sparse_min_fraction'],
+                       cfg['hampel_window'], cfg['hampel_k'], floor)
+    return y, reason
+
+
+def _load_trace_windows(root: Path) -> Dict[Tuple[str, int], Tuple[float, float]]:
+    f = Path(root) / 'trace_windows.csv'
+    if not f.exists():
+        return {}
+    try:
+        df = pd.read_csv(f)
+        out = {}
+        for r in df.itertuples(index=False):
+            lo = pd.to_numeric(getattr(r, 'keep_from_s', np.nan), errors='coerce')
+            hi = pd.to_numeric(getattr(r, 'keep_to_s', np.nan), errors='coerce')
+            out[(str(r.Experiment_Folder), int(r.Trap_ID))] = (lo, hi)
+        logger.info(f"Loaded {len(out)} manual keep-windows from {f.name}")
+        return out
+    except Exception as e:
+        logger.warning(f"Could not read {f.name}: {e}")
+        return {}
+
+
 @dataclass
 class ExperimentMetadata:
     date: str
@@ -245,6 +441,8 @@ class BulkDataLoader:
         # Per-experiment attrition tallies, populated during iter_groups().
         # Serialised via get_attrition_df() after loading is complete.
         self.attrition_records: List[ExperimentAttrition] = []
+        # Optional manual keep-windows for protrusion cleaning
+        self.trace_windows = _load_trace_windows(self.root_dir)
 
         self.W_um: float = float(channel_width_um)
         self.H_um: float = float(channel_height_um)
@@ -401,6 +599,16 @@ class BulkDataLoader:
 
             # Load protrusion
             prot_dict = self._csv_to_dict(f_file)
+            if CLEANING['enable'] and 'Protrusion_Length_um' in prot_dict and 'Time_s' in prot_dict:
+                mm = prot_dict.get('Max_Measurable_um')
+                mm = float(mm[0]) if mm is not None and len(mm) else None
+                raw = prot_dict['Protrusion_Length_um'].copy()
+                cleaned, why = clean_protrusion_trace(
+                    prot_dict['Time_s'], raw, max_measurable_um=mm,
+                    keep_window=self.trace_windows.get((meta.full_path.name, trap_id)))
+                prot_dict['Protrusion_Length_um_raw'] = raw
+                prot_dict['Protrusion_Length_um'] = cleaned
+                prot_dict['Protrusion_Clean_Reason'] = why
 
             # Load uptake (support zero-padded and unpadded trap IDs)
             uptake_dict: Dict[str, np.ndarray] = {}
@@ -413,8 +621,25 @@ class BulkDataLoader:
                     uptake_dict = self._csv_to_dict(u_file, comment='#')
                     break
 
+            if uptake_dict and INTENSITY_CLEANING['enable']:
+                for col in INTENSITY_CLEANING['columns']:
+                    if col not in uptake_dict:
+                        continue
+                    region = col.split('_')[0]          # Body / Prot / Tip
+                    raw = np.asarray(uptake_dict[col], dtype=float).copy()
+                    cleaned, why = clean_intensity_trace(
+                        raw, uptake_dict.get(f'{region}_Mask_Count'))
+                    uptake_dict[f'{col}_raw'] = raw
+                    uptake_dict[col] = cleaned
+                    uptake_dict[f'{col}_Clean_Reason'] = why
+
             if uptake_dict:
                 self._recompute_volumes_and_norms(uptake_dict, prot_dict)
+                # recompute trims the intensity columns; keep the extras in step
+                n_u = len(uptake_dict.get('Body_Intensity', []))
+                for k in list(uptake_dict):
+                    if (k.endswith('_raw') or k.endswith('_Clean_Reason')) and n_u:
+                        uptake_dict[k] = np.asarray(uptake_dict[k])[:n_u]
 
             # Load actin (same padding fallback pattern)
             actin_dict: Dict[str, np.ndarray] = {}
@@ -431,13 +656,6 @@ class BulkDataLoader:
                     f"  No actin CSV found for trap {trap_id} in {dir_actin.name}; "
                     "actin columns will be NaN for this trap."
                 )
-
-            # fall back to the filtered file if we never found a full-duration
-            if full_duration == 0.0 and 'Time_s' in prot_dict and len(prot_dict['Time_s']) > 0:
-                full_duration = float(np.nanmax(prot_dict['Time_s']))
-                logger.debug(
-                    f"Using filtered time (max={full_duration:.2f}s) "
-                    f"for trap {trap_id} because no full file was present.")
 
             trap_data = TrapData(
                 trap_id=trap_id,
@@ -599,14 +817,39 @@ class BulkDataLoader:
             )
             return
 
-        # Align by row index; both CSVs are one row per acquisition frame.
-        n = min(len(L_um), len(V_body))
-        if len(L_um) != len(V_body):
-            logger.warning(
-                f"Frame-count mismatch between detection ({len(L_um)}) and "
-                f"uptake ({len(V_body)}) CSVs; truncating to {n}."
-            )
-        L_aligned = np.asarray(L_um[:n], dtype=float)
+        # Align the detection CSV to the uptake CSV by TIME, not by row.
+        # The detection CSV starts at frame 0; the uptake (and actin) CSVs
+        # start at the cell's entry frame, so the two only line up row by row
+        # when the cell was already in the trap at frame 0. Each uptake row
+        # gets the length from the detection frame with the same Time_s.
+        L_aligned = None
+        t_up = uptake_dict.get('Time_s')
+        t_det = prot_dict.get('Time_s')
+        if t_up is not None and t_det is not None and len(t_det) == len(L_um) and len(t_det) > 1:
+            t_up = np.asarray(t_up, dtype=float)
+            t_det = np.asarray(t_det, dtype=float)
+            dt = float(np.nanmedian(np.diff(t_det)))
+            idx = np.clip(np.searchsorted(t_det, t_up), 1, len(t_det) - 1)
+            idx = np.where(np.abs(t_det[idx - 1] - t_up) <= np.abs(t_det[idx] - t_up), idx - 1, idx)
+            matched = np.abs(t_det[idx] - t_up) <= 0.5 * dt
+            if matched.mean() > 0.9:
+                L_aligned = np.where(matched, np.asarray(L_um, dtype=float)[idx], np.nan)
+                offset = int(idx[np.argmax(matched)])
+                if offset:
+                    logger.debug(f"Uptake CSV starts at detection frame {offset}; aligned by Time_s.")
+            else:
+                logger.warning(
+                    f"Could not match uptake and detection Time_s (only {matched.mean():.0%} "
+                    "of frames matched); falling back to row-by-row alignment.")
+        n = len(V_body)
+        if L_aligned is None:
+            n = min(len(L_um), len(V_body))
+            if len(L_um) != len(V_body):
+                logger.warning(
+                    f"Frame-count mismatch between detection ({len(L_um)}) and "
+                    f"uptake ({len(V_body)}) CSVs; truncating to {n} rows (row alignment)."
+                )
+            L_aligned = np.asarray(L_um[:n], dtype=float)
         V_body    = V_body[:n]
         if A_body is not None:
             A_body = np.asarray(A_body[:n], dtype=float)

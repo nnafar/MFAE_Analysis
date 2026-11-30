@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import List, Tuple, Dict, Union, Optional, Any
 from pydantic import BaseModel, Field, ValidationError, ConfigDict
-from pydantic import field_validator, validator
+from pydantic import field_validator, model_validator, validator
 
 logger = logging.getLogger(__name__)
 
@@ -196,6 +196,8 @@ class RuptureDetectionConfig(BaseModel):
     exit_protrusion_threshold_um: float = Field(default=0.5, ge=0.0, description="Length drop (um) to mark cell exit")
     exit_drop_ratio: float = Field(default=0.2, ge=0.0, le=1.0, description="Fractional drop to mark cell exit")
     exit_sustained_frames: int = Field(default=3, ge=1, description="Consecutive frames the length must remain dropped to trigger exit")
+    blank_before_entry: bool = Field(default=True, description="Set frames before the detected entry to NaN")
+    blank_after_exit: bool = Field(default=False, description="Set frames after the detected exit to NaN (off: keep all data)")
 
     doa_retention_ratio: float = Field(default=0.80, ge=0.0, le=10.0, description="Signal stays above 80% of empty trap")
     doa_solidity_threshold: float = Field(default=0.85, ge=0.0, le=1.0, description="Mask is fragmented")
@@ -255,11 +257,26 @@ class RuptureDetectionConfig(BaseModel):
         description="Size of sliding window used by anchored drift detector"
     )
     
+    # DOA pattern A / pattern B variant
+    doa_elevated_entry_factor: float = Field(default=6.0, gt=0.0, description="Entry haze must exceed noise_floor * this factor")
+    doa_haze_collapse_ratio: float = Field(default=0.4, gt=0.0, le=1.0, description="Later haze must drop below this fraction of entry haze")
+    doa_elevated_baseline_factor: float = Field(default=6.0, gt=0.0, description="Empty baseline must exceed noise_floor * this factor")
+    doa_channel_drop_ratio: float = Field(default=0.6, gt=0.0, le=1.0, description="Entry signal must be below this fraction of the elevated baseline")
+    doa_min_acute_delay_frames: int = Field(default=3, ge=0, description="Frames after entry before an acute event counts as evidence against DOA")
+
+    # Length-drop veto and haze bypasses
+    enable_length_veto: bool = Field(default=True)
+    length_veto_window: int = Field(default=10, ge=1, description="Frames each side of candidate to average")
+    rupture_length_drop_ratio: float = Field(default=0.90, gt=0.0, le=1.0, description="post/pre length ratio below which rupture is genuine")
+    veto_bypass_fold_threshold: float = Field(default=2.0, gt=1.0)
+    veto_bypass_abs_threshold: float = Field(default=5.0, gt=0.0)
+    veto_global_bypass_fold_threshold: float = Field(default=1.7, gt=1.0)
+    veto_global_bypass_abs_threshold: float = Field(default=3.0, gt=0.0)
+
+    absolute_intensity_threshold: float = Field(default=8.0, gt=0.0, description="Catch cells already ruptured at entry")
+
     @field_validator('outlier_rejection_window')
     @classmethod
-    def window_must_be_odd(cls, v: int) -> int:
-        if v % 2 == 0:
-            raise ValueError(f"Outlier rejection window size must be odd, got {v}")
     def window_must_be_odd(cls, v: int) -> int:
         if v % 2 == 0:
             raise ValueError(f"Outlier rejection window size must be odd, got {v}")
@@ -307,6 +324,8 @@ class WorkflowConfig(BaseModel):
     interactive_window_height: int = 800
     default_roi_width_um: float = 60.0
     default_roi_height_um: float = 25.0
+
+    window_scale_factor: float = Field(default=1.0, gt=0.0, le=5.0, description="High-DPI scaling for pop-up windows")
 
     n_workers: int = Field(ge=1, le=(os.cpu_count() or 1))
     selection_frame_fraction: float = Field(ge=0.0, le=1.0)
@@ -413,13 +432,24 @@ class DyeUptakeConfig(BaseModel):
     pulse_frame: float = Field(default=10.0, ge=0.1, le=1000.0, description="Frame number where pulse is applied (1-based index)")
     baseline_frames: int = Field(default=5, ge=1, description="Number of pre-pulse frames to average for baseline")
     
-    @validator('pulse_index', always=True)
-    def calculate_pulse_index(cls, v, values):
-        return max(0, values.get('pulse_frame', 10) - 1)
+    # 0-based array index of the pulse frame. Calculated automatically from
+    # pulse_frame; do not set this in config.yaml.
+    pulse_index: int = Field(default=0, ge=0, description="0-based pulse index (auto-calculated)")
+
+    @model_validator(mode='after')
+    def calculate_pulse_index(self) -> 'DyeUptakeConfig':
+        self.pulse_index = max(0, int(self.pulse_frame) - 1)
+        return self
+
+
 class ActinConfig(BaseModel):
     """Configuration for actin distribution analysis."""
     enable: bool = False
     channel_pattern: str = Field(default="C3", description="Substring to identify actin images")
+    cortex_thickness_px: int = Field(default=3, ge=1, description="Cortex shell depth [pixels]")
+    cortex_cv_threshold: float = Field(default=0.4, gt=0.0, description="CV below this = cortex, above = patches")
+    pre_pulse_window_frames: int = Field(default=5, ge=1, description="Frames before pulse for remodelling score")
+    post_pulse_window_frames: int = Field(default=10, ge=1, description="Frames after pulse for remodelling score")
 
 class MFAConfig(BaseModel):
     """The master schema that combines all sub-configurations."""

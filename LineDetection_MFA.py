@@ -1565,10 +1565,22 @@ class LineDetectionMFA:
                 exit_candidate_idx = None
                 
         self.results['exit_frame_index'] = exit_idx
-        
-        # Nullify out-of-bounds data physically isolated to the active period
+        exit_found = exit_idx < len(protrusions)
+        if exit_found:
+            logger.info(f"Automatic exit detection: cell appears to leave at frame {exit_idx} "
+                        f"(kept in the data unless blank_after_exit is True).")
+
+        # Optionally blank the data outside the automatically detected window.
+        # blank_before_entry (default True): frames before the cell entered are
+        #   set to NaN, so pre-entry debris is not read as protrusion length.
+        # blank_after_exit (default False): frames after the detected exit are
+        #   kept, so a mis-detected exit never deletes good data. The detected
+        #   frame is still saved (Auto_Exit_Frame column) for manual checking.
+        _rp = self.params.get('rupture_detection', {})
+        blank_before = _rp.get('blank_before_entry', True)
+        blank_after = _rp.get('blank_after_exit', False)
         for i in range(len(protrusions)):
-            if i < entry_idx or i > exit_idx:
+            if (blank_before and i < entry_idx) or (blank_after and exit_found and i > exit_idx):
                 self.results['protrusion_lengths_px'][i] = np.nan
                 self.results['protrusion_lengths_um'][i] = np.nan
                 self.results['protrusion_area_um2'][i] = np.nan
@@ -1723,6 +1735,14 @@ class LineDetectionMFA:
         """Runs multiple detectors strictly inside the validated cell-presence bounds."""
         intensities = self.results['downstream_intensities']
         r_params    = self.params.get('rupture_detection', {})
+
+        # Master switch: with rupture detection off, no detector runs and no
+        # rupture is reported (so nothing downstream is cut at a rupture frame).
+        if not r_params.get('enable', True):
+            self.results['rupture_detected'] = False
+            self.results['rupture_frame_index'] = None
+            self.results['rupture_reason'] = 'Rupture detection disabled in config'
+            return
 
         # Skip all rupture analysis if entry was never confirmed.
         # The flag is set by _process_all_frames when the sustained-entry loop
@@ -2182,6 +2202,7 @@ class LineDetectionMFA:
         Saves two CSV files:
         1. `..._full.csv`: Contains every frame of data.
         2. `..._filtered.csv`: Cuts off data after a rupture is detected (cleaner for plotting).
+           Identical to the full file when rupture detection is disabled.
 
         Time_s is taken from `time_points` when supplied (these are the
         per-frame timestamps extracted from image metadata upstream). If
@@ -2230,6 +2251,19 @@ class LineDetectionMFA:
             'Downstream_Intensity': self.results['downstream_intensities'],
             'Detection_Confidence': self.results['detection_confidence']
         })
+
+        # Automatic detections, for manual checking. Same value on every row;
+        # empty when nothing was detected. Nothing is removed because of them
+        # (except pre-entry frames when blank_before_entry is True).
+        def _frame_or_nan(v):
+            return float(v) if v is not None else np.nan
+        exit_idx = self.results.get('exit_frame_index')
+        if exit_idx is not None and exit_idx >= num_frames:
+            exit_idx = None                       # no exit detected
+        df['Auto_Entry_Frame'] = _frame_or_nan(self.results.get('entry_frame_index'))
+        df['Auto_Exit_Frame'] = _frame_or_nan(exit_idx)
+        df['Auto_Rupture_Frame'] = _frame_or_nan(
+            self.results.get('rupture_frame_index') if self.results.get('rupture_detected') else None)
 
         created_files = []
         

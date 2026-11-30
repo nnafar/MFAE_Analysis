@@ -13,7 +13,7 @@
 paths:
   # Folder containing your raw image sequence (.tif/.tiff)
 
-  data_folder: "D:\A_Data\C_MFAE\Experiments_2026\11.2.2026_MFA Experiment_OnlyAspiration\B_rawdatatiff\Experiment1"
+  data_folder: "D:/Sophie_Data/2026/MFAE\Pluronic Polymer/B_rawdatatif/14.11.2026_EPandAspiration/Experiment1"
 
   # Name for this analysis run. New output folders will be created with this name.
   # For bulk analysis name the output folder as:

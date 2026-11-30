@@ -14,6 +14,7 @@ import pandas as pd
 
 import bulk_file_handling as bfh
 import thesis_figure_data as tfd
+import compare_runs as cr
 import bulk_mechanics     as bm
 import thesis_plotting    as tp  
 from thesis_plotting_uptake import register_uptake_plots
@@ -146,6 +147,22 @@ def main():
             func(*args)
         except Exception as e:
             logger.error(f"{label} failed: {e}", exc_info=False)
+
+    # ------------------------------------------------------------------
+    # PHASE 0: Raw vs reprocessed comparison.
+    # Any output folder named '2nd_<experiment folder>' is a rerun of that
+    # experiment (e.g. with preprocessed TIFFs). These folders are NOT part
+    # of the bulk dataset (the loader skips names that don't start with the
+    # date), so they are compared against their original here instead.
+    # Runs first and independently, so it still works if a later phase fails.
+    # ------------------------------------------------------------------
+    logger.info("\n" + "=" * 50)
+    logger.info("PHASE 0: RAW VS REPROCESSED COMPARISON ('2nd_' folders)")
+    logger.info("=" * 50)
+    _try("Raw vs reprocessed comparison",
+         cr.compare_all_reruns,
+         output_root_dir, results_dir / "raw_vs_processed", "2nd_",
+         ("Raw", "Processed"))
 
     logger.info("\n" + "=" * 50)
     logger.info("PHASE 1: DATA LOADING & GLOBAL DURATION CALCULATION")

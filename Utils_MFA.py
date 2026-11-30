@@ -474,7 +474,10 @@ def generate_dual_masks(image: np.ndarray, pipette_x: int, threshold_prot: int,
     # the config explicitly sets it, which only makes sense in GUV mode.
     fill_holes = guv_settings.get('fill_membrane_holes', False)
     
-    clahe = cv2.createCLAHE(clipLimit=img_params.get('clahe_clip_limit', 2.0), tileGridSize=(8,8))
+    # Same CLAHE grid as the protrusion mask and the threshold-selection preview,
+    # so the body threshold you pick in the GUI is applied to the same image.
+    clahe = cv2.createCLAHE(clipLimit=img_params.get('clahe_clip_limit', 2.0),
+                            tileGridSize=tuple(img_params.get('clahe_tile_grid_size', (8, 8))))
     enhanced = clahe.apply(gray)
     blurred = cv2.GaussianBlur(enhanced, tuple(img_params.get('gaussian_kernel_size', (3,3))), 0)
     
@@ -493,7 +496,8 @@ def generate_dual_masks(image: np.ndarray, pipette_x: int, threshold_prot: int,
     _, bin_body = cv2.threshold(blurred, threshold_body, 255, cv2.THRESH_BINARY)
     mask_body = _clean_mask_internal(bin_body, fill_holes, pip_x)
     mask_body[:, :pip_x] = 0
-    mask_body = _keep_blob_nearest_to_x(mask_body, pip_x)
+    max_gap = int(img_params.get('max_body_entrance_gap_px', 8))
+    mask_body = _keep_blob_nearest_to_x(mask_body, pip_x, max_gap_px=max_gap)
 
     return mask_prot, mask_body
 
@@ -567,6 +571,44 @@ def calculate_spatial_profile(image: np.ndarray, mask: np.ndarray) -> np.ndarray
         profile = col_sums / col_counts
         profile[col_counts == 0] = 0
     return profile
+
+def _keep_blob_nearest_to_x(mask: np.ndarray, pip_x: int, max_gap_px: int = 8) -> np.ndarray:
+    """
+    Passing-cell rejection for the body mask.
+
+    The trapped cell is pressed against the pipette entrance by aspiration, so
+    its blob's LEFT edge sits within a few pixels of pip_x. Blobs whose left
+    edge is further than max_gap_px away are passing cells or debris.
+
+    Among the blobs that touch the entrance, the largest one is kept (the cell
+    body); everything else is removed. If no blob is within max_gap_px, the
+    blob whose left edge is nearest the entrance is kept instead, matching
+    LineDetectionMFA._keep_closest_blob, so a slightly misplaced pipette line
+    does not leave the body mask empty.
+    """
+    if mask is None or not np.any(mask):
+        return mask
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
+        (mask > 0).astype(np.uint8), connectivity=8)
+    if num_labels <= 1:
+        return mask
+
+    best_label, best_area = None, 0
+    for i in range(1, num_labels):
+        left_x = stats[i, cv2.CC_STAT_LEFT]
+        area = stats[i, cv2.CC_STAT_AREA]
+        if abs(int(left_x) - int(pip_x)) <= max_gap_px and area > best_area:
+            best_label, best_area = i, area
+
+    if best_label is None:   # fallback: nearest left edge
+        dists = [abs(int(stats[i, cv2.CC_STAT_LEFT]) - int(pip_x)) for i in range(1, num_labels)]
+        best_label = 1 + int(np.argmin(dists))
+
+    out = np.zeros_like(mask)
+    if best_label is not None:
+        out[labels == best_label] = 255
+    return out
+
 
 def _keep_connected_to_pipette_internal(mask: np.ndarray, pip_x: int, tolerance: int = 5) -> np.ndarray:
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
