@@ -438,6 +438,14 @@ starting at the first trap without a tag. Above the movie it shows the trap, the
 its frames, the current tag with its meaning, and the pipeline's hint. Every change is saved
 immediately, so you can stop at any time and continue later.
 
+Beside the movie is the trap's **dye-uptake kymograph** (`2_Dye_Uptake/Data/Kymographs`; dye
+intensity along the cell over time, channel on the left as in the movie). A white line follows the
+movie frame, the dashed blue line is the pulse (as in the movie's trace), the dotted yellow line is the
+channel entrance, and the green bar on the left marks the analysed
+cell's frames. Dye that is already in the cell when it arrives points to dead on arrival (`D`); dye
+that floods the whole cell, not only after the pulse, points to PI positive (`P`). `K` hides or
+shows the kymograph. Experiments without a dye channel show the movie alone.
+
 **Per trap: press the tag key(s), then `Enter`.** For a good cell, just press `Enter`.
 
 | Key | Tag | Meaning | In the bulk analysis |
@@ -464,6 +472,7 @@ is undone by pressing it again). `P`, `L`, `M`, `S`, `I` stand alone and replace
 | `Space` | Pause / play |
 | `,` `.` | One frame back / forward |
 | `[` `]` | Slower / faster |
+| `K` | Show / hide the dye kymograph |
 | `Q` or `Esc` | Quit (everything is already saved) |
 
 The arrow keys depend on how your OpenCV draws its windows; `N` and `Backspace` always work. If an

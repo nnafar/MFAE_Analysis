@@ -3,7 +3,11 @@
 Review the tracking movies and tag each trap's cell (run_experiment.py --review).
 
 Plays 1_Protrusion_and_Shape/Movies/Trap_XX_tracking.avi of every trap, one
-after another (from just before the analysed cell arrives, looping), and writes the tag you press into Run_Info/cell_annotations.csv
+after another (from just before the analysed cell arrives, looping), with the
+trap's dye-uptake kymograph (2_Dye_Uptake/Data/Kymographs) beside it: a white
+line on the kymograph follows the movie frame, so dead-on-arrival (dye already
+in when the cell arrives) and PI-positive cells can be judged together with the
+membrane masks. It writes the tag you press into Run_Info/cell_annotations.csv
 (see mfae/files/annotations.py) right away. It needs only the results folder,
 not the config or the raw data.
 
@@ -17,6 +21,7 @@ change is saved at once, Enter moves on:
     Enter  accept and go to the next trap (no tag yet: tagged OK)
     N or ->  next trap without tagging   Backspace or <-  previous trap
     Space  pause / play     , .  one frame back / forward     [ ]  slower / faster
+    K  show / hide the dye kymograph
     Q / Esc  quit (every tag is already saved)
 """
 
@@ -41,7 +46,7 @@ ALONE_KEYS = {'p': 'PI', 'l': 'after', 'm': 'MASK', 's': 'SHAPE', 'i': 'IRREGULA
 HELP = ("Tag: R ruptured  B ruptured before pulse  D dead on arrival (R+D, B+D combine)  P PI+  L late  "
         "M mask  S shape  I irregular  C clear",
         "Enter accept + next (untagged = OK)   N or -> skip   Backspace or <- back   Space pause   "
-        ", . frame   [ ] speed   Q quit")
+        ", . frame   [ ] speed   K kymograph   Q quit")
 # Special keys as cv2.waitKeyEx reports them. The code depends on how OpenCV
 # draws its windows: Windows (win32), Qt (e.g. Anaconda's OpenCV), Linux/GTK
 # (which may add modifier bits, handled by masking), macOS. Unknown codes are
@@ -106,6 +111,147 @@ def trap_movies(results_dir: Path) -> Dict[int, Path]:
         except (IndexError, ValueError):
             continue
     return out
+
+
+def _summary_rows(results_dir: Path) -> Dict[int, Dict[str, str]]:
+    summary = output_layout.experiment_file(output_layout.build(results_dir), 'trap_summary')
+    out: Dict[int, Dict[str, str]] = {}
+    if summary.exists():
+        with open(summary, newline="", encoding="utf-8-sig") as f:
+            for r in csv.DictReader(f):
+                t = annotations._int(r.get('Trap'))
+                if t:
+                    out[t] = r
+    return out
+
+
+def has_dye_kymographs(results_dir: Path) -> bool:
+    folder = output_layout.complete(output_layout.build(results_dir))['dye_kymo']
+    return any(Path(folder).glob("Trap_*_dye_kymograph.csv"))
+
+
+@dataclass
+class DyeKymograph:
+    """Dye intensity, rows = frames (as in the movie), columns = position, channel (inside) on the left."""
+    matrix: np.ndarray
+    position_um: np.ndarray
+    time_s: np.ndarray
+    pulse_row: Optional[int] = None
+
+
+def load_dye_kymograph(results_dir: Path, trap: int) -> Optional[DyeKymograph]:
+    """Read Trap_XX_dye_kymograph.csv (long format: Time_s, Position_um, Intensity); None if missing."""
+    folder = output_layout.complete(output_layout.build(results_dir))['dye_kymo']
+    path = Path(folder) / output_layout.trap_file('dye_kymo_csv', trap)
+    if not path.exists():
+        return None
+    try:
+        data = np.genfromtxt(path, delimiter=",", names=True, dtype=float, encoding="utf-8-sig")
+        t, x, v = (np.atleast_1d(data[k]) for k in ('Time_s', 'Position_um', 'Intensity'))
+    except (ValueError, KeyError, OSError):
+        logger.warning(f"Could not read {path}", exc_info=True)
+        return None
+    if t.size == 0:
+        return None
+    # rows are written frame by frame in time order, so keep the order of first appearance
+    # (two frames may share a time stamp)
+    pos = np.unique(x[np.isfinite(x)])
+    if pos.size == 0:
+        return None
+    n_cols = pos.size
+    n_rows = t.size // n_cols
+    if n_rows * n_cols != t.size:
+        return None
+    m = v[:n_rows * n_cols].reshape(n_rows, n_cols)
+    order = np.argsort(x[:n_cols])              # negative (inside the channel) left, as in the movie
+    m = m[:, order]
+    times = t[::n_cols][:n_rows]
+    pulse = annotations._int(_summary_rows(results_dir).get(trap, {}).get('Pulse_frame'))
+    return DyeKymograph(m, x[:n_cols][order], times, pulse - 1 if pulse else None)
+
+
+_LUT: Optional[np.ndarray] = None
+
+
+def _kymo_lut() -> np.ndarray:
+    """256 x 3 BGR lookup table with the colours of the kymograph figures."""
+    global _LUT
+    if _LUT is None:
+        try:
+            from mfae import utils
+            rgb = utils.get_mfa_continuous_cmap()(np.linspace(0, 1, 256))[:, :3]
+            _LUT = (rgb[:, ::-1] * 255).round().astype(np.uint8)
+        except Exception:                                    # pragma: no cover
+            _LUT = cv2.applyColorMap(np.arange(256, dtype=np.uint8).reshape(-1, 1),
+                                     cv2.COLORMAP_INFERNO).reshape(256, 3)
+    return _LUT
+
+
+def kymograph_base(k: DyeKymograph, height: int, width: int) -> np.ndarray:
+    """The coloured kymograph scaled to height x width (fixed contrast for the whole trap)."""
+    m = k.matrix
+    finite = m[np.isfinite(m)]
+    lo, hi = (np.percentile(finite, (1.0, 99.5)) if finite.size else (0.0, 1.0))
+    if hi <= lo:
+        hi = lo + 1.0
+    idx = np.clip((np.nan_to_num(m, nan=lo) - lo) / (hi - lo) * 255, 0, 255).astype(np.uint8)
+    img = _kymo_lut()[idx]
+    img[~np.isfinite(m)] = (45, 45, 45)
+    img = cv2.resize(img, (width, height), interpolation=cv2.INTER_NEAREST)
+    # entrance (position 0)
+    if k.position_um.size > 1 and k.position_um[0] < 0 < k.position_um[-1]:
+        x0 = int(round(np.interp(0.0, k.position_um, np.arange(k.position_um.size)) + 0.5)
+                 * width / k.position_um.size)
+        for y in range(0, height, 8):
+            cv2.line(img, (x0, y), (x0, min(y + 4, height - 1)), (60, 200, 255), 1)
+    return img
+
+
+KYMO_TOP, KYMO_BOTTOM = 22, 34
+
+
+def kymograph_panel(base: Optional[np.ndarray], k: Optional[DyeKymograph], frame_idx: int,
+                    n_frames: int, height: int, width: int,
+                    first_frame: Optional[int] = None, last_frame: Optional[int] = None) -> np.ndarray:
+    """The side panel: title, kymograph with the pulse, the analysed cell's frames and the current frame."""
+    panel = np.full((height, width, 3), 25, np.uint8)
+    cv2.putText(panel, "Dye uptake kymograph", (8, 16), _FONT, 0.45, (235, 235, 235), 1, cv2.LINE_AA)
+    if base is None or k is None:
+        cv2.putText(panel, "no dye kymograph", (8, height // 2), _FONT, 0.45, (170, 170, 170), 1, cv2.LINE_AA)
+        cv2.putText(panel, "for this trap", (8, height // 2 + 18), _FONT, 0.45, (170, 170, 170), 1,
+                    cv2.LINE_AA)
+        return panel
+    kh = base.shape[0]
+    panel[KYMO_TOP:KYMO_TOP + kh, :base.shape[1]] = base
+    rows = k.matrix.shape[0]
+
+    def y_of(frame0: int) -> int:                       # 0-based movie frame -> panel y
+        row = frame0 if rows == n_frames else frame0 * rows / max(n_frames, 1)
+        return KYMO_TOP + int(min(max(row + 0.5, 0), rows) * kh / rows)
+
+    if first_frame and last_frame:                      # analysed cell: bar on the left edge
+        cv2.rectangle(panel, (0, y_of(first_frame - 1)), (3, y_of(last_frame) - 1), (120, 220, 120), -1)
+    if k.pulse_row is not None and 0 <= k.pulse_row < rows:
+        y = y_of(k.pulse_row)
+        for x in range(0, width, 10):
+            cv2.line(panel, (x, y), (min(x + 6, width - 1), y), (255, 200, 60), 1)
+    y = min(y_of(frame_idx), KYMO_TOP + kh - 1)
+    cv2.line(panel, (0, y), (width - 1, y), (0, 0, 0), 3)            # dark edge: visible on white too
+    cv2.line(panel, (0, y), (width - 1, y), (255, 255, 255), 1)
+    cv2.drawMarker(panel, (width - 6, y), (255, 255, 255), cv2.MARKER_TRIANGLE_DOWN, 8, 1)
+    row = frame_idx if rows == n_frames else int(frame_idx * rows / max(n_frames, 1))
+    row = min(max(row, 0), rows - 1)
+    t = f"t={k.time_s[row]:.1f}s" if row < k.time_s.size and np.isfinite(k.time_s[row]) else ""
+    yb = KYMO_TOP + kh + 14
+    cv2.putText(panel, f"channel  {k.position_um[0]:.0f}", (4, yb), _FONT, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
+    right = f"{k.position_um[-1]:.0f} um  out"
+    (tw, _), _ = cv2.getTextSize(right, _FONT, 0.38, 1)
+    cv2.putText(panel, right, (width - tw - 4, yb), _FONT, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
+    x = 4
+    for text, color in (("-- pulse", (255, 200, 60)), ("| cell", (120, 220, 120)), (t, (235, 235, 235))):
+        cv2.putText(panel, text, (x, yb + 16), _FONT, 0.38, color, 1, cv2.LINE_AA)
+        x += cv2.getTextSize(text + "  ", _FONT, 0.38, 1)[0][0]
+    return panel
 
 
 def ensure_table(results_dir: Path) -> None:
@@ -186,7 +332,8 @@ class Review:
         """
         Apply one key press (as cv2.waitKeyEx reports it). Returns what the
         player has to do: 'next' (load the new trap's movie), 'pause',
-        'back1' / 'fwd1' (one frame), 'slower', 'faster', 'quit' or '' (nothing).
+        'back1' / 'fwd1' (one frame), 'slower', 'faster', 'kymo' (show/hide
+        the dye kymograph), 'quit' or '' (nothing).
         """
         if key < 0:
             return ''
@@ -225,6 +372,8 @@ class Review:
             return 'slower'
         if k == ']':
             return 'faster'
+        if k == 'k':
+            return 'kymo'
         self.say(f"Key code {key} does nothing here. If that was an arrow key, use N / Backspace "
                  "and tell the developers this number.", 5)
         return ''
@@ -302,6 +451,8 @@ def run(experiments: Sequence[Path], traps: Optional[Sequence[int]] = None) -> i
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
     cap, n_frames, fps, frame_i, frame = None, 0, 10.0, 0, None
     paused, speed, load = False, 1.0, True
+    kymo, kymo_base, kymo_key, show_kymo = None, None, None, True
+    dye_exps = {exp: has_dye_kymographs(exp) for exp in dict.fromkeys(it.results_dir for it in items)}
     try:
         while not rv.done:
             if load:
@@ -311,6 +462,9 @@ def run(experiments: Sequence[Path], traps: Optional[Sequence[int]] = None) -> i
                 n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
                 fps = cap.get(cv2.CAP_PROP_FPS) or 10.0
                 frame_i, frame, load, paused = 0, None, False, False
+                kymo = (load_dye_kymograph(rv.item.results_dir, rv.item.trap)
+                        if dye_exps.get(rv.item.results_dir) else None)
+                kymo_base, kymo_key = None, None
                 # start just before the analysed cell arrives (frames count from 1)
                 first = annotations._int(rv.row().get('First_frame'))
                 if first and first > 11:
@@ -327,8 +481,20 @@ def run(experiments: Sequence[Path], traps: Optional[Sequence[int]] = None) -> i
             if frame is None:
                 rv.say(f"Could not read {rv.item.movie.name}", 3)
                 frame = np.zeros((200, 600, 3), np.uint8)
-            w = frame.shape[1]
-            cv2.imshow(WINDOW, np.vstack([_banner(rv, w, paused, speed), frame, _help(w)]))
+            view = frame
+            if show_kymo and dye_exps.get(rv.item.results_dir):
+                fh = frame.shape[0]
+                kw = max(220, min(420, fh // 2))
+                kh = max(10, fh - KYMO_TOP - KYMO_BOTTOM)
+                if kymo is not None and kymo_key != (kh, kw):
+                    kymo_base, kymo_key = kymograph_base(kymo, kh, kw), (kh, kw)
+                r = rv.row()
+                side = kymograph_panel(kymo_base, kymo, max(frame_i - 1, 0), n_frames, fh, kw,
+                                       annotations._int(r.get('First_frame')),
+                                       annotations._int(r.get('Last_frame')))
+                view = np.hstack([frame, np.full((fh, 4, 3), 60, np.uint8), side])
+            w = view.shape[1]
+            cv2.imshow(WINDOW, np.vstack([_banner(rv, w, paused, speed), view, _help(w)]))
             key = cv2.waitKeyEx(max(1, int(1000 / (fps * speed))))
             try:
                 if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
@@ -352,6 +518,8 @@ def run(experiments: Sequence[Path], traps: Optional[Sequence[int]] = None) -> i
                 speed = max(0.25, speed / 2)
             elif action == 'faster':
                 speed = min(8.0, speed * 2)
+            elif action == 'kymo':
+                show_kymo = not show_kymo
     finally:
         if cap is not None:
             cap.release()

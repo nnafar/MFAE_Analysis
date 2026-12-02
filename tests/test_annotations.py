@@ -238,3 +238,50 @@ def test_hint_mentions_cells_that_leave_around_the_pulse():
                'Last_frame': 296, 'Frames_after_pulse': 40, 'Why_tracking_ended': 'left ROI'}
     h = annotations.hint(leaving)
     assert 'tip beyond the box from frame 296: pulsed while leaving' in h and 'after the pulse' not in h
+
+
+def _dye_kymograph(exp, trap, n_frames=6, positions=(-6.0, -3.0, 0.0, 3.0)):
+    """Trap_XX_dye_kymograph.csv as DyeUptakeAnalyzer.export_kymograph_csv writes it."""
+    import pandas as pd
+    folder = output_layout.complete(output_layout.build(exp))['dye_kymo']
+    folder.mkdir(parents=True, exist_ok=True)
+    t = np.repeat(np.arange(n_frames) * 2.0, len(positions))
+    x = np.tile(positions, n_frames)
+    v = np.repeat(np.arange(n_frames, dtype=float), len(positions)) * 10 + (x < 0)   # dye rises over time
+    v[-1] = np.nan
+    pd.DataFrame({'Time_s': t, 'Position_um': x, 'Intensity': v}).to_csv(
+        folder / output_layout.trap_file('dye_kymo_csv', trap), index=False)
+
+
+def test_dye_kymograph_is_read_frame_by_frame(tmp_path):
+    from mfae import review
+    exp = _experiment(tmp_path)
+    assert not review.has_dye_kymographs(exp) and review.load_dye_kymograph(exp, 1) is None
+    _dye_kymograph(exp, 1)
+    k = review.load_dye_kymograph(exp, 1)
+    assert review.has_dye_kymographs(exp)
+    assert k.matrix.shape == (6, 4) and list(k.position_um) == [-6, -3, 0, 3]   # channel on the left
+    assert list(k.time_s) == [0, 2, 4, 6, 8, 10]
+    assert k.matrix[2, 0] == 21 and k.matrix[2, 3] == 20 and np.isnan(k.matrix[5, 3])
+    base = review.kymograph_base(k, 100, 220)
+    panel = review.kymograph_panel(base, k, 3, 6, 160, 220, first_frame=2, last_frame=5)
+    assert panel.shape == (160, 220, 3)
+    assert review.kymograph_panel(None, None, 0, 6, 160, 220).shape == (160, 220, 3)
+
+
+def test_review_window_shows_the_dye_kymograph_beside_the_movie(tmp_path, monkeypatch):
+    from mfae import review
+    exp = _experiment(tmp_path)
+    _dye_kymograph(exp, 1)                                             # trap 3 has none
+    keys = iter([-1, ord('n'), -1, ord('k'), -1, ord('q')])
+    shown = []
+    monkeypatch.setattr(review.cv2, "namedWindow", lambda *a, **k: None)
+    monkeypatch.setattr(review.cv2, "imshow", lambda name, img: shown.append(img.shape))
+    monkeypatch.setattr(review.cv2, "waitKeyEx", lambda ms: next(keys, ord('q')))
+    monkeypatch.setattr(review.cv2, "getWindowProperty", lambda *a: 1.0)
+    monkeypatch.setattr(review.cv2, "destroyAllWindows", lambda: None)
+    assert review.run([exp], traps=[1, 3]) == 0
+    widths = [s[1] for s in shown]
+    assert widths[0] == widths[1] == 120 + 4 + 220                     # movie + gap + kymograph
+    assert widths[2] == 120 + 4 + 220                                  # trap 3: "no dye kymograph"
+    assert widths[3] == 120 + 4 + 220 and widths[4] == 120              # K hides it
