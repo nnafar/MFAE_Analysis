@@ -408,6 +408,21 @@ entry to its exit; other frames are empty (NaN). The log lists every cell found,
 frame), `Tracked` (the analysed cell's frames) and `Exit_Reason`, and the tracking movie labels
 the other cells as "not analysed". If many cells leave through the left edge, draw a wider trap box.
 
+**Dye uptake** is measured in the body, the protrusion, its tip half and its **apex** (the deepest
+2 µm of the protrusion, `apex_depth_um`), where dye entering at the tip shows first, before it is
+diluted over the rest of the cell. The **uptake onset** is the first frame from the pulse on where
+the apex dye rises above its pre-pulse baseline by more than 3 SD of the baseline frames and by at
+least 5% (`onset_sigma`, `onset_min_rise`), for 2 frames in a row (`onset_frames`).
+`trap_summary.csv` gives it as `Uptake_onset_frame` and `Uptake_onset_after_pulse_s`; the dye
+kymographs mark it with a dotted yellow line and the dye mask movie outlines the apex in yellow.
+
+The **dye kymographs** use colour categories instead of a continuous scale: each step is twice the
+intensity of the one below (the top is the brightest cell; 7 steps reach 1/128 of it), so a cell
+with little uptake gets its own colour next to one full of dye. Black is below the lowest step,
+which is kept above 3x the frame-to-frame noise. In the all-traps figure the categories are shared
+by every trap; to put several experiments on the same scale, give fixed edges, e.g.
+`kymograph_levels: [25, 50, 100, 200, 400, 800, 1600]` under `dye_uptake_parameters`.
+
 **Rupture markers** on the plots come from the automatic rupture detection, which is not reliable
 enough to cut data on. All CSVs therefore contain every frame; treat the markers as hints.
 
@@ -439,7 +454,8 @@ its frames, the current tag with its meaning, and the pipeline's hint. Every cha
 immediately, so you can stop at any time and continue later.
 
 Beside the movie is the trap's **dye-uptake kymograph** (`2_Dye_Uptake/Data/Kymographs`; dye
-intensity along the cell over time, channel on the left as in the movie). A white line follows the
+intensity along the cell over time, channel on the left as in the movie; colour categories as in the
+figures, each step doubling the intensity, so faint uptake shows too). A white line follows the
 movie frame, the dashed blue line is the pulse (as in the movie's trace), the dotted yellow line is the
 channel entrance, and the green bar on the left marks the analysed
 cell's frames. Dye that is already in the cell when it arrives points to dead on arrival (`D`); dye

@@ -64,13 +64,15 @@ def plot_dye_uptake_dashboard(results: Dict[str, Any], trap_idx: int, output_dir
 
         # Kymograph
         fig, ax = plt.subplots(figsize=(10, 6))
+        edges = uptake_edges([profiles], dye_params)
         im = draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
-                                   pulse_time=show_pulse, rupture_time=rupture_time)
-        plt.colorbar(im, ax=ax, label="Intensity")
+                                   pulse_time=show_pulse, rupture_time=rupture_time,
+                                   edges=edges, onset_time=results.get('apex_onset_time_s'))
+        uptake_colorbar(fig, im, edges, ax=ax)
         ax.set_xlabel(POSITION_LABEL)
         ax.set_ylabel("Time (s)")
         ax.set_title(f"Trap {trap_idx}: Uptake Kymograph")
-        if show_pulse is not None or rupture_time is not None:
+        if ax.get_legend_handles_labels()[0]:
             ax.legend(loc='upper right')
         utils.save_plot_pdf(output_dir / output_layout.trap_file('dye_kymo_fig', trap_idx))
         plt.close(fig)
@@ -131,11 +133,15 @@ def profiles_to_matrix(profiles: List[np.ndarray]) -> np.ndarray:
 def _draw_profile_kymograph(ax, profiles, t, pipette_x, scale, cmap,
                             entrance_kw, pulse_kw, rupture_kw,
                             pulse_time=None, rupture_time=None,
-                            vmin=None, vmax=None):
+                            vmin=None, vmax=None, norm=None):
     kymo = profiles_to_matrix(profiles)
     extent = [pipette_x * scale, (pipette_x - kymo.shape[1]) * scale, t[-1], t[0]]
-    im = ax.imshow(kymo, aspect='auto', extent=extent, cmap=cmap,
-                   interpolation='nearest', vmin=vmin, vmax=vmax)
+    if norm is not None:
+        im = ax.imshow(kymo, aspect='auto', extent=extent, cmap=cmap,
+                       interpolation='nearest', norm=norm)
+    else:
+        im = ax.imshow(kymo, aspect='auto', extent=extent, cmap=cmap,
+                       interpolation='nearest', vmin=vmin, vmax=vmax)
     ax.axvline(0, label='Entrance', **entrance_kw)
     if pulse_time is not None:
         ax.axhline(pulse_time, label='Pulse', **pulse_kw)
@@ -144,16 +150,63 @@ def _draw_profile_kymograph(ax, profiles, t, pipette_x, scale, cmap,
     return im
 
 
+def uptake_vmax(profile_sets) -> float:
+    """Brightest level of the dye kymograph scale: 99.5th percentile of the real values, robust to outliers."""
+    values = [np.asarray(p, dtype=float).ravel() for profiles in profile_sets for p in profiles if len(p)]
+    values = np.concatenate(values) if values else np.array([])
+    values = values[np.isfinite(values) & (values > 0)]
+    return float(np.percentile(values, 99.5)) if values.size else 1.0
+
+
+def uptake_edges(profile_sets, dye_params: Optional[Dict[str, Any]] = None) -> np.ndarray:
+    """Category edges of the dye kymograph colours for these profiles (see utils.uptake_level_edges)."""
+    dye_params = dye_params or {}
+    levels = dye_params.get('kymograph_levels')
+    if levels:
+        return utils.uptake_level_edges(None, levels=levels)
+    # lowest category at 3x the frame-to-frame noise, so noise is not coloured as uptake
+    floor = 3.0 * utils.kymograph_noise([profiles_to_matrix(p) for p in profile_sets if len(p)])
+    return utils.uptake_level_edges(uptake_vmax(profile_sets),
+                                    int(dye_params.get('kymograph_n_levels', 7)), floor=floor)
+
+
+def uptake_colorbar(fig, im, edges, label="Dye intensity above baseline (a.u.)", **kw):
+    """Colour bar with one equal-height block per category, labelled at the category edges."""
+    cb = fig.colorbar(im, spacing='uniform', **kw)
+    bounds = np.concatenate([[0.0], np.asarray(edges, dtype=float)])
+    cb.set_ticks(bounds)
+    labels = [utils.format_level(v) for v in bounds]
+    labels[-1] += "+"
+    cb.set_ticklabels(labels)
+    cb.set_label(label + "\nblack = below " + utils.format_level(bounds[1]) + "; each step x2")
+    return cb
+
+
 def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
-                          pulse_time=None, rupture_time=None, vmin=None, vmax=None):
-    """Dye-channel kymograph (rows = frames, columns = position)."""
+                          pulse_time=None, rupture_time=None, vmin=None, vmax=None,
+                          edges=None, onset_time=None):
+    """
+    Dye-channel kymograph (rows = frames, columns = position), coloured by
+    category: each colour step is twice the intensity of the one below, so
+    minimal uptake is as visible as strong uptake (edges from
+    uptake_edges; computed from this trap alone if not given).
+    onset_time marks the uptake onset at the protrusion apex.
+    """
     colors = utils.MFA_COLORS
-    return _draw_profile_kymograph(
-        ax, profiles, t, pipette_x, scale, utils.get_mfa_continuous_cmap(),
+    if edges is None:
+        levels = (utils.uptake_level_edges(vmax) if vmax else uptake_edges([profiles]))
+    else:
+        levels = np.asarray(edges, dtype=float)
+    cmap, norm = utils.uptake_level_cmap(levels)
+    im = _draw_profile_kymograph(
+        ax, profiles, t, pipette_x, scale, cmap,
         entrance_kw=dict(color=colors['pulse'], linestyle='--', linewidth=1),
         pulse_kw=dict(color='white', linestyle='--', linewidth=1),
         rupture_kw=dict(color=colors['rupture'], linestyle='--', linewidth=2),
-        pulse_time=pulse_time, rupture_time=rupture_time, vmin=vmin, vmax=vmax)
+        pulse_time=pulse_time, rupture_time=rupture_time, norm=norm)
+    if onset_time is not None:
+        ax.axhline(onset_time, color='#FFD400', linestyle=':', linewidth=1.5, label='Uptake onset (apex)')
+    return im
 
 
 def draw_actin_kymograph(ax, profiles, t, pipette_x, scale,

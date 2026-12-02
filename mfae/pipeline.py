@@ -99,7 +99,8 @@ def default_output_root() -> Path:
 
 def trap_summary_row(trap_index: int, det_res: Optional[Dict[str, Any]], time_data: List[float],
                      pulse_idx: Optional[int], status: str, dye_done: bool = False,
-                     actin_done: bool = False) -> Dict[str, Any]:
+                     actin_done: bool = False,
+                     dye_onset_idx: Optional[int] = None) -> Dict[str, Any]:
     """
     One row of 0_Overview/trap_summary.csv: what happened in this trap.
     Frame numbers count from 1, as in Fiji and the movie labels.
@@ -143,6 +144,12 @@ def trap_summary_row(trap_index: int, det_res: Optional[Dict[str, Any]], time_da
                                  if det_res.get('rupture_detected') else None),
         'Rupture_reason':       det_res.get('rupture_reason') if det_res.get('rupture_detected') else None,
         'Dye_analysed':         bool(dye_done),
+        # first frame the dye rises at the very tip of the protrusion (apex mask)
+        'Uptake_onset_frame':   frame(dye_onset_idx) if dye_done else None,
+        'Uptake_onset_after_pulse_s': (round(float(time_data[dye_onset_idx]) - float(time_data[pulse_idx]), 3)
+                                       if dye_done and dye_onset_idx is not None and pulse_idx is not None
+                                       and 0 <= dye_onset_idx < len(time_data)
+                                       and 0 <= pulse_idx < len(time_data) else None),
         'Actin_analysed':       bool(actin_done),
     })
     return row
@@ -594,7 +601,8 @@ def static_parallel_worker(config_dict: Dict[str, Any]) -> Dict[str, Any]:
         return {
             'summary':    trap_summary_row(trap_index, det_res, time_data, pf_idx, status_text,
                                            dye_done=dye_results is not None,
-                                           actin_done=actin_results is not None),
+                                           actin_done=actin_results is not None,
+                                           dye_onset_idx=(dye_results or {}).get('apex_onset_frame_idx')),
             'trap_index': trap_index,
             'status':     fit_status,   # 'success' | 'detection_only' | 'fit_failed'
             'data':       trap_data,

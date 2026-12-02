@@ -32,6 +32,15 @@
 # ===================================================================
 dye_uptake_parameters:
   baseline_frames: 5           # Frames before the pulse used as dye baseline.
+  # Uptake onset, measured in the apex mask (the very tip of the protrusion)
+  apex_depth_um: 2.0           # Apex = the deepest 2 µm of the protrusion.
+  onset_sigma: 3.0             # Onset: apex dye above baseline by > 3 SD of the baseline frames,
+  onset_min_rise: 0.05         #   and by > 5% of the apex baseline,
+  onset_frames: 2              #   for 2 frames in a row.
+  # Dye kymograph colours: categories, each step doubles the intensity
+  kymograph_n_levels: 7        # Steps below the brightest level (7: down to 1/128 of it).
+  kymograph_levels: null       # Or fixed edges in a.u., e.g. [25, 50, 100, 200, 400, 800, 1600],
+                               #   to show every experiment on the same scale.
 
 actin_parameters:
   cortex_thickness_px: 3       # Cortex shell depth (3 px ≈ 1.9 µm at 60x).

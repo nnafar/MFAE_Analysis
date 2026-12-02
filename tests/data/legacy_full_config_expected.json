@@ -16,7 +16,13 @@
   "has_pulse": true,
   "membrane_channel_number": null,
   "membrane_channel_pattern": "C1",
-  "pulse_frame": 10.0
+  "pulse_frame": 10.0,
+  "apex_depth_um": 2.0,
+  "onset_sigma": 3.0,
+  "onset_min_rise": 0.05,
+  "onset_frames": 2,
+  "kymograph_n_levels": 7,
+  "kymograph_levels": null
  },
  "experiment_parameters": {
   "constant_pressure": 1100.0,

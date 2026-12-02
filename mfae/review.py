@@ -170,32 +170,31 @@ def load_dye_kymograph(results_dir: Path, trap: int) -> Optional[DyeKymograph]:
     return DyeKymograph(m, x[:n_cols][order], times, pulse - 1 if pulse else None)
 
 
-_LUT: Optional[np.ndarray] = None
-
-
-def _kymo_lut() -> np.ndarray:
-    """256 x 3 BGR lookup table with the colours of the kymograph figures."""
-    global _LUT
-    if _LUT is None:
-        try:
-            from mfae import utils
-            rgb = utils.get_mfa_continuous_cmap()(np.linspace(0, 1, 256))[:, :3]
-            _LUT = (rgb[:, ::-1] * 255).round().astype(np.uint8)
-        except Exception:                                    # pragma: no cover
-            _LUT = cv2.applyColorMap(np.arange(256, dtype=np.uint8).reshape(-1, 1),
-                                     cv2.COLORMAP_INFERNO).reshape(256, 3)
-    return _LUT
+def _kymo_colours(m: np.ndarray) -> np.ndarray:
+    """
+    BGR image of the kymograph in the categories of the kymograph figures: black
+    below the lowest level, then one colour per doubling of the intensity
+    (levels from this trap's own range), so minimal uptake stays visible.
+    """
+    finite = m[np.isfinite(m) & (m > 0)]
+    vmax = float(np.percentile(finite, 99.5)) if finite.size else 1.0
+    try:
+        from mfae import utils
+        edges = utils.uptake_level_edges(vmax, floor=3.0 * utils.kymograph_noise([m]))
+        cmap, _ = utils.uptake_level_cmap(edges)
+        lut = (np.asarray(cmap.colors)[:, :3][:, ::-1] * 255).round().astype(np.uint8)
+    except Exception:                                    # pragma: no cover
+        edges = vmax / 2.0 ** np.arange(7, -1, -1)
+        lut = cv2.applyColorMap(np.linspace(0, 255, edges.size + 1).astype(np.uint8).reshape(-1, 1),
+                                cv2.COLORMAP_INFERNO).reshape(-1, 3)
+    idx = np.searchsorted(edges, np.nan_to_num(m, nan=0.0), side='right')
+    return lut[np.clip(idx, 0, len(lut) - 1)]
 
 
 def kymograph_base(k: DyeKymograph, height: int, width: int) -> np.ndarray:
-    """The coloured kymograph scaled to height x width (fixed contrast for the whole trap)."""
+    """The coloured kymograph scaled to height x width (fixed categories for the whole trap)."""
     m = k.matrix
-    finite = m[np.isfinite(m)]
-    lo, hi = (np.percentile(finite, (1.0, 99.5)) if finite.size else (0.0, 1.0))
-    if hi <= lo:
-        hi = lo + 1.0
-    idx = np.clip((np.nan_to_num(m, nan=lo) - lo) / (hi - lo) * 255, 0, 255).astype(np.uint8)
-    img = _kymo_lut()[idx]
+    img = _kymo_colours(m)
     img[~np.isfinite(m)] = (45, 45, 45)
     img = cv2.resize(img, (width, height), interpolation=cv2.INTER_NEAREST)
     # entrance (position 0)

@@ -1144,6 +1144,115 @@ def build_tip_mask(mask_prot: np.ndarray) -> np.ndarray:
     return mask_tip
 
 
+def build_apex_mask(mask_prot: np.ndarray, depth_px: float) -> np.ndarray:
+    """
+    The very tip of the protrusion: protrusion pixels within depth_px columns
+    of its deepest column (the end farthest into the channel).  Smaller than
+    the tip mask (far half of the protrusion), so dye entering at the tip is
+    not diluted by the rest of the protrusion; used for the uptake onset.
+    Moves with the tip from frame to frame.
+    """
+    prot_cols = np.where(mask_prot.any(axis=0))[0]
+    if prot_cols.size == 0:
+        return np.zeros_like(mask_prot)
+    deepest = int(prot_cols[0])
+    width = max(1, int(round(float(depth_px))))
+    mask_apex = np.zeros_like(mask_prot)
+    mask_apex[:, deepest:deepest + width] = mask_prot[:, deepest:deepest + width]
+    return mask_apex
+
+
+def detect_uptake_onset(delta: np.ndarray, start: int, threshold: float,
+                        n_consecutive: int = 2) -> Optional[int]:
+    """
+    First index >= start where delta (rise above baseline) exceeds threshold
+    for n_consecutive frames in a row; None if it never does.  NaN frames
+    (no mask) break a run.
+    """
+    delta = np.asarray(delta, dtype=float)
+    n = max(1, int(n_consecutive))
+    run = 0
+    for i in range(max(0, int(start)), delta.size):
+        if np.isfinite(delta[i]) and delta[i] > threshold:
+            run += 1
+            if run == n:
+                return i - n + 1
+        else:
+            run = 0
+    return None
+
+
+def kymograph_noise(matrices) -> float:
+    """
+    Frame-to-frame noise (SD) of kymograph values, from the differences between
+    consecutive frames (robust: median absolute difference).  Uptake changes
+    slowly, so these differences are mostly noise.  Padding (0) and NaN are
+    left out.  0 if it cannot be estimated.
+    """
+    diffs = []
+    for m in matrices:
+        m = np.asarray(m, dtype=float)
+        if m.ndim != 2 or m.shape[0] < 2:
+            continue
+        a, b = m[1:], m[:-1]
+        ok = np.isfinite(a) & np.isfinite(b) & (a > 0) & (b > 0)
+        diffs.append(np.abs(a[ok] - b[ok]))
+    d = np.concatenate(diffs) if diffs else np.array([])
+    if d.size == 0:
+        return 0.0
+    return float(1.4826 * np.median(d) / np.sqrt(2.0))
+
+
+def uptake_level_edges(vmax: float, n_levels: int = 7,
+                       levels: Optional[List[float]] = None,
+                       floor: float = 0.0) -> np.ndarray:
+    """
+    Category edges of the dye kymograph colour scale (a.u.), ascending.
+
+    Default: each step doubles, counting down from vmax (vmax/2^n_levels,
+    ..., vmax/2, vmax), so a rise 100x smaller than the brightest cell still
+    gets a colour of its own.  Steps below floor (the noise, see
+    kymograph_noise) are dropped so the background stays black.  levels (a
+    fixed list from the config) replaces all this, e.g. to compare
+    experiments on the same scale.  Values below the first edge are 'no
+    detectable uptake' (black), values above the last are drawn in the top
+    colour.
+    """
+    if levels:
+        edges = np.unique(np.asarray([float(v) for v in levels if float(v) > 0]))
+        if edges.size:
+            return edges
+    vmax = float(vmax) if vmax and np.isfinite(vmax) and vmax > 0 else 1.0
+    n = max(1, int(n_levels))
+    edges = vmax / 2.0 ** np.arange(n, -1, -1)
+    if floor and np.isfinite(floor) and floor > 0:
+        above = edges[edges >= float(floor)]
+        edges = above if above.size >= 2 else edges[-2:]
+    return edges
+
+
+def uptake_level_cmap(edges: np.ndarray):
+    """(cmap, norm) for uptake_level_edges: black below the first edge, then one colour per step."""
+    edges = np.asarray(edges, dtype=float)
+    if edges.size == 1:
+        edges = np.array([edges[0], 2.0 * edges[0]])
+    # intervals [0, e0) black, [e0, e1), ..., [e_n-1, e_n); values above e_n are clipped
+    # into the top interval
+    bounds = np.concatenate([[0.0], edges])
+    ramp = get_mfa_continuous_cmap()(np.linspace(0.3, 1.0, edges.size - 1))
+    colors = [(0.0, 0.0, 0.0, 1.0)] + [tuple(c) for c in ramp]
+    cmap = mpl.colors.ListedColormap(colors, name="mfa_uptake_levels")
+    norm = mpl.colors.BoundaryNorm(bounds, ncolors=len(colors), clip=True)
+    return cmap, norm
+
+
+def format_level(v: float) -> str:
+    """Short label for a colour-scale edge: 2 significant digits."""
+    if v >= 100:
+        return f"{float(f'{v:.2g}'):.0f}"
+    return f"{v:.2g}"
+
+
 # =============================================================================
 # 3c. PULSE-FRAME INDEX HELPERS
 #

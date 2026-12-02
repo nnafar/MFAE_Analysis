@@ -90,7 +90,7 @@ def plot_trap_multipanels(all_results: List[Dict[str, Any]], subdirs: Dict[str, 
          prot_dir / _name('membrane_kymo_all'), {}),
         ("Uptake kymographs", _uptake_kymographs,
          subdirs['dye'] / _name('dye_kymo_all'),
-         {'show_pulse': show_dye_pulse}),
+         {'show_pulse': show_dye_pulse, 'dye_params': dye_p}),
         ("Diffusion profiles", _diffusion_profiles,
          subdirs['dye'] / _name('dye_profiles_all'), {}),
         ("Actin kymographs", _actin_kymographs,
@@ -291,10 +291,33 @@ def _profile_kymographs(traps, ncols, scale, get_results, draw, cbar_label,
     return fig
 
 
-def _uptake_kymographs(traps, ncols, scale, show_pulse=True, **_):
-    return _profile_kymographs(traps, ncols, scale, lambda r: r.get('dye_data'),
-                               pm.draw_uptake_kymograph, "Dye intensity (shared scale)",
-                               show_pulse=show_pulse)
+def _uptake_kymographs(traps, ncols, scale, show_pulse=True, dye_params=None, **_):
+    """Dye kymographs on one shared categorical scale (each colour step doubles the intensity)."""
+    usable = []
+    for r in traps:
+        res = r.get('dye_data')
+        if res and res.get('spatial_profiles') and len(res.get('time_s', [])) >= 2:
+            usable.append((r, res))
+    if not usable:
+        return None
+    edges = pm.uptake_edges([res['spatial_profiles'] for _, res in usable], dye_params)
+    fig, axes = _single_axes_grid(len(usable), ncols)
+    im = None
+    for (r, res), ax in zip(usable, axes):
+        pd_ = r['plot_data']
+        im = pm.draw_uptake_kymograph(ax, res['spatial_profiles'], np.asarray(res['time_s'], dtype=float),
+                                      pd_['pipette_x'], scale,
+                                      pulse_time=pd_.get('pulse_time') if show_pulse else None,
+                                      rupture_time=pd_.get('rupture_time'), edges=edges,
+                                      onset_time=res.get('apex_onset_time_s'))
+        _title(ax, r)
+    _unify_image_limits(axes)
+    pm.uptake_colorbar(fig, im, edges, label="Dye intensity above baseline (a.u., shared)",
+                       ax=axes, shrink=0.6)
+    fig.supxlabel(pm.POSITION_LABEL)
+    fig.supylabel("Time (s)")
+    _figure_legend(fig, axes)
+    return fig
 
 
 def _actin_kymographs(traps, ncols, scale, **_):

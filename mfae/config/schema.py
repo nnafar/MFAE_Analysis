@@ -642,7 +642,17 @@ class DyeUptakeConfig(_StrictModel):
     # To get the 0-based array index, use: max(0, int(pulse_frame) - 1)
     pulse_frame: float = Field(default=10.0, ge=0.1, le=1000.0, description="Frame number where pulse is applied (1-based index)")
     baseline_frames: int = Field(default=5, ge=1, description="Number of pre-pulse frames to average for baseline")
-    
+
+    # Uptake onset, measured at the very tip (apex) of the protrusion
+    apex_depth_um: float = Field(default=2.0, gt=0.0, le=20.0, description="Apex mask: the deepest this many µm of the protrusion (the uptake onset is measured here)")
+    onset_sigma: float = Field(default=3.0, gt=0.0, description="Onset: apex dye must rise above baseline by this many SDs of the baseline frames")
+    onset_min_rise: float = Field(default=0.05, ge=0.0, description="Onset: and by at least this fraction of the apex baseline F0 (0.05 = 5%)")
+    onset_frames: int = Field(default=2, ge=1, description="Onset: for this many frames in a row")
+
+    # Colour scale of the dye kymographs: categories, each step doubling the intensity
+    kymograph_n_levels: int = Field(default=7, ge=1, le=12, description="Dye kymographs: number of doubling steps below the brightest level")
+    kymograph_levels: Optional[List[float]] = Field(default=None, description="Dye kymographs: fixed category edges in a.u. (ascending) instead of the automatic doubling steps, e.g. to compare experiments")
+
 class ActinConfig(_StrictModel):
     """Configuration for actin distribution analysis."""
     enable: bool = False

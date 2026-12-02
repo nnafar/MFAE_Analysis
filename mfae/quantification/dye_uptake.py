@@ -77,6 +77,12 @@ class DyeUptakeAnalyzer:
             )
         self.baseline_len = dye_params.get('baseline_frames', 5)
         self.scale_factor = params.get('experiment_parameters', {}).get('scale_factor', 0.629)
+        # Apex = the very tip of the protrusion (deepest apex_depth_um), for the uptake onset
+        self.apex_depth_px = float(dye_params.get('apex_depth_um', 2.0)) / float(self.scale_factor)
+        self.onset_sigma = float(dye_params.get('onset_sigma', 3.0))
+        self.onset_min_rise = float(dye_params.get('onset_min_rise', 0.05))
+        self.onset_frames = int(dye_params.get('onset_frames', 2))
+        self.onset_idx: Optional[int] = None
         
         # Initialize results dictionary
         self.results = {
@@ -91,9 +97,11 @@ class DyeUptakeAnalyzer:
             'raw_mean_body': [],
             'raw_mean_prot': [],
             'raw_mean_tip':  [],
+            'raw_mean_apex': [],
             'mask_count_body': [],
             'mask_count_prot': [],
             'mask_count_tip':  [],
+            'mask_count_apex': [],
 
             # Baseline-subtracted intensities used by the dashboard plot.
             # Kept in memory only; not exported to CSV.
@@ -166,6 +174,12 @@ class DyeUptakeAnalyzer:
             'spatial_profiles': [],
             'baseline_intensity': None,  
             'pipette_x_px': pipette_x,
+
+            # Uptake onset at the apex (very tip of the protrusion):
+            # frame index into the stack and its time, None if not reached
+            'apex_onset_frame_idx': None,
+            'apex_onset_time_s': None,
+            'apex_onset_threshold': None,
         }
         
     def _get_masks(self, frame_idx: int, mem_img: np.ndarray) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
@@ -214,6 +228,7 @@ class DyeUptakeAnalyzer:
         base_vals_body = []
         base_vals_total = []
         base_vals_tip = []
+        base_vals_apex = []
 
         for k in range(baseline_start, baseline_end):
             mem_ref_img = self.mem_imgs[k]
@@ -243,18 +258,22 @@ class DyeUptakeAnalyzer:
             base_vals_total.append(cv2.mean(dye_ref_img, mask=mask_total_ref)[0])
             if cv2.countNonZero(mask_tip_ref) > 0:
                 base_vals_tip.append(cv2.mean(dye_ref_img, mask=mask_tip_ref)[0])
+            mask_apex_ref = utils.build_apex_mask(mask_prot_ref, self.apex_depth_px)
+            if cv2.countNonZero(mask_apex_ref) > 0:
+                base_vals_apex.append(cv2.mean(dye_ref_img, mask=mask_apex_ref)[0])
 
         # --- Compute the F0 values ---
         bg_total = np.mean(base_vals_total) if base_vals_total else 0.0
         bg_body = np.mean(base_vals_body) if base_vals_body else bg_total
         bg_prot = np.mean(base_vals_prot) if base_vals_prot else bg_total
         bg_tip  = np.mean(base_vals_tip)  if base_vals_tip  else bg_prot
+        bg_apex = np.mean(base_vals_apex) if base_vals_apex else bg_tip
 
         if bg_total == 0.0:
             logger.warning("Complete baseline failure. Fallback to the mean of the baseline frames.")
             valid_imgs = [img for img in self.dye_imgs[baseline_start:baseline_end] if img is not None]
             fallback = np.mean([np.mean(img) for img in valid_imgs]) if valid_imgs else 0.0
-            bg_total = bg_body = bg_prot = bg_tip = fallback
+            bg_total = bg_body = bg_prot = bg_tip = bg_apex = fallback
 
         # Persist F0 for downstream code (kept as a dict for parity with
         # the actin analysis (quantification/actin.py)).
@@ -262,8 +281,11 @@ class DyeUptakeAnalyzer:
             'body':  float(bg_body),
             'prot':  float(bg_prot),
             'tip':   float(bg_tip),
+            'apex':  float(bg_apex),
             'total': float(bg_total),
         }
+        # Frame-to-frame noise of the apex mean before the pulse, for the onset threshold
+        self.apex_baseline_sd = float(np.std(base_vals_apex, ddof=1)) if len(base_vals_apex) >= 2 else 0.0
 
         # Store for export
         self.results['baseline_intensity'] = bg_total
@@ -365,6 +387,14 @@ class DyeUptakeAnalyzer:
 
             self.results['raw_mean_tip'].append(raw_tip)
             self.results['mask_count_tip'].append(int(n_tip))
+
+            # Apex = very tip of the protrusion (deepest apex_depth_um): where
+            # dye entering at the tip shows first, not diluted by the rest
+            mask_apex = utils.build_apex_mask(mask_prot, self.apex_depth_px)
+            n_apex = cv2.countNonZero(mask_apex)
+            raw_apex = float(np.mean(dye_float[mask_apex > 0])) if n_apex > 0 else np.nan
+            self.results['raw_mean_apex'].append(raw_apex)
+            self.results['mask_count_apex'].append(int(n_apex))
             
             # E. Store Absolute Values
             self.results['uptake_protrusion'].append(val_prot)
@@ -420,6 +450,12 @@ class DyeUptakeAnalyzer:
         # 4. Sync Time Vector
         processed_count = len(self.results['uptake_total'])
         self.results['time_s'] = time_data[self.start_idx : self.start_idx + processed_count]
+
+        # 4b. Uptake onset at the apex: first frame from the pulse on (or after
+        # the baseline, without a pulse) where the apex dye rises above its
+        # baseline by more than onset_sigma SDs of the baseline frames and by
+        # onset_min_rise x F0, for onset_frames frames in a row.
+        self._detect_apex_onset(bg_apex, baseline_end, has_pulse)
         
         # 5. Min-Max Normalization (Means AND Stds)
         def normalize_pair(mean_key: str, std_key: str, out_mean: str, out_std: str):
@@ -444,12 +480,31 @@ class DyeUptakeAnalyzer:
         
         return self.results
     
+    def _detect_apex_onset(self, bg_apex: float, baseline_end: int, has_pulse: bool) -> None:
+        raw = np.asarray(self.results['raw_mean_apex'], dtype=float)
+        if raw.size == 0:
+            return
+        threshold = max(self.onset_sigma * self.apex_baseline_sd, self.onset_min_rise * abs(bg_apex))
+        start_abs = self.pulse_frame if has_pulse else baseline_end
+        local = utils.detect_uptake_onset(raw - bg_apex, max(0, start_abs - self.start_idx),
+                                          threshold, self.onset_frames)
+        self.results['apex_onset_threshold'] = float(threshold)
+        if local is None:
+            logger.info(f"Uptake onset (apex): none (threshold +{threshold:.1f} a.u. over F0 {bg_apex:.1f})")
+            return
+        self.onset_idx = self.start_idx + local
+        times = self.results['time_s']
+        self.results['apex_onset_frame_idx'] = int(self.onset_idx)
+        self.results['apex_onset_time_s'] = float(times[local]) if local < len(times) else None
+        logger.info(f"Uptake onset (apex): frame {self.onset_idx + 1} "
+                    f"(threshold +{threshold:.1f} a.u. over F0 {bg_apex:.1f})")
+
     def _record_empty_frame(self):
         """Appends zero values for all metrics when a frame is missing or invalid."""
         keys_to_zero = [
             # New primary CSV outputs
             'raw_mean_body', 'raw_mean_prot', 'raw_mean_tip',
-            'mask_count_body', 'mask_count_prot', 'mask_count_tip',
+            'mask_count_body', 'mask_count_prot', 'mask_count_tip', 'mask_count_apex',
             # Legacy internal metrics (still populated for the retained plots)
             'count_protrusion', 'count_cell_body', 'count_total', 'count_tip',
             'area_protrusion_um2', 'area_cell_body_um2', 'area_total_um2',
@@ -464,6 +519,7 @@ class DyeUptakeAnalyzer:
         ]
         for key in keys_to_zero:
             self.results[key].append(0.0)
+        self.results['raw_mean_apex'].append(np.nan)     # no mask: breaks an onset run
         self.results['spatial_profiles'].append(np.zeros(10))
     # =========================================================================
     # EXPORT DATA
@@ -531,6 +587,15 @@ class DyeUptakeAnalyzer:
                      (int(self.pipette_x), h), color_line, 1)
             # the LineDetection mask outlines, as drawn in the tracking movie
             utils.draw_mask_outlines(display, mask_prot, mask_body, actual_idx, len(self.mem_imgs))
+            # apex (very tip, where the uptake onset is measured) in yellow
+            mask_apex = utils.build_apex_mask(mask_prot, self.apex_depth_px)
+            if cv2.countNonZero(mask_apex):
+                contours, _ = cv2.findContours((mask_apex > 0).astype(np.uint8), cv2.RETR_EXTERNAL,
+                                               cv2.CHAIN_APPROX_NONE)
+                cv2.drawContours(display, contours, -1, (0, 255, 255), 1)
+            if self.onset_idx is not None and actual_idx >= self.onset_idx:
+                cv2.putText(display, "UPTAKE ONSET", (5, 30),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
 
             # Post-rupture annotation.
             if rupture_local is not None and i >= rupture_local:
@@ -557,14 +622,15 @@ class DyeUptakeAnalyzer:
         -------
         Time_s
             Per-frame timestamp.
-        Body_Intensity, Prot_Intensity, Tip_Intensity
+        Body_Intensity, Prot_Intensity, Tip_Intensity, Apex_Intensity
             Raw un-subtracted mean dye intensity per pixel inside the
-            corresponding mask.  Un-subtracted so downstream code can
+            corresponding mask (tip = far half of the protrusion, apex =
+            its deepest apex_depth_um; NaN where there is no apex).  Un-subtracted so downstream code can
             decide whether to apply an F0 correction.
-        Body_Mask_Count, Prot_Mask_Count, Tip_Mask_Count
+        Body_Mask_Count, Prot_Mask_Count, Tip_Mask_Count, Apex_Mask_Count
             Number of pixels contributing to the mean for each region.
             Multiply by scale_factor^2 to recover the mask area in um^2.
-        F0_Body, F0_Prot, F0_Tip
+        F0_Body, F0_Prot, F0_Tip, F0_Apex
             Per-cell pre-pulse (or post-entry, for control experiments)
             baseline of the dye signal in each region.  Scalar per trap,
             broadcast across all rows.  Divide Intensity by F0 to get the
@@ -597,16 +663,19 @@ class DyeUptakeAnalyzer:
             'Body_Intensity':  _col('raw_mean_body'),
             'Prot_Intensity':  _col('raw_mean_prot'),
             'Tip_Intensity':   _col('raw_mean_tip'),
+            'Apex_Intensity':  _col('raw_mean_apex'),
 
             # Mask sizes (pixel counts) -- feed downstream area / volume math
             'Body_Mask_Count': _col('mask_count_body'),
             'Prot_Mask_Count': _col('mask_count_prot'),
             'Tip_Mask_Count':  _col('mask_count_tip'),
+            'Apex_Mask_Count': _col('mask_count_apex'),
 
             # Per-region pre-pulse baseline (scalar broadcast to every row)
             'F0_Body':         _scalar('body'),
             'F0_Prot':         _scalar('prot'),
             'F0_Tip':          _scalar('tip'),
+            'F0_Apex':         _scalar('apex'),
 
             # Scale factor (um/px) is broadcast to every row so downstream
             # code can convert mask counts to area without loading the

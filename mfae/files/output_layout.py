@@ -341,6 +341,9 @@ COLUMN_NOTES = {
         ("Left_trap_frame", "last frame the analysed cell was in the trap (its body); after 'left ROI' "
                             "it can be later than Last_frame"),
         ("Frames_after_pulse", "frames the analysed cell was still in the trap after the pulse"),
+        ("Uptake_onset_frame", "first frame the dye rises at the very tip of the protrusion (apex mask, "
+                               "see dye_uptake.csv); empty if it never does"),
+        ("Uptake_onset_after_pulse_s", "time from the pulse to that onset"),
         ("Protrusion_at_pulse_um", "protrusion length at the pulse frame"),
     ],
     'protrusion_trace.csv': [
@@ -355,7 +358,10 @@ COLUMN_NOTES = {
         ("Cell", "which cell (1, 2, ...) occupied the trap in this frame"),
     ],
     'dye_uptake.csv': [
-        ("Body/Prot/Tip_Intensity", "mean raw dye intensity inside the membrane masks (a.u.)"),
+        ("Body/Prot/Tip_Intensity", "mean raw dye intensity inside the membrane masks (a.u.); "
+                                    "tip = far half of the protrusion"),
+        ("Apex_Intensity", "the same at the very tip: the deepest apex_depth_um (2 µm) of the "
+                           "protrusion, used for the uptake onset; NaN without a protrusion"),
         ("*_Mask_Count", "mask size in pixels"),
         ("F0_*", "baseline: mean over the frames just before the pulse (inside the cell's frames)"),
     ],
