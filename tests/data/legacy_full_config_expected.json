@@ -22,6 +22,7 @@
   "onset_sigma": 3.0,
   "onset_min_rise": 0.05,
   "onset_frames": 2,
+  "t50_end_frames": 10,
   "kymograph_n_levels": 7,
   "kymograph_levels": null
  },

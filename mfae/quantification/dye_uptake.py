@@ -90,6 +90,7 @@ class DyeUptakeAnalyzer:
         self.onset_sigma = float(dye_params.get('onset_sigma', 3.0))
         self.onset_min_rise = float(dye_params.get('onset_min_rise', 0.05))
         self.onset_frames = int(dye_params.get('onset_frames', 2))
+        self.t50_end_frames = int(dye_params.get('t50_end_frames', 10))
         self.onset_idx: Optional[int] = None
         self._pole_at_edge = 0
         
@@ -206,6 +207,11 @@ class DyeUptakeAnalyzer:
             'body_onset_time_s': None,
             'body_onset_threshold': None,
             'body_noise': None,
+            # Time to half rise per region ('tip', 'prot', 'pole', 'body'):
+            # {region}_t50_frame_idx / _t50_time_s, {region}_rise_end (final
+            # rise, a.u.) and {region}_plateau (rise flat at the end)
+            **{f'{r}_{k}': None for r in ('tip', 'prot', 'pole', 'body')
+               for k in ('t50_frame_idx', 't50_time_s', 'rise_end', 'plateau')},
             'f0': {},
             'pulse_frame_idx': None,
             'start_idx': int(start_idx),     # stack index of the first row of every trace
@@ -506,6 +512,7 @@ class DyeUptakeAnalyzer:
         self.results['pulse_frame_idx'] = int(self.pulse_frame) if has_pulse else None
         for region, f0 in (('tip', bg_tip), ('prot', bg_prot), ('pole', bg_pole), ('body', bg_body)):
             self._detect_onset(region, f0, baseline_end, has_pulse)
+            self._half_rise(region, f0, baseline_end, has_pulse)
         
         # 5. Min-Max Normalization (Means AND Stds)
         def normalize_pair(mean_key: str, std_key: str, out_mean: str, out_std: str):
@@ -568,6 +575,57 @@ class DyeUptakeAnalyzer:
         self.results[f'{region}_onset_time_s'] = float(times[local]) if local < len(times) else None
         logger.info(f"Uptake onset ({name}): frame {onset_idx + 1} "
                     f"(threshold +{threshold:.1f} a.u. over F0 {f0:.1f}, noise {noise:.1f})")
+
+    def _half_rise(self, region: str, f0: float, baseline_end: int, has_pulse: bool) -> None:
+        """
+        Time to half rise of one region: when its rise above F0 (smoothed,
+        5-frame running median) first reaches half of its final rise.
+
+        Window: from the pulse (or the end of the baseline, without a pulse)
+        to rupture or the cell's last frame, since after rupture dye floods
+        in.  Final rise = median of the last t50_end_frames frames of that
+        window.  No value if the final rise does not pass the region's onset
+        threshold (no uptake).  Plateau = the final rise is within 10% of
+        the median of the t50_end_frames frames before it; without a
+        plateau the half-rise time depends on how long the recording ran.
+
+        Unlike brightness, this does not depend on how thick the region is
+        or how much dye it can bind (both scale the whole curve), so regions
+        can be compared; a region with many binding sites (nucleic acids)
+        still fills more slowly than one that saturates early.
+        """
+        raw = np.asarray(self.results[f'raw_mean_{region}'], dtype=float).copy()
+        counts = np.asarray(self.results[f'mask_count_{region}'], dtype=float)
+        if raw.size == 0:
+            return
+        raw[counts[:raw.size] <= 0] = np.nan
+        start = max(0, (self.pulse_frame if has_pulse else baseline_end) - self.start_idx)
+        stop = raw.size
+        if self.rupture_idx is not None and self.rupture_idx < len(self.mem_imgs):
+            stop = min(stop, max(0, int(self.rupture_idx) - self.start_idx))
+        # smooth everything up to rupture, then cut the window: its first
+        # frames still see the frames before the pulse (no look-ahead), and
+        # nothing after rupture is seen
+        smooth = pd.Series(raw[:stop] - f0).rolling(5, center=True, min_periods=3).median().to_numpy()
+        rise = smooth[start:stop]
+        m = self.t50_end_frames
+        finite = np.isfinite(rise)
+        if finite.sum() < 2 * m:
+            return
+        tail = rise[finite]
+        end, before = float(np.median(tail[-m:])), float(np.median(tail[-2 * m:-m]))
+        self.results[f'{region}_rise_end'] = end
+        threshold = self.results.get(f'{region}_onset_threshold') or 0.0
+        if not end > threshold:
+            return
+        self.results[f'{region}_plateau'] = bool(abs(end - before) <= 0.10 * abs(end))
+        hit = np.nonzero(finite & (rise >= 0.5 * end))[0]
+        if hit.size == 0:
+            return
+        local = start + int(hit[0])
+        self.results[f'{region}_t50_frame_idx'] = self.start_idx + local
+        times = self.results['time_s']
+        self.results[f'{region}_t50_time_s'] = float(times[local]) if local < len(times) else None
 
     def _record_empty_frame(self):
         """Appends zero values for all metrics when a frame is missing or invalid."""
@@ -711,6 +769,10 @@ class DyeUptakeAnalyzer:
             # threshold = max(onset_sigma x noise, onset_min_rise x F0)
             **{f'Onset_Threshold_{R}': _res(f'{r}_onset_threshold') for r, R in _REG},
             **{f'Noise_{R}': _res(f'{r}_noise') for r, R in _REG},
+            # Half rise per region: final rise above F0 (a.u., median of the
+            # last t50_end_frames before rupture) and whether it had levelled off
+            **{f'Rise_End_{R}': _res(f'{r}_rise_end') for r, R in _REG},
+            **{f'Plateau_{R}': [self.results.get(f'{r}_plateau')] * n for r, R in _REG},
 
             # Scale factor (um/px) is broadcast to every row so downstream
             # code can convert mask counts to area without loading the

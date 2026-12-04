@@ -317,3 +317,65 @@ def test_uptake_map_uses_each_pixels_own_baseline():
     d_after = (cv2.GaussianBlur(dye[18], (3, 3), 0) - f0) / f0
     assert np.isclose(d_after[15, 20], 0.2, atol=0.01)        # protrusion: +20 on 100
     assert abs(d_after[10, 50]) < 1e-3                        # bright spot: no change, no uptake
+
+
+def test_half_rise_time_per_region(tmp_path):
+    # tip: saturates quickly at +20; body: keeps filling for longer to +80;
+    # protrusion apart from the tip and the pole: no uptake
+    mp, mb = _masks()
+    n, pulse = 80, 20
+    rng = np.random.default_rng(8)
+    dye = []
+    for k in range(n):
+        img = 100 + rng.normal(0, 0.5, (H, W))
+        s = k - pulse
+        if s > 0:
+            img[:, 10:13] += 20 * (1 - np.exp(-s / 3.0))       # half at ~2 frames
+            img[mb > 0] += 80 * min(1.0, s / 40.0)             # half at 20 frames, flat after 40
+        dye.append(img.astype(np.float32))
+    a, res = _run(dye, n, pulse, mp, mb)
+    t = res['time_s']
+    assert abs((res['tip_t50_frame_idx'] - pulse) - 2) <= 1
+    assert abs((res['body_t50_frame_idx'] - pulse) - 20) <= 1
+    assert res['tip_t50_time_s'] == t[res['tip_t50_frame_idx']]
+    assert res['tip_plateau'] and res['body_plateau']
+    assert np.isclose(res['body_rise_end'], 80, atol=2)
+    # brightness: body rises 4x more than the tip, yet the tip is half-full first
+    assert res['body_rise_end'] > 3 * res['tip_rise_end']
+
+    a.export_csv(1, tmp_path)
+    df = pd.read_csv(next(tmp_path.glob("*.csv")))
+    assert np.isclose(df['Rise_End_Body'][0], res['body_rise_end'])
+    assert bool(df['Plateau_Tip'][0])
+
+
+def test_half_rise_stops_at_rupture_and_needs_uptake():
+    mp, mb = _masks()
+    n, pulse, rupture = 80, 20, 50
+    rng = np.random.default_rng(9)
+    dye = []
+    for k in range(n):
+        img = 100 + rng.normal(0, 0.5, (H, W))
+        if k > pulse:
+            img[mb > 0] += 30                                  # step uptake in the body
+        if k >= rupture:
+            img[mb > 0] += 500                                 # dye floods in after rupture
+        dye.append(img.astype(np.float32))
+    from mfae.quantification.dye_uptake import DyeUptakeAnalyzer
+    params = {'experiment_parameters': {'scale_factor': 1.0},
+              'dye_uptake_parameters': {'enable': True, 'pulse_frame_idx': pulse}}
+    a = DyeUptakeAnalyzer([np.zeros((H, W), np.uint8)] * n, dye, PIP, 100, 100, rupture, params,
+                          frame_masks=[(mp, mb)] * n)
+    res = a.run([float(k) for k in range(n)])
+    assert np.isclose(res['body_rise_end'], 30, atol=2)       # the flood after rupture is left out
+    assert res['body_t50_frame_idx'] == pulse + 1
+    assert res['tip_t50_frame_idx'] is None                    # no uptake at the tip
+
+
+def test_trap_summary_has_half_rise_times():
+    from mfae.pipeline import trap_summary_row
+    det = {'entry_frame_index': 0, 'exit_frame_index': 39, 'protrusion_lengths_um': [1.0] * 40}
+    row = trap_summary_row(0, det, [2.0 * k for k in range(40)], 15, 'analysed', dye_done=True,
+                           dye_onsets={}, dye_t50={'tip': 17, 'body': 30, 'prot': None})
+    assert row['Tip_t50_after_pulse_s'] == 4.0 and row['Body_t50_after_pulse_s'] == 30.0
+    assert row['Prot_t50_after_pulse_s'] is None and row['Pole_t50_after_pulse_s'] is None

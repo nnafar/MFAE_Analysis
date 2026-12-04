@@ -365,6 +365,10 @@ COLUMN_NOTES = {
         ("Prot_minus_tip_onset_s, Body_minus_pole_onset_s", "how much later the whole region rises "
                                                             "than its pole (> 0: dye diluted from it)"),
         ("Pole_minus_tip_onset_s", "how much later the body pole rises than the tip"),
+        ("Tip/Prot/Pole/Body_t50_after_pulse_s", "time from the pulse until the region reaches half "
+                                                 "of its own final rise (independent of thickness "
+                                                 "and of how much dye it binds); empty without "
+                                                 "uptake. Check Plateau_* in dye_uptake.csv"),
         ("Protrusion_at_pulse_um", "protrusion length at the pulse frame"),
     ],
     'protrusion_trace.csv': [
@@ -385,6 +389,9 @@ COLUMN_NOTES = {
                            "body's pixels, the outer pole opposite the tip"),
         ("Tip/Prot/Pole/Body_dF_F0", "(Intensity - F0) / F0 per region, the signals the uptake "
                                      "onsets are found on; NaN without a mask"),
+        ("Rise_End_*, Plateau_*", "per region: final rise above F0 (a.u., median of the last "
+                                  "t50_end_frames before rupture) and whether it had levelled off "
+                                  "(without a plateau the half-rise time depends on the recording length)"),
         ("Onset_Threshold_*, Noise_*", "per region: the rise above F0 (a.u.) the onset had to pass, "
                                        "max(onset_sigma x Noise, onset_min_rise x F0), and the "
                                        "frame-to-frame noise before the pulse"),

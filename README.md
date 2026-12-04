@@ -440,6 +440,18 @@ The header gives the time from the pulse and the regions past their onset. In a 
 the plain dye image can hide uptake (a filling cell approaches the brightness of the medium); the
 uptake map shows it.
 
+The **time to half rise** (`Tip/Prot/Pole/Body_t50_after_pulse_s` in `trap_summary.csv`) is the
+time from the pulse until a region reaches half of its own final rise. The final rise is the median
+of the last 10 frames before rupture or the cell's exit (`t50_end_frames`); the rise is smoothed
+with a 5-frame running median. Brightness is not comparable between regions: in widefield it
+scales with the thickness of the cell, and PI only fluoresces once bound to DNA or RNA, so it
+collects where nucleic acids are (the nucleus). Both scale a region's whole curve and cancel in
+the half-rise time, which can therefore be compared between regions; a region full of binding sites
+still fills more slowly than one that saturates early. Empty without uptake (final rise below the
+onset threshold). `dye_uptake.csv` gives the final rise (`Rise_End_*`) and whether it had levelled
+off (`Plateau_*`); without a plateau the half-rise time depends on how long the recording ran. The
+onset figure marks each half rise with a diamond.
+
 `All_traps_dye_uptake_poles.pdf` is the pole version of `All_traps_dye_uptake.pdf`: the mean dye
 above F0 at the tip and at the body pole over time, one line per trap, cut at rupture, with each
 onset as a dot. `dye_uptake.csv` also gives, per region, the onset threshold it had to pass

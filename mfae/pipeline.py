@@ -100,7 +100,8 @@ def default_output_root() -> Path:
 def trap_summary_row(trap_index: int, det_res: Optional[Dict[str, Any]], time_data: List[float],
                      pulse_idx: Optional[int], status: str, dye_done: bool = False,
                      actin_done: bool = False,
-                     dye_onsets: Optional[Dict[str, Optional[int]]] = None) -> Dict[str, Any]:
+                     dye_onsets: Optional[Dict[str, Optional[int]]] = None,
+                     dye_t50: Optional[Dict[str, Optional[int]]] = None) -> Dict[str, Any]:
     """
     One row of 0_Overview/trap_summary.csv: what happened in this trap.
     Frame numbers count from 1, as in Fiji and the movie labels.
@@ -174,6 +175,9 @@ def trap_summary_row(trap_index: int, det_res: Optional[Dict[str, Any]], time_da
         'Body_minus_pole_onset_s':   between('pole', 'body'),
         # > 0: the body pole rises later than the tip
         'Pole_minus_tip_onset_s':    between('tip', 'pole'),
+        # time from the pulse until each region reaches half of its own final rise
+        **{f'{R}_t50_after_pulse_s': after_pulse((dye_t50 or {}).get(r))
+           for r, R in (('tip', 'Tip'), ('prot', 'Prot'), ('pole', 'Pole'), ('body', 'Body'))},
         'Actin_analysed':       bool(actin_done),
     })
     return row
@@ -628,7 +632,9 @@ def static_parallel_worker(config_dict: Dict[str, Any]) -> Dict[str, Any]:
                                            dye_done=dye_results is not None,
                                            actin_done=actin_results is not None,
                                            dye_onsets={r: (dye_results or {}).get(f'{r}_onset_frame_idx')
-                                                       for r in ('tip', 'prot', 'pole', 'body')}),
+                                                       for r in ('tip', 'prot', 'pole', 'body')},
+                                           dye_t50={r: (dye_results or {}).get(f'{r}_t50_frame_idx')
+                                                    for r in ('tip', 'prot', 'pole', 'body')}),
             'trap_index': trap_index,
             'status':     fit_status,   # 'success' | 'detection_only' | 'fit_failed'
             'data':       trap_data,

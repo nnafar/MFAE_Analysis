@@ -649,6 +649,8 @@ class DyeUptakeConfig(_StrictModel):
     onset_sigma: float = Field(default=3.0, gt=0.0, description="Onset: dye must rise above F0 by this many times the frame-to-frame noise before the pulse")
     onset_min_rise: float = Field(default=0.05, ge=0.0, description="Onset: and by at least this fraction of the region's F0 (0.05 = 5%)")
     onset_frames: int = Field(default=2, ge=1, description="Onset: for this many frames in a row")
+    # Time to half rise: when a region reaches half of its own final rise
+    t50_end_frames: int = Field(default=10, ge=3, description="Half rise: final rise = median of this many last frames (before rupture)")
 
     # Colour scale of the dye kymographs: categories, each step doubling the intensity
     kymograph_n_levels: int = Field(default=7, ge=1, le=12, description="Dye kymographs: number of doubling steps below the brightest level")

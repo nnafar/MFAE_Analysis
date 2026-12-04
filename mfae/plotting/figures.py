@@ -301,6 +301,12 @@ def draw_onset_traces(ax, results, pulse_time=None, rupture_time=None, regions=(
         if onset is not None:
             ax.axvline(onset, color=c, linestyle=ONSET_STYLES[region], linewidth=1.5,
                        label=f"Onset ({label.lower()})")
+        t50 = results.get(f'{region}_t50_time_s')
+        if t50 is not None:
+            k = int(np.argmin(np.abs(t - t50)))
+            if k < y.size and np.isfinite(y[k]):
+                ax.plot(t[k], y[k], marker='D', color=c, markeredgecolor='k', markersize=6,
+                        linestyle='none', label=f"Half rise ({label.lower()})")
         drawn = True
     if not drawn:
         return False
