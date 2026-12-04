@@ -294,3 +294,26 @@ def test_dye_movie_shows_uptake_at_a_fixed_contrast(tmp_path):
     p2 = lambda f: f[top + H * S + 4:top + 2 * H * S + 4][ys, xs].mean()
     assert p1(frames[25]) > p1(frames[5]) + 60
     assert p2(frames[25]) > p2(frames[5]) + 60
+
+
+def test_uptake_map_uses_each_pixels_own_baseline():
+    # a part of the cell that is brighter from the start (thicker, or a
+    # bright structure) must not look like uptake before the pulse
+    from mfae.quantification import dye_movie
+    mp, mb = _masks()
+    n, pulse = 20, 10
+    dye = []
+    for k in range(n):
+        img = np.full((H, W), 100.0, np.float32)
+        img[8:14, 45:55] = 160                                # bright from the start
+        if k >= 15:
+            img[mp > 0] += 20                                 # real uptake in the protrusion
+        dye.append(img)
+    a, res = _run(dye, n, pulse, mp, mb)
+    cell = [cv2.bitwise_or(mp, mb)] * n
+    f0 = dye_movie.baseline_map(dye, cell, res, PIP, W)
+    d_before = (cv2.GaussianBlur(dye[5], (3, 3), 0) - f0) / f0
+    assert np.nanmax(np.abs(d_before[cell[0] > 0])) < 1e-3   # no "uptake" before the pulse
+    d_after = (cv2.GaussianBlur(dye[18], (3, 3), 0) - f0) / f0
+    assert np.isclose(d_after[15, 20], 0.2, atol=0.01)        # protrusion: +20 on 100
+    assert abs(d_after[10, 50]) < 1e-3                        # bright spot: no change, no uptake

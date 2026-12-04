@@ -433,7 +433,8 @@ kymographs mark the onsets at the two poles (tip dotted amber, body pole dotted 
 movie** (`Trap_XX_dye_masks.avi`, enlarged 3x) has three parts: the dye image at one fixed contrast
 for the whole movie (so a cell that takes up dye gets brighter, instead of being rescaled away),
 with the protrusion, body, tip and body-pole outlines; an **uptake map**, dF/F0 of every pixel in
-the cell (F0 = the cell's pre-pulse mean) on a fixed colour scale with a colour bar; and the dF/F0
+the cell against that pixel's own pre-pulse value (so a part that was already brighter, e.g.
+thicker, does not look like uptake) on a fixed colour scale with a colour bar; and the dF/F0
 traces of tip, protrusion, body pole and body with their onsets and a cursor at the current frame.
 The header gives the time from the pulse and the regions past their onset. In a dye-filled medium
 the plain dye image can hide uptake (a filling cell approaches the brightness of the medium); the

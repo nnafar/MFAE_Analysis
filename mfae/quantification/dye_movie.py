@@ -8,9 +8,11 @@ Each frame, from top to bottom:
     panel 1  the dye image at ONE fixed contrast for the whole movie (a cell
              that takes up dye gets brighter), with the mask outlines:
              protrusion magenta, body cyan, tip and body pole yellow
-    panel 2  uptake map: dF/F0 of every pixel inside the cell (F0 = the cell's
-             pre-pulse mean), on a fixed colour scale with a colour bar;
-             outside the cell the dye image, dimmed
+    panel 2  uptake map: dF/F0 of every pixel inside the cell, against that
+             pixel's own pre-pulse value (so a part of the cell that was
+             already bright, e.g. thicker, does not look like uptake), on a
+             fixed colour scale with a colour bar; outside the cell the dye
+             image, dimmed
     traces   dF/F0 of tip, protrusion, body pole and body over the whole
              recording, the pulse, each onset (dot) and a cursor at this frame
 
@@ -182,6 +184,44 @@ class _TraceStrip:
         return img
 
 
+def baseline_map(dye_frames, cell_masks, results: Dict[str, Any], pipette_x: float,
+                 width: int) -> Optional[np.ndarray]:
+    """
+    F0 of every pixel: its median over the baseline frames in which it was
+    inside the cell (smoothed 3x3 like the frames).  A pixel the cell only
+    covers later (the tip moving on) gets the F0 of its region instead: the
+    protrusion's in the channel, the body's outside.  None without F0.
+    """
+    f0 = results.get('f0') or {}
+    start = int(results.get('start_idx') or 0)
+    b0, b1 = results.get('baseline_window') or (start, start)
+    stack, inside = [], []
+    for k in range(max(0, b0 - start), min(len(dye_frames), b1 - start)):
+        img, m = dye_frames[k], cell_masks[k]
+        if img is None or m is None:
+            continue
+        stack.append(cv2.GaussianBlur(img.astype(np.float32), (3, 3), 0))
+        inside.append(m > 0)
+    shape = next((f.shape[:2] for f in dye_frames if f is not None), (1, width))
+    fallback = np.broadcast_to(np.where(np.arange(width)[None, :] < pipette_x,
+                                        float(f0.get('prot', np.nan)), float(f0.get('body', np.nan))),
+                               shape)
+    if stack:
+        vals = np.where(np.array(inside), np.array(stack), np.nan)
+        counts = np.sum(np.isfinite(vals), axis=0)
+        out = np.sort(vals, axis=0)                       # NaN last: median of the finite values
+        idx = np.clip((counts - 1) // 2, 0, None)
+        out = np.take_along_axis(out, idx[None], axis=0)[0]
+        out = np.where(counts > 0, out, fallback)
+    else:
+        out = fallback
+    out = np.asarray(out, dtype=np.float32).copy()
+    if not np.any(np.isfinite(out) & (out > 0)):
+        return None
+    out[~np.isfinite(out) | (out <= 0)] = np.nan
+    return out
+
+
 def write_dye_movie(save_path: Path, dye_frames: List[Optional[np.ndarray]],
                     masks: List[Tuple[Optional[np.ndarray], Optional[np.ndarray]]],
                     results: Dict[str, Any], pipette_x: float, tip_fraction: float,
@@ -207,15 +247,15 @@ def write_dye_movie(save_path: Path, dye_frames: List[Optional[np.ndarray]],
 
     cell = [None if mp is None or mb is None else cv2.bitwise_or(mp, mb) for mp, mb in masks[:n]]
     lo, hi = _fixed_contrast(dye_frames[:n], cell)
-    f0 = float((results.get('f0') or {}).get('total', np.nan))
-    have_f0 = np.isfinite(f0) and f0 > 0
+    f0_map = baseline_map(dye_frames[:n], cell, results, pipette_x, w)
+    have_f0 = f0_map is not None
 
     def dff_map(i):
         img, m = dye_frames[i], cell[i]
         if not have_f0 or img is None or m is None or not np.any(m):
             return None
         sm = cv2.GaussianBlur(img.astype(np.float32), (3, 3), 0)    # display only: less pixel noise
-        d = (sm - f0) / f0
+        d = (sm - f0_map) / f0_map
         d[m == 0] = np.nan
         return d
 

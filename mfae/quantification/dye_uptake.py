@@ -252,6 +252,7 @@ class DyeUptakeAnalyzer:
         # one), always inside the tracked cell's own frames [start_idx, exit]
         baseline_start, baseline_end = utils.baseline_window(
             self.start_idx, valid_frames, self.pulse_frame, self.baseline_len, has_pulse)
+        self.results['baseline_window'] = (int(baseline_start), int(baseline_end))   # stack indices
         
         base_vals_prot = []
         base_vals_body = []
