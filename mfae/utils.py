@@ -1125,27 +1125,47 @@ def build_zone_masks(mask_prot: np.ndarray,
     }
 
 
+def build_end_mask(mask: np.ndarray, fraction: float = 0.10, side: str = 'left') -> np.ndarray:
+    """
+    The end of a mask on one side: whole columns taken from its left-most
+    (side='left') or right-most (side='right') column inwards until they hold
+    at least `fraction` of the mask's pixels (0.10 = 10%).  Sized by area, not
+    by a fixed depth, so it grows with the region and holds enough pixels for
+    a steady mean even where the region tapers.  Empty mask -> empty result.
+    """
+    col_counts = np.count_nonzero(mask, axis=0)
+    cols = np.nonzero(col_counts)[0]
+    out = np.zeros_like(mask)
+    if cols.size == 0:
+        return out
+    need = max(1.0, float(fraction) * float(col_counts.sum()))
+    if side == 'left':
+        first = int(cols[0])
+        last = first + int(np.searchsorted(np.cumsum(col_counts[first:]), need - 1e-9))
+        out[:, first:last + 1] = mask[:, first:last + 1]
+    else:
+        end = int(cols[-1])
+        k = int(np.searchsorted(np.cumsum(col_counts[end::-1]), need - 1e-9))
+        out[:, end - k:end + 1] = mask[:, end - k:end + 1]
+    return out
+
+
 def build_tip_mask(mask_prot: np.ndarray, fraction: float = 0.10) -> np.ndarray:
     """
-    The tip of the protrusion: its deepest pixels (the end farthest into the
-    channel), whole columns taken from the tip until they hold at least
-    `fraction` of the protrusion's pixels (0.10 = 10%).  Sized by area, not
-    by a fixed depth, so it grows with the protrusion and holds enough pixels
-    for a steady mean even where the tip tapers to a point.  Moves with the
-    tip from frame to frame.  Used for the dye uptake at the tip.
+    The tip of the protrusion: its deepest `fraction` of pixels (the end
+    farthest into the channel, left).  One pole of the cell along the field,
+    where the membrane voltage of the pulse is highest.  Moves with the tip.
     """
-    col_counts = np.count_nonzero(mask_prot, axis=0)
-    prot_cols = np.nonzero(col_counts)[0]
-    if prot_cols.size == 0:
-        return np.zeros_like(mask_prot)
-    deepest = int(prot_cols[0])
-    total = int(col_counts.sum())
-    need = max(1.0, float(fraction) * total)
-    cum = np.cumsum(col_counts[deepest:])
-    last = deepest + int(np.searchsorted(cum, need - 1e-9))   # first column reaching `need`
-    mask_tip = np.zeros_like(mask_prot)
-    mask_tip[:, deepest:last + 1] = mask_prot[:, deepest:last + 1]
-    return mask_tip
+    return build_end_mask(mask_prot, fraction, side='left')
+
+
+def build_pole_mask(mask_body: np.ndarray, fraction: float = 0.10) -> np.ndarray:
+    """
+    The outer pole of the cell body: its right-most `fraction` of pixels (the
+    end farthest from the channel entrance).  The other pole of the cell along
+    the field, opposite the protrusion tip.
+    """
+    return build_end_mask(mask_body, fraction, side='right')
 
 
 def onset_noise(values: np.ndarray) -> float:

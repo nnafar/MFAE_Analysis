@@ -32,9 +32,11 @@
 # ===================================================================
 dye_uptake_parameters:
   baseline_frames: 5           # Frames before the pulse used as dye baseline.
-  # Uptake at the tip of the protrusion; onset found at the tip and over the
-  # whole protrusion separately (a later protrusion onset = dilution)
+  # Uptake at the two poles of the cell along the field (protrusion tip, outer
+  # body pole); onset found there and over the whole protrusion and body
+  # separately (a later onset of the whole region = dilution from its pole)
   tip_fraction: 0.10           # Tip = the deepest 10% of the protrusion's pixels (0.05-0.15).
+  pole_fraction: 0.10          # Pole = the right-most 10% of the body's pixels.
   onset_sigma: 3.0             # Onset: dye above F0 by > 3x the frame-to-frame noise before the pulse,
   onset_min_rise: 0.05         #   and by > 5% of F0,
   onset_frames: 2              #   for 2 frames in a row.

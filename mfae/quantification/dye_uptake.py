@@ -23,6 +23,11 @@ try:
 except AttributeError:
     _NP_RANK_WARNING = np.RankWarning
 
+# Regions with an uptake onset: the two poles of the cell along the field and
+# the whole region each belongs to
+REGION_NAMES = {'tip': 'protrusion tip', 'prot': 'protrusion', 'pole': 'body pole', 'body': 'body'}
+
+
 class DyeUptakeAnalyzer:
     """
     Analyzes fluorescence intensity within the mechanically trapped cell.
@@ -79,10 +84,14 @@ class DyeUptakeAnalyzer:
         self.scale_factor = params.get('experiment_parameters', {}).get('scale_factor', 0.629)
         # Tip = the deepest tip_fraction of the protrusion's pixels (0.10 = 10%)
         self.tip_fraction = float(dye_params.get('tip_fraction', 0.10))
+        # Pole = the right-most pole_fraction of the body's pixels (the outer
+        # pole of the cell, opposite the tip along the field)
+        self.pole_fraction = float(dye_params.get('pole_fraction', 0.10))
         self.onset_sigma = float(dye_params.get('onset_sigma', 3.0))
         self.onset_min_rise = float(dye_params.get('onset_min_rise', 0.05))
         self.onset_frames = int(dye_params.get('onset_frames', 2))
         self.onset_idx: Optional[int] = None
+        self._pole_at_edge = 0
         
         # Initialize results dictionary
         self.results = {
@@ -97,9 +106,11 @@ class DyeUptakeAnalyzer:
             'raw_mean_body': [],
             'raw_mean_prot': [],
             'raw_mean_tip':  [],
+            'raw_mean_pole': [],
             'mask_count_body': [],
             'mask_count_prot': [],
             'mask_count_tip':  [],
+            'mask_count_pole': [],
 
             # Baseline-subtracted intensities used by the dashboard plot.
             # Kept in memory only; not exported to CSV.
@@ -184,6 +195,14 @@ class DyeUptakeAnalyzer:
             'prot_onset_time_s': None,
             'prot_onset_threshold': None,
             'prot_noise': None,
+            'pole_onset_frame_idx': None,
+            'pole_onset_time_s': None,
+            'pole_onset_threshold': None,
+            'pole_noise': None,
+            'body_onset_frame_idx': None,
+            'body_onset_time_s': None,
+            'body_onset_threshold': None,
+            'body_noise': None,
             'f0': {},
             'pulse_frame_idx': None,
         }
@@ -234,6 +253,7 @@ class DyeUptakeAnalyzer:
         base_vals_body = []
         base_vals_total = []
         base_vals_tip = []
+        base_vals_pole = []
 
         for k in range(baseline_start, baseline_end):
             mem_ref_img = self.mem_imgs[k]
@@ -261,18 +281,22 @@ class DyeUptakeAnalyzer:
             base_vals_total.append(cv2.mean(dye_ref_img, mask=mask_total_ref)[0])
             if cv2.countNonZero(mask_tip_ref) > 0:
                 base_vals_tip.append(cv2.mean(dye_ref_img, mask=mask_tip_ref)[0])
+            mask_pole_ref = utils.build_pole_mask(mask_body_ref, self.pole_fraction)
+            if cv2.countNonZero(mask_pole_ref) > 0:
+                base_vals_pole.append(cv2.mean(dye_ref_img, mask=mask_pole_ref)[0])
 
         # --- Compute the F0 values ---
         bg_total = np.mean(base_vals_total) if base_vals_total else 0.0
         bg_body = np.mean(base_vals_body) if base_vals_body else bg_total
         bg_prot = np.mean(base_vals_prot) if base_vals_prot else bg_total
         bg_tip  = np.mean(base_vals_tip)  if base_vals_tip  else bg_prot
+        bg_pole = np.mean(base_vals_pole) if base_vals_pole else bg_body
 
         if bg_total == 0.0:
             logger.warning("Complete baseline failure. Fallback to the mean of the baseline frames.")
             valid_imgs = [img for img in self.dye_imgs[baseline_start:baseline_end] if img is not None]
             fallback = np.mean([np.mean(img) for img in valid_imgs]) if valid_imgs else 0.0
-            bg_total = bg_body = bg_prot = bg_tip = fallback
+            bg_total = bg_body = bg_prot = bg_tip = bg_pole = fallback
 
         # Persist F0 for downstream code (kept as a dict for parity with
         # the actin analysis (quantification/actin.py)).
@@ -280,6 +304,7 @@ class DyeUptakeAnalyzer:
             'body':  float(bg_body),
             'prot':  float(bg_prot),
             'tip':   float(bg_tip),
+            'pole':  float(bg_pole),
             'total': float(bg_total),
         }
         self.results['f0'] = dict(self.f0)
@@ -288,6 +313,8 @@ class DyeUptakeAnalyzer:
         self._baseline_sd = {
             'tip':  float(np.std(base_vals_tip, ddof=1)) if len(base_vals_tip) >= 2 else 0.0,
             'prot': float(np.std(base_vals_prot, ddof=1)) if len(base_vals_prot) >= 2 else 0.0,
+            'pole': float(np.std(base_vals_pole, ddof=1)) if len(base_vals_pole) >= 2 else 0.0,
+            'body': float(np.std(base_vals_body, ddof=1)) if len(base_vals_body) >= 2 else 0.0,
         }
 
         # Store for export
@@ -390,6 +417,16 @@ class DyeUptakeAnalyzer:
 
             self.results['raw_mean_tip'].append(raw_tip)
             self.results['mask_count_tip'].append(int(n_tip))
+
+            # Pole = right-most pole_fraction (10%) of the body pixels: the
+            # outer pole of the cell, the other site of highest membrane
+            # voltage, not diluted by the rest of the body
+            mask_pole = utils.build_pole_mask(mask_body, self.pole_fraction)
+            n_pole = cv2.countNonZero(mask_pole)
+            self.results['raw_mean_pole'].append(float(np.mean(dye_float[mask_pole > 0])) if n_pole > 0 else 0.0)
+            self.results['mask_count_pole'].append(int(n_pole))
+            if n_body > 0 and np.any(mask_body[:, -1]):
+                self._pole_at_edge += 1
             
             # E. Store Absolute Values
             self.results['uptake_protrusion'].append(val_prot)
@@ -446,14 +483,19 @@ class DyeUptakeAnalyzer:
         processed_count = len(self.results['uptake_total'])
         self.results['time_s'] = time_data[self.start_idx : self.start_idx + processed_count]
 
-        # 4b. Uptake onset, at the tip and over the whole protrusion
-        # separately (a later protrusion onset = dilution from the tip): first
+        if self._pole_at_edge:
+            logger.warning(f"Body touches the right edge of the trap box in {self._pole_at_edge} frames: "
+                           "the pole there is the box edge, not the cell's own pole.")
+
+        # 4b. Uptake onset at the two poles of the cell (protrusion tip, body
+        # pole) and over the whole protrusion and body, each separately (a
+        # region that rises later than its pole = dye diluted from it): first
         # frame from the pulse on (or after the baseline, without a pulse)
         # where the region's dye rises above its F0 by more than onset_sigma x
         # its frame-to-frame noise and by onset_min_rise x F0, for
         # onset_frames frames in a row.
         self.results['pulse_frame_idx'] = int(self.pulse_frame) if has_pulse else None
-        for region, f0 in (('tip', bg_tip), ('prot', bg_prot)):
+        for region, f0 in (('tip', bg_tip), ('prot', bg_prot), ('pole', bg_pole), ('body', bg_body)):
             self._detect_onset(region, f0, baseline_end, has_pulse)
         
         # 5. Min-Max Normalization (Means AND Stds)
@@ -481,7 +523,7 @@ class DyeUptakeAnalyzer:
     
     def _detect_onset(self, region: str, f0: float, baseline_end: int, has_pulse: bool) -> None:
         """
-        Uptake onset of one region ('tip' or 'prot'): see utils.detect_uptake_onset.
+        Uptake onset of one region ('tip', 'prot', 'pole' or 'body'): see utils.detect_uptake_onset.
 
         Noise = frame-to-frame noise of the region's mean over every frame of
         the cell before the onset search starts (utils.onset_noise), which is
@@ -504,7 +546,7 @@ class DyeUptakeAnalyzer:
         local = utils.detect_uptake_onset(raw - f0, start_local, threshold, self.onset_frames)
         self.results[f'{region}_onset_threshold'] = float(threshold)
         self.results[f'{region}_noise'] = float(noise)
-        name = {'tip': 'tip', 'prot': 'protrusion'}[region]
+        name = REGION_NAMES[region]
         if local is None:
             logger.info(f"Uptake onset ({name}): none (threshold +{threshold:.1f} a.u. over F0 {f0:.1f}, "
                         f"noise {noise:.1f})")
@@ -522,8 +564,8 @@ class DyeUptakeAnalyzer:
         """Appends zero values for all metrics when a frame is missing or invalid."""
         keys_to_zero = [
             # New primary CSV outputs
-            'raw_mean_body', 'raw_mean_prot', 'raw_mean_tip',
-            'mask_count_body', 'mask_count_prot', 'mask_count_tip',
+            'raw_mean_body', 'raw_mean_prot', 'raw_mean_tip', 'raw_mean_pole',
+            'mask_count_body', 'mask_count_prot', 'mask_count_tip', 'mask_count_pole',
             # Legacy internal metrics (still populated for the retained plots)
             'count_protrusion', 'count_cell_body', 'count_total', 'count_tip',
             'area_protrusion_um2', 'area_cell_body_um2', 'area_total_um2',
@@ -544,7 +586,7 @@ class DyeUptakeAnalyzer:
     # =========================================================================
         
     def dff(self, region: str) -> np.ndarray:
-        """(Intensity - F0) / F0 of 'tip' or 'prot' per frame; NaN without the mask or F0."""
+        """(Intensity - F0) / F0 of 'tip', 'prot', 'pole' or 'body' per frame; NaN without the mask or F0."""
         return dff_trace(self.results, region)
 
     def save_debug_video(self, trap_idx: int, output_dir: Path):
@@ -609,15 +651,17 @@ class DyeUptakeAnalyzer:
                      (int(self.pipette_x), h), color_line, 1)
             # the LineDetection mask outlines, as drawn in the tracking movie
             utils.draw_mask_outlines(display, mask_prot, mask_body, actual_idx, len(self.mem_imgs))
-            # tip (deepest tip_fraction of the protrusion) in yellow
-            mask_tip = utils.build_tip_mask(mask_prot, self.tip_fraction)
-            if cv2.countNonZero(mask_tip):
-                contours, _ = cv2.findContours((mask_tip > 0).astype(np.uint8), cv2.RETR_EXTERNAL,
-                                               cv2.CHAIN_APPROX_NONE)
-                cv2.drawContours(display, contours, -1, (0, 255, 255), 1)
+            # the two poles: protrusion tip and body pole, in yellow
+            for mask_end in (utils.build_tip_mask(mask_prot, self.tip_fraction),
+                             utils.build_pole_mask(mask_body, self.pole_fraction)):
+                if cv2.countNonZero(mask_end):
+                    contours, _ = cv2.findContours((mask_end > 0).astype(np.uint8), cv2.RETR_EXTERNAL,
+                                                   cv2.CHAIN_APPROX_NONE)
+                    cv2.drawContours(display, contours, -1, (0, 255, 255), 1)
             # onset flags, small in the top-right corner (clear of the cell)
-            flags = [lbl for lbl, key in (("tip", 'tip_onset_frame_idx'), ("prot", 'prot_onset_frame_idx'))
-                     if self.results.get(key) is not None and actual_idx >= self.results[key]]
+            flags = [r for r in ('tip', 'pole', 'prot', 'body')
+                     if self.results.get(f'{r}_onset_frame_idx') is not None
+                     and actual_idx >= self.results[f'{r}_onset_frame_idx']]
             if flags:
                 txt = "onset: " + "+".join(flags)
                 (tw, _), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.3, 1)
@@ -652,14 +696,16 @@ class DyeUptakeAnalyzer:
         Body_Intensity, Prot_Intensity, Tip_Intensity
             Raw un-subtracted mean dye intensity per pixel inside the
             corresponding mask (tip = the deepest tip_fraction, 10%, of the
-            protrusion pixels).  Un-subtracted so downstream code can
+            protrusion pixels; pole = the right-most pole_fraction, 10%, of
+            the body pixels).  Un-subtracted so downstream code can
             decide whether to apply an F0 correction.
         Body_Mask_Count, Prot_Mask_Count, Tip_Mask_Count
             Number of pixels contributing to the mean for each region.
             Multiply by scale_factor^2 to recover the mask area in um^2.
-        Tip_dF_F0, Prot_dF_F0
-            (Intensity - F0) / F0 of the tip and the whole protrusion, the
-            two signals the uptake onsets are found on; NaN without a mask.
+        Tip_dF_F0, Prot_dF_F0, Pole_dF_F0, Body_dF_F0
+            (Intensity - F0) / F0 of the tip, the whole protrusion, the body
+            pole and the whole body, the signals the uptake onsets are found
+            on; NaN without a mask.
         F0_Body, F0_Prot, F0_Tip
             Per-cell pre-pulse (or post-entry, for control experiments)
             baseline of the dye signal in each region.  Scalar per trap,
@@ -696,20 +742,25 @@ class DyeUptakeAnalyzer:
             'Body_Intensity':  _col('raw_mean_body'),
             'Prot_Intensity':  _col('raw_mean_prot'),
             'Tip_Intensity':   _col('raw_mean_tip'),
+            'Pole_Intensity':  _col('raw_mean_pole'),
 
-            # Rise over the baseline, tip vs whole protrusion (dilution check)
+            # Rise over the baseline: each pole vs its whole region (dilution check)
             'Tip_dF_F0':       _dff('tip'),
             'Prot_dF_F0':      _dff('prot'),
+            'Pole_dF_F0':      _dff('pole'),
+            'Body_dF_F0':      _dff('body'),
 
             # Mask sizes (pixel counts) -- feed downstream area / volume math
             'Body_Mask_Count': _col('mask_count_body'),
             'Prot_Mask_Count': _col('mask_count_prot'),
             'Tip_Mask_Count':  _col('mask_count_tip'),
+            'Pole_Mask_Count': _col('mask_count_pole'),
 
             # Per-region pre-pulse baseline (scalar broadcast to every row)
             'F0_Body':         _scalar('body'),
             'F0_Prot':         _scalar('prot'),
             'F0_Tip':          _scalar('tip'),
+            'F0_Pole':         _scalar('pole'),
 
             # Scale factor (um/px) is broadcast to every row so downstream
             # code can convert mask counts to area without loading the
@@ -821,7 +872,7 @@ class DyeUptakeAnalyzer:
 
 def dff_trace(results: Dict[str, Any], region: str) -> np.ndarray:
     """
-    (Intensity - F0) / F0 of 'tip' or 'prot' from DyeUptakeAnalyzer results;
+    (Intensity - F0) / F0 of 'tip', 'prot', 'pole' or 'body' from DyeUptakeAnalyzer results;
     NaN in frames without that region's mask, or if F0 is not positive.
     """
     raw = np.asarray(results.get(f'raw_mean_{region}', []), dtype=float)

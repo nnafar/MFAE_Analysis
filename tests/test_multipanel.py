@@ -39,8 +39,13 @@ def _fake_trap(trap_index: int, with_dye=True, with_actin=True, rupture=False):
     dye = {'time_s': prof_t, 'spatial_profiles': profiles,
            'raw_mean_tip': list(100 + 5 * rise + rng.normal(0, 1, n)),
            'raw_mean_prot': list(100 + 2 * rise + rng.normal(0, 1, n)),
+           'raw_mean_pole': list(100 + 4 * rise + rng.normal(0, 1, n)),
+           'raw_mean_body': list(100 + 1 * rise + rng.normal(0, 1, n)),
            'mask_count_tip': [20] * n, 'mask_count_prot': [200] * n,
-           'f0': {'tip': 100.0, 'prot': 100.0},
+           'mask_count_pole': [60] * n, 'mask_count_body': [600] * n,
+           'f0': {'tip': 100.0, 'prot': 100.0, 'pole': 100.0, 'body': 100.0},
+           'pole_onset_threshold': 5.0, 'body_onset_threshold': 5.0,
+           'pole_onset_time_s': prof_t[10], 'body_onset_time_s': prof_t[13],
            'tip_onset_threshold': 5.0, 'prot_onset_threshold': 5.0,
            'tip_onset_time_s': prof_t[9], 'prot_onset_time_s': prof_t[11]}
     result = {

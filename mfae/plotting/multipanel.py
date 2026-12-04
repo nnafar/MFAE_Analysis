@@ -16,7 +16,7 @@ Output (per experiment; names and folders from output_layout.EXPERIMENT_FILES):
     1_Protrusion_and_Shape/Figures/All_traps_protrusion_length.pdf     length + haze per trap
     1_Protrusion_and_Shape/Figures/All_traps_membrane_kymographs.pdf   membrane kymograph per trap
     2_Dye_Uptake/Figures/All_traps_dye_kymographs.pdf                  dye kymograph per trap
-    2_Dye_Uptake/Figures/All_traps_dye_onset.pdf                       tip vs protrusion dF/F0, onsets
+    2_Dye_Uptake/Figures/All_traps_dye_onset.pdf                       pole vs whole-region dF/F0, onsets
     2_Dye_Uptake/Figures/All_traps_dye_profiles_along_cell.pdf         dye profiles per trap
     3_Actin/Figures/All_traps_actin_kymographs.pdf                     actin kymograph per trap
     3_Actin/Figures/All_traps_actin_zones.pdf                          zone dynamics per trap
@@ -313,7 +313,7 @@ def _uptake_kymographs(traps, ncols, scale, show_pulse=True, dye_params=None, **
                                       pulse_time=pd_.get('pulse_time') if show_pulse else None,
                                       rupture_time=pd_.get('rupture_time'), edges=edges,
                                       onset_tip=res.get('tip_onset_time_s'),
-                                      onset_prot=res.get('prot_onset_time_s'))
+                                      onset_pole=res.get('pole_onset_time_s'))
         _title(ax, r)
     _unify_image_limits(axes)
     pm.uptake_colorbar(fig, im, edges, label="Dye intensity above baseline (a.u., shared)",
@@ -325,21 +325,23 @@ def _uptake_kymographs(traps, ncols, scale, show_pulse=True, dye_params=None, **
 
 
 def _dye_onset_traces(traps, ncols, scale, show_pulse=True, **_):
-    """dF/F0 at the tip and over the whole protrusion, with thresholds and onsets."""
+    """Per trap: tip vs protrusion (top) and body pole vs body (bottom) dF/F0, with thresholds and onsets."""
     usable = [(r, r['dye_data']) for r in traps
               if r.get('dye_data') and len(r['dye_data'].get('time_s', [])) >= 2
               and r['dye_data'].get('raw_mean_tip') and r['dye_data'].get('f0')]
     if not usable:
         return None
-    fig, axes = _single_axes_grid(len(usable), ncols)
-    for (r, res), ax in zip(usable, axes):
+    fig, pairs = _stacked_axes_grid(len(usable), ncols, height_ratios=(1.0, 1.0))
+    for (r, res), pair in zip(usable, pairs):
         pd_ = r['plot_data']
-        pm.draw_onset_traces(ax, res, pulse_time=pd_.get('pulse_time') if show_pulse else None,
-                             rupture_time=pd_.get('rupture_time'))
-        _title(ax, r)
+        for ax, regions in zip(pair, pm.ONSET_PANELS):
+            pm.draw_onset_traces(ax, res, pulse_time=pd_.get('pulse_time') if show_pulse else None,
+                                 rupture_time=pd_.get('rupture_time'), regions=regions)
+        _title(pair[0], r)
     fig.supxlabel("Time (s)")
-    fig.supylabel("dF/F0  (dashed: onset threshold)")
-    _figure_legend(fig, axes)
+    _label_left_column(pairs, _grid_shape(len(usable), ncols)[1],
+                       "Tip / protrusion dF/F0", "Pole / body dF/F0")
+    _figure_legend(fig, [ax for pair in pairs for ax in pair])
     return fig
 
 

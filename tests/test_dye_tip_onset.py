@@ -56,6 +56,19 @@ def test_tip_mask_holds_its_share_of_pixels_on_a_tapered_tip():
     assert np.where(utils.build_tip_mask(mp, 0.10).any(axis=0))[0][0] == 10
 
 
+def test_pole_mask_is_the_right_most_fraction_of_the_body():
+    _, mb = _masks()                                        # body: columns 40..69, 20 rows
+    pole = utils.build_pole_mask(mb, 0.10)
+    assert list(np.where(pole.any(axis=0))[0]) == [67, 68, 69]
+    assert np.all(mb[pole > 0] > 0)
+    assert not utils.build_pole_mask(np.zeros_like(mb), 0.1).any()
+    # round body: the cap reaches far enough in to hold 10% of the pixels
+    disc = np.zeros((H, W), np.uint8)
+    cv2.circle(disc, (55, 15), 12, 255, -1)
+    n = cv2.countNonZero(utils.build_pole_mask(disc, 0.10))
+    assert 0.10 * cv2.countNonZero(disc) <= n < 0.10 * cv2.countNonZero(disc) + 25
+
+
 def test_onset_noise_ignores_drift_and_single_spikes():
     rng = np.random.default_rng(3)
     v = 100 + np.linspace(0, 50, 300) + rng.normal(0, 2.0, 300)   # strong drift, noise SD 2
@@ -125,6 +138,29 @@ def test_tip_onset_comes_before_the_protrusion_onset_when_dye_spreads_from_the_t
     assert np.allclose(df['Tip_dF_F0'], tip, equal_nan=True)
 
 
+def test_pole_onset_comes_before_the_body_onset_when_dye_enters_at_the_pole(tmp_path):
+    mp, mb = _masks()
+    n, pulse = 40, 15
+    rng = np.random.default_rng(4)
+    dye = []
+    for k in range(n):
+        img = 100 + rng.normal(0, 1, (H, W))
+        if k >= 17:                                         # dye enters at the outer pole of the body
+            reach = max(PIP, 67 - 2 * (k - 17))             # and spreads towards the channel
+            img[:, reach:70] += 30
+        dye.append(img.astype(np.float32))
+    a, res = _run(dye, n, pulse, mp, mb)
+    assert res['pole_onset_frame_idx'] == 17
+    assert res['body_onset_frame_idx'] > res['pole_onset_frame_idx']
+    assert res['tip_onset_frame_idx'] is None or res['tip_onset_frame_idx'] > 17
+    assert a.dff('pole')[19] > 3 * a.dff('body')[19]
+    a.export_csv(1, tmp_path)
+    df = pd.read_csv(next(tmp_path.glob("*.csv")))
+    for col in ('Pole_Intensity', 'Pole_Mask_Count', 'F0_Pole', 'Pole_dF_F0', 'Body_dF_F0'):
+        assert col in df.columns
+    assert (df['Pole_Mask_Count'] == 3 * 20).all()
+
+
 def test_onset_threshold_uses_the_noise_of_all_frames_before_the_pulse():
     # 5 baseline frames that happen to be very quiet must not make the
     # threshold so low that ordinary noise after the pulse counts as uptake
@@ -136,7 +172,8 @@ def test_onset_threshold_uses_the_noise_of_all_frames_before_the_pulse():
     dye = [np.full((H, W), lv, np.float32) for lv in level]
     _, res = _run(dye, n, pulse, mp, mb, onset_min_rise=0.0, onset_frames=2)
     assert res['tip_noise'] > 2.5
-    assert res['tip_onset_frame_idx'] is None and res['prot_onset_frame_idx'] is None
+    for r in ('tip', 'prot', 'pole', 'body'):
+        assert res[f'{r}_onset_frame_idx'] is None
 
 
 def test_no_onset_without_uptake():
@@ -149,14 +186,16 @@ def test_no_onset_without_uptake():
     assert res['prot_onset_frame_idx'] is None
 
 
-def test_trap_summary_has_both_onsets():
+def test_trap_summary_has_every_onset():
     from mfae.pipeline import trap_summary_row
     det = {'entry_frame_index': 0, 'exit_frame_index': 39, 'protrusion_lengths_um': [1.0] * 40}
     row = trap_summary_row(0, det, [2.0 * k for k in range(40)], 15, 'analysed', dye_done=True,
-                           dye_onsets={'tip': 18, 'prot': 22})
+                           dye_onsets={'tip': 18, 'prot': 22, 'pole': 20, 'body': None})
     assert row['Tip_onset_frame'] == 19 and row['Prot_onset_frame'] == 23
     assert row['Tip_onset_after_pulse_s'] == 6.0 and row['Prot_onset_after_pulse_s'] == 14.0
     assert row['Prot_minus_tip_onset_s'] == 8.0
+    assert row['Pole_onset_frame'] == 21 and row['Pole_minus_tip_onset_s'] == 4.0
+    assert row['Body_onset_frame'] is None and row['Body_minus_pole_onset_s'] is None
 
 
 def test_lowest_category_stays_above_the_noise():

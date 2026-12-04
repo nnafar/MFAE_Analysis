@@ -21,7 +21,13 @@ from mfae.files import output_layout
 logger = logging.getLogger(__name__)
 
 # Uptake onset markers: tip and whole protrusion
-ONSET_COLORS = {'tip': '#F0A800', 'prot': '#1BA8B0'}   # amber, teal: visible on white and on the dark kymographs
+# amber / teal on the protrusion side, magenta / slate on the body side:
+# visible on white and on the dark kymographs
+ONSET_COLORS = {'tip': '#F0A800', 'prot': '#1BA8B0', 'pole': '#D6409F', 'body': '#5A6B8C'}
+ONSET_STYLES = {'tip': ':', 'prot': '-.', 'pole': ':', 'body': '-.'}
+ONSET_LABELS = {'tip': 'Tip', 'prot': 'Protrusion', 'pole': 'Body pole', 'body': 'Body'}
+# Panels of the onset figure: each pole of the cell with its whole region
+ONSET_PANELS = (('tip', 'prot'), ('pole', 'body'))
 
 # Standard units for axis labels
 UNITS = {'E': 'Pa', 'E1': 'Pa', 'E2': 'Pa', 'eta': 'Pa·s', 'eta1': 'Pa·s', 'eta2': 'Pa·s', 'm': 'μm/s', 'b': 'μm', 'a': 'μm/sᵇ', 'c': 'μm'}
@@ -60,13 +66,18 @@ def plot_dye_uptake_dashboard(results: Dict[str, Any], trap_idx: int, output_dir
 
     # --- Onset: tip vs whole protrusion (dF/F0) ---
     dye_params = params.get('dye_uptake_parameters', {})
-    fig, ax = plt.subplots(figsize=(10, 5))
-    if draw_onset_traces(ax, results, rupture_time=rupture_time,
-                         pulse_time=pulse_time if dye_params.get('has_pulse', True) else None):
-        ax.set_xlabel("Time (s)")
-        ax.set_ylabel("dF/F0  (dashed: onset threshold)")
-        ax.set_title(f"Trap {trap_idx}: Uptake onset, tip vs protrusion")
-        ax.legend(loc='upper left')
+    fig, axes = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
+    drawn = [draw_onset_traces(ax, results, rupture_time=rupture_time, regions=regions,
+                               pulse_time=pulse_time if dye_params.get('has_pulse', True) else None)
+             for ax, regions in zip(axes, ONSET_PANELS)]
+    if any(drawn):
+        for ax, (pole, whole) in zip(axes, ONSET_PANELS):
+            ax.set_ylabel("dF/F0  (dashed: threshold)")
+            ax.set_title(f"{ONSET_LABELS[pole]} vs {ONSET_LABELS[whole].lower()}")
+            if ax.get_legend_handles_labels()[0]:
+                ax.legend(loc='upper left')
+        axes[-1].set_xlabel("Time (s)")
+        fig.suptitle(f"Trap {trap_idx}: Uptake onset at the poles of the cell")
         utils.save_plot_pdf(output_dir / output_layout.trap_file('dye_onset_fig', trap_idx))
     plt.close(fig)
 
@@ -83,7 +94,7 @@ def plot_dye_uptake_dashboard(results: Dict[str, Any], trap_idx: int, output_dir
         im = draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
                                    pulse_time=show_pulse, rupture_time=rupture_time,
                                    edges=edges, onset_tip=results.get('tip_onset_time_s'),
-                                   onset_prot=results.get('prot_onset_time_s'))
+                                   onset_pole=results.get('pole_onset_time_s'))
         uptake_colorbar(fig, im, edges, ax=ax)
         ax.set_xlabel(POSITION_LABEL)
         ax.set_ylabel("Time (s)")
@@ -200,14 +211,14 @@ def uptake_colorbar(fig, im, edges, label="Dye intensity above baseline (a.u.)",
 
 def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
                           pulse_time=None, rupture_time=None, vmin=None, vmax=None,
-                          edges=None, onset_tip=None, onset_prot=None):
+                          edges=None, onset_tip=None, onset_pole=None):
     """
     Dye-channel kymograph (rows = frames, columns = position), coloured by
     category: each colour step is twice the intensity of the one below, so
     minimal uptake is as visible as strong uptake (edges from
     uptake_edges; computed from this trap alone if not given).
-    onset_tip / onset_prot mark the uptake onset at the protrusion tip
-    (dotted amber) and over the whole protrusion (dash-dot teal).
+    onset_tip / onset_pole mark the uptake onset at the two poles of the
+    cell: the protrusion tip (dotted amber) and the body pole (dotted magenta).
     """
     colors = utils.MFA_COLORS
     if edges is None:
@@ -223,19 +234,19 @@ def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
         pulse_time=pulse_time, rupture_time=rupture_time, norm=norm)
     if onset_tip is not None:
         ax.axhline(onset_tip, color=ONSET_COLORS['tip'], linestyle=':', linewidth=1.5, label='Uptake onset (tip)')
-    if onset_prot is not None:
-        ax.axhline(onset_prot, color=ONSET_COLORS['prot'], linestyle='-.', linewidth=1.2,
-                   label='Uptake onset (protrusion)')
+    if onset_pole is not None:
+        ax.axhline(onset_pole, color=ONSET_COLORS['pole'], linestyle=':', linewidth=1.5,
+                   label='Uptake onset (body pole)')
     return im
 
 
-def draw_onset_traces(ax, results, pulse_time=None, rupture_time=None):
+def draw_onset_traces(ax, results, pulse_time=None, rupture_time=None, regions=('tip', 'prot')):
     """
-    dF/F0 of the protrusion tip and of the whole protrusion over time, each
-    with its onset threshold (thin dashed) and onset (vertical line), so the
-    onset can be checked by eye and a tip that rises before (or more than)
-    the whole protrusion shows the dye being diluted from the tip.
-    Returns False if there is nothing to draw.
+    dF/F0 over time of a pole of the cell and its whole region (tip and
+    protrusion, or body pole and body), each with its onset threshold (thin
+    dashed) and onset (vertical line), so the onset can be checked by eye and
+    a pole that rises before (or more than) its whole region shows the dye
+    being diluted from the pole.  Returns False if there is nothing to draw.
     """
     from mfae.quantification.dye_uptake import dff_trace
     t = np.asarray(results.get('time_s', []), dtype=float)
@@ -243,7 +254,8 @@ def draw_onset_traces(ax, results, pulse_time=None, rupture_time=None):
         return False
     f0 = results.get('f0') or {}
     drawn = False
-    for region, label in (('prot', 'Protrusion'), ('tip', 'Tip')):
+    for region in reversed(regions):
+        label = ONSET_LABELS[region]
         y = dff_trace(results, region)[:t.size]
         if not np.any(np.isfinite(y)):
             continue
@@ -254,7 +266,7 @@ def draw_onset_traces(ax, results, pulse_time=None, rupture_time=None):
             ax.axhline(thr / base, color=c, linestyle='--', linewidth=0.8, alpha=0.8)
         onset = results.get(f'{region}_onset_time_s')
         if onset is not None:
-            ax.axvline(onset, color=c, linestyle=':' if region == 'tip' else '-.', linewidth=1.5,
+            ax.axvline(onset, color=c, linestyle=ONSET_STYLES[region], linewidth=1.5,
                        label=f"Onset ({label.lower()})")
         drawn = True
     if not drawn:

@@ -18,6 +18,7 @@
   "membrane_channel_pattern": "C1",
   "pulse_frame": 10.0,
   "tip_fraction": 0.1,
+  "pole_fraction": 0.1,
   "onset_sigma": 3.0,
   "onset_min_rise": 0.05,
   "onset_frames": 2,

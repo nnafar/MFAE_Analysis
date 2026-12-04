@@ -645,6 +645,7 @@ class DyeUptakeConfig(_StrictModel):
 
     # Uptake at the tip of the protrusion and its onset (tip and whole protrusion separately)
     tip_fraction: float = Field(default=0.10, gt=0.0, le=0.5, description="Tip mask: the deepest this fraction of the protrusion's pixels (0.10 = 10%; 0.05-0.15 is sensible)")
+    pole_fraction: float = Field(default=0.10, gt=0.0, le=0.5, description="Body pole mask: the right-most this fraction of the body's pixels, the outer pole opposite the tip (0.10 = 10%)")
     onset_sigma: float = Field(default=3.0, gt=0.0, description="Onset: dye must rise above F0 by this many times the frame-to-frame noise before the pulse")
     onset_min_rise: float = Field(default=0.05, ge=0.0, description="Onset: and by at least this fraction of the region's F0 (0.05 = 5%)")
     onset_frames: int = Field(default=2, ge=1, description="Onset: for this many frames in a row")

@@ -121,6 +121,12 @@ def trap_summary_row(trap_index: int, det_res: Optional[Dict[str, Any]], time_da
             return None
         return round(float(time_data[i]) - float(time_data[pulse_idx]), 3)
 
+    def between(first, then):
+        a, b = onsets.get(first), onsets.get(then)
+        if not (dye_done and _in(a) and _in(b)):
+            return None
+        return round(float(time_data[b]) - float(time_data[a]), 3)
+
     row: Dict[str, Any] = {'Trap': trap_index + 1, 'Status': status}
     if not det_res:
         return row
@@ -159,9 +165,15 @@ def trap_summary_row(trap_index: int, det_res: Optional[Dict[str, Any]], time_da
         'Tip_onset_after_pulse_s':   after_pulse(onsets.get('tip')),
         'Prot_onset_frame':          frame(onsets.get('prot')) if dye_done else None,
         'Prot_onset_after_pulse_s':  after_pulse(onsets.get('prot')),
-        # > 0: the whole protrusion rises later than its tip (dye diluted from the tip)
-        'Prot_minus_tip_onset_s':    (round(float(time_data[onsets['prot']]) - float(time_data[onsets['tip']]), 3)
-                                      if dye_done and _in(onsets.get('tip')) and _in(onsets.get('prot')) else None),
+        'Pole_onset_frame':          frame(onsets.get('pole')) if dye_done else None,
+        'Pole_onset_after_pulse_s':  after_pulse(onsets.get('pole')),
+        'Body_onset_frame':          frame(onsets.get('body')) if dye_done else None,
+        'Body_onset_after_pulse_s':  after_pulse(onsets.get('body')),
+        # > 0: the whole region rises later than its pole (dye diluted from it)
+        'Prot_minus_tip_onset_s':    between('tip', 'prot'),
+        'Body_minus_pole_onset_s':   between('pole', 'body'),
+        # > 0: the body pole rises later than the tip
+        'Pole_minus_tip_onset_s':    between('tip', 'pole'),
         'Actin_analysed':       bool(actin_done),
     })
     return row
@@ -615,7 +627,7 @@ def static_parallel_worker(config_dict: Dict[str, Any]) -> Dict[str, Any]:
                                            dye_done=dye_results is not None,
                                            actin_done=actin_results is not None,
                                            dye_onsets={r: (dye_results or {}).get(f'{r}_onset_frame_idx')
-                                                       for r in ('tip', 'prot')}),
+                                                       for r in ('tip', 'prot', 'pole', 'body')}),
             'trap_index': trap_index,
             'status':     fit_status,   # 'success' | 'detection_only' | 'fit_failed'
             'data':       trap_data,
