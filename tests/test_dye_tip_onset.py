@@ -262,3 +262,35 @@ def test_kymograph_axes_use_the_csv_sign_convention():
                                     list(np.arange(5.0)), 0.5)
     assert np.allclose(ax2.lines[0].get_xdata(), -5.0)       # 10 px protrusion: tip at -5 µm
     plt.close('all')
+
+
+def test_dye_movie_shows_uptake_at_a_fixed_contrast(tmp_path):
+    from mfae.quantification import dye_movie
+    mp, mb = _masks()
+    n, pulse = 30, 10
+    rng = np.random.default_rng(7)
+    dye = []
+    for k in range(n):
+        img = 300 + rng.normal(0, 2, (H, W))
+        if k >= 15:
+            img[mb > 0] += 60                               # the body fills with dye
+        dye.append(img.astype(np.float32))
+    a, res = _run(dye, n, pulse, mp, mb)
+    a.save_debug_video(1, tmp_path)
+    cap = cv2.VideoCapture(str(tmp_path / "Trap_01_dye_masks.avi"))
+    frames = []
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        frames.append(f.astype(float))
+    assert len(frames) == n
+    S, top = dye_movie.SCALE, dye_movie.HEADER_H
+    assert frames[0].shape[1] == W * S + dye_movie.CBAR_W
+    # inside the body, away from the outlines: panel 1 (fixed contrast) and
+    # panel 2 (uptake map) are both brighter after uptake than before
+    ys, xs = slice((8 * S), (20 * S)), slice(50 * S, 62 * S)
+    p1 = lambda f: f[top:top + H * S][ys, xs].mean()
+    p2 = lambda f: f[top + H * S + 4:top + 2 * H * S + 4][ys, xs].mean()
+    assert p1(frames[25]) > p1(frames[5]) + 60
+    assert p2(frames[25]) > p2(frames[5]) + 60

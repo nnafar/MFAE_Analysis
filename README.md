@@ -429,9 +429,15 @@ each from the pulse, and the delays `Prot_minus_tip_onset_s` and `Body_minus_pol
 the whole region rises later than its pole, dye diluted from it) and `Pole_minus_tip_onset_s`.
 `All_traps_dye_onset.pdf` plots, per trap, tip vs protrusion (top) and body pole vs body (bottom)
 dF/F0 with their thresholds (dashed) and onsets, so you can check each onset by eye. The dye
-kymographs mark the onsets at the two poles (tip dotted amber, body pole dotted magenta). The dye
-mask movie outlines the tip and the body pole in yellow and lists the regions past their onset in
-the top-right corner.
+kymographs mark the onsets at the two poles (tip dotted amber, body pole dotted magenta). The **dye
+movie** (`Trap_XX_dye_masks.avi`, enlarged 3x) has three parts: the dye image at one fixed contrast
+for the whole movie (so a cell that takes up dye gets brighter, instead of being rescaled away),
+with the protrusion, body, tip and body-pole outlines; an **uptake map**, dF/F0 of every pixel in
+the cell (F0 = the cell's pre-pulse mean) on a fixed colour scale with a colour bar; and the dF/F0
+traces of tip, protrusion, body pole and body with their onsets and a cursor at the current frame.
+The header gives the time from the pulse and the regions past their onset. In a dye-filled medium
+the plain dye image can hide uptake (a filling cell approaches the brightness of the medium); the
+uptake map shows it.
 
 `All_traps_dye_uptake_poles.pdf` is the pole version of `All_traps_dye_uptake.pdf`: the mean dye
 above F0 at the tip and at the body pole over time, one line per trap, cut at rupture, with each

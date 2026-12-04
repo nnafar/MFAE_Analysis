@@ -601,99 +601,26 @@ class DyeUptakeAnalyzer:
 
     def save_debug_video(self, trap_idx: int, output_dir: Path):
         """
-        Save a video overlaying the generated masks onto the dye channel.
-
-        The video now runs through every frame (rupture no longer
-        truncates the loop).  When the acquisition reaches the detected
-        rupture frame, a red vertical bar on the left edge and the label
-        'RUPTURED' are drawn on every subsequent frame so the rupture
-        onset is visible without cutting the sequence short.
+        Trap_XX_dye_masks.avi: the dye at one fixed contrast with the mask
+        outlines, an uptake map (dF/F0 in the cell) and the region traces
+        with a time cursor.  See quantification/dye_movie.py.
         """
-        if not self.results['time_s']:
+        from mfae.quantification.dye_movie import write_dye_movie
+        n = len(self.results.get('time_s', []))
+        if n == 0 or not self.mem_imgs:
             return
-        save_path = output_dir / output_layout.trap_file('dye_movie', trap_idx)
-
-        if not self.mem_imgs:
-            return
-        h, w = self.mem_imgs[0].shape[:2]
-        fps = 5
-        fourcc = cv2.VideoWriter_fourcc(*'MJPG')
-        out = cv2.VideoWriter(str(save_path), fourcc, fps, (w, h), isColor=True)
-        num_frames = len(self.results['time_s'])
-
-        color_prot = utils.get_bgr_color('secondary')
-        color_body = utils.get_bgr_color('tertiary')
-        color_line = utils.get_bgr_color('text')
-        if color_line == (0, 0, 0):
-            color_line = (255, 255, 255)
-        # BGR red for the rupture marker.  Kept independent of the palette
-        # so it stays visible regardless of any theme swap.
-        color_rupture = (0, 0, 255)
-
-        # Rupture frame in the same index space we iterate over below.
-        # self.rupture_idx is an index into the full mem/dye stack.
-        rupture_local = None
-        if self.rupture_idx is not None and self.rupture_idx < len(self.mem_imgs):
-            rupture_local = self.rupture_idx - self.start_idx
-
-        for i in range(num_frames):
-            actual_idx = self.start_idx + i
-            if actual_idx >= len(self.mem_imgs):
-                break
-            mem_img = self.mem_imgs[actual_idx]
-            dye_img = self.dye_imgs[actual_idx]
-            if mem_img is None or dye_img is None:
-                continue
-
-            mask_prot, mask_body = self._get_masks(actual_idx, mem_img)
-            if mask_prot is None or mask_body is None:
-                continue
-
-            norm_dye = cv2.normalize(dye_img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-            display = cv2.cvtColor(norm_dye, cv2.COLOR_GRAY2BGR)
-
-            overlay = display.copy()
-            overlay[mask_prot > 0] = color_prot
-            overlay[mask_body > 0] = color_body
-            cv2.addWeighted(overlay, 0.3, display, 0.7, 0, display)
-
-            cv2.line(display, (int(self.pipette_x), 0),
-                     (int(self.pipette_x), h), color_line, 1)
-            # the LineDetection mask outlines, as drawn in the tracking movie
-            utils.draw_mask_outlines(display, mask_prot, mask_body, actual_idx, len(self.mem_imgs))
-            # the two poles: protrusion tip and body pole, in yellow
-            for mask_end in (utils.build_tip_mask(mask_prot, self.tip_fraction),
-                             utils.build_pole_mask(mask_body, self.pole_fraction)):
-                if cv2.countNonZero(mask_end):
-                    contours, _ = cv2.findContours((mask_end > 0).astype(np.uint8), cv2.RETR_EXTERNAL,
-                                                   cv2.CHAIN_APPROX_NONE)
-                    cv2.drawContours(display, contours, -1, (0, 255, 255), 1)
-            # onset flags, small in the top-right corner (clear of the cell)
-            flags = [r for r in ('tip', 'pole', 'prot', 'body')
-                     if self.results.get(f'{r}_onset_frame_idx') is not None
-                     and actual_idx >= self.results[f'{r}_onset_frame_idx']]
-            if flags:
-                txt = "onset: " + "+".join(flags)
-                (tw, _), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.3, 1)
-                cv2.putText(display, txt, (w - tw - 3, 10),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.3, (0, 255, 255), 1)
-
-            # Post-rupture annotation.
-            if rupture_local is not None and i >= rupture_local:
-                # 4-px-wide red bar down the left edge of the frame.
-                display[:, :4] = color_rupture
-                cv2.putText(display, "RUPTURED", (10, h - 8),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color_rupture, 1)
-
-            if i < len(self.results['time_s']):
-                time_s = self.results['time_s'][i]
-                cv2.putText(display, f"t={time_s:.1f}s", (5, 15),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color_line, 1)
-
-            out.write(display)
-
-        out.release()
-        logger.info(f"Saved mask debug video: {save_path.name}")
+        save_path = Path(output_dir) / output_layout.trap_file('dye_movie', trap_idx)
+        frames, masks = [], []
+        for i in range(n):
+            k = self.start_idx + i
+            dye = self.dye_imgs[k] if k < len(self.dye_imgs) else None
+            mem = self.mem_imgs[k] if k < len(self.mem_imgs) else None
+            frames.append(None if dye is None or mem is None else dye.astype(np.float32))
+            masks.append(self._get_masks(k, mem) if mem is not None else (None, None))
+        rupture = self.rupture_idx if self.rupture_idx is not None and self.rupture_idx < len(self.mem_imgs) else None
+        if write_dye_movie(save_path, frames, masks, self.results, self.pipette_x,
+                           self.tip_fraction, self.pole_fraction, rupture, len(self.mem_imgs)):
+            logger.info(f"Saved dye uptake movie: {save_path.name}")
 
     def export_csv(self, trap_idx: int, output_dir: Path):
         """

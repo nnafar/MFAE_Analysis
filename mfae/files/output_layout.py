@@ -105,7 +105,8 @@ _TRAP_FILES = {
     'dye_pole_kymo_csv': ("Trap_{n:02d}_dye_pole_kymograph.csv",
                           "dye above F0 along the cell over time, only inside the tip and body pole"),
     'dye_movie':         ("Trap_{n:02d}_dye_masks.avi",
-                          "dye image with the same masks as the tracking movie"),
+                          "dye image at one fixed contrast with the masks, an uptake map (dF/F0 in "
+                          "the cell) and the tip/protrusion/pole/body traces with a time cursor"),
     'actin_csv':         ("Trap_{n:02d}_actin.csv",
                           "per frame: mean actin intensity per region/zone/cortex band, and F0"),
     'actin_kymo_csv':    ("Trap_{n:02d}_actin_kymograph.csv",
