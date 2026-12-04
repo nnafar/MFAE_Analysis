@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # amber / teal on the protrusion side, magenta / slate on the body side:
 # visible on white and on the dark kymographs
 ONSET_COLORS = {'tip': '#F0A800', 'prot': '#1BA8B0', 'pole': '#D6409F', 'body': '#5A6B8C'}
+POLE_KYMO_BAD = '0.82'   # pole kymograph: grey outside the poles (black = pole, no uptake)
 ONSET_STYLES = {'tip': ':', 'prot': '-.', 'pole': ':', 'body': '-.'}
 ONSET_LABELS = {'tip': 'Tip', 'prot': 'Protrusion', 'pole': 'Body pole', 'body': 'Body'}
 # Panels of the onset figure: each pole of the cell with its whole region
@@ -103,6 +104,24 @@ def plot_dye_uptake_dashboard(results: Dict[str, Any], trap_idx: int, output_dir
             ax.legend(loc='upper right')
         utils.save_plot_pdf(output_dir / output_layout.trap_file('dye_kymo_fig', trap_idx))
         plt.close(fig)
+
+        # Pole kymograph: the tip and body pole only, on the same colour scale
+        pole_profiles = results.get('pole_profiles')
+        if pole_profiles and any(np.isfinite(np.asarray(p, dtype=float)).any() for p in pole_profiles):
+            fig, ax = plt.subplots(figsize=(10, 6))
+            im = draw_uptake_kymograph(ax, pole_profiles, t, pipette_x, scale,
+                                       pulse_time=show_pulse, rupture_time=rupture_time, edges=edges,
+                                       onset_tip=results.get('tip_onset_time_s'),
+                                       onset_pole=results.get('pole_onset_time_s'),
+                                       bad_color=POLE_KYMO_BAD)
+            uptake_colorbar(fig, im, edges, ax=ax, label="Dye above the pole's F0 (a.u.)")
+            ax.set_xlabel(POSITION_LABEL)
+            ax.set_ylabel("Time (s)")
+            ax.set_title(f"Trap {trap_idx}: Uptake at the poles (tip left, body pole right; grey = not a pole)")
+            if ax.get_legend_handles_labels()[0]:
+                ax.legend(loc='upper right')
+            utils.save_plot_pdf(output_dir / output_layout.trap_file('dye_pole_kymo_fig', trap_idx))
+            plt.close(fig)
 
         # Diffusion Profiles
         fig, ax = plt.subplots(figsize=(10, 6))
@@ -211,7 +230,7 @@ def uptake_colorbar(fig, im, edges, label="Dye intensity above baseline (a.u.)",
 
 def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
                           pulse_time=None, rupture_time=None, vmin=None, vmax=None,
-                          edges=None, onset_tip=None, onset_pole=None):
+                          edges=None, onset_tip=None, onset_pole=None, bad_color=None):
     """
     Dye-channel kymograph (rows = frames, columns = position), coloured by
     category: each colour step is twice the intensity of the one below, so
@@ -219,6 +238,7 @@ def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
     uptake_edges; computed from this trap alone if not given).
     onset_tip / onset_pole mark the uptake onset at the two poles of the
     cell: the protrusion tip (dotted amber) and the body pole (dotted magenta).
+    bad_color colours NaN cells (the pole kymograph: columns outside the poles).
     """
     colors = utils.MFA_COLORS
     if edges is None:
@@ -226,6 +246,8 @@ def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
     else:
         levels = np.asarray(edges, dtype=float)
     cmap, norm = utils.uptake_level_cmap(levels)
+    if bad_color is not None:
+        cmap = cmap.with_extremes(bad=bad_color)
     im = _draw_profile_kymograph(
         ax, profiles, t, pipette_x, scale, cmap,
         entrance_kw=dict(color=colors['pulse'], linestyle='--', linewidth=1),

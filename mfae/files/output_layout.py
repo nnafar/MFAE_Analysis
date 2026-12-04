@@ -102,6 +102,8 @@ _TRAP_FILES = {
                           "dF/F0, mask sizes, F0"),
     'dye_kymo_csv':      ("Trap_{n:02d}_dye_kymograph.csv",
                           "dye intensity along the cell over time"),
+    'dye_pole_kymo_csv': ("Trap_{n:02d}_dye_pole_kymograph.csv",
+                          "dye above F0 along the cell over time, only inside the tip and body pole"),
     'dye_movie':         ("Trap_{n:02d}_dye_masks.avi",
                           "dye image with the same masks as the tracking movie"),
     'actin_csv':         ("Trap_{n:02d}_actin.csv",
@@ -117,6 +119,7 @@ _TRAP_FILES = {
     'membrane_kymo_fig': ("Trap_{n:02d}_membrane_kymograph.pdf", "single-trap figure"),
     'dye_kymo_fig':      ("Trap_{n:02d}_dye_kymograph.pdf", "single-trap figure"),
     'dye_onset_fig':     ("Trap_{n:02d}_dye_onset.pdf", "single-trap figure"),
+    'dye_pole_kymo_fig': ("Trap_{n:02d}_dye_pole_kymograph.pdf", "single-trap figure"),
     'actin_kymo_fig':    ("Trap_{n:02d}_actin_kymograph.pdf", "single-trap figure"),
     'actin_zones_fig':   ("Trap_{n:02d}_actin_zones.pdf", "single-trap figure"),
     'fit_fig':           ("Trap_{n:02d}_viscoelastic_fit.pdf", "single-trap figure"),
@@ -141,6 +144,9 @@ EXPERIMENT_FILES = {
                             "cell body solidity (before vs after pulse)"),
     'dye_kymo_all':        ('dye', "All_traps_dye_kymographs.pdf",
                             "dye intensity along the cell over time, one panel per trap"),
+    'dye_pole_kymo_all':   ('dye', "All_traps_dye_pole_kymographs.pdf",
+                            "dye kymograph of the tip and body pole only (grey: outside the poles), "
+                            "one panel per trap"),
     'dye_onset_all':       ('dye', "All_traps_dye_onset.pdf",
                             "dF/F0 at the protrusion tip vs the whole protrusion and at the body "
                             "pole vs the whole body, with the onset thresholds and onsets, per trap"),
@@ -381,6 +387,10 @@ COLUMN_NOTES = {
     'actin.csv': [
         ("Actin_*_Mean", "mean raw actin intensity per region, zone or cortex band (a.u.)"),
         ("F0_*", "baseline, as for the dye"),
+    ],
+    'pole_kymograph.csv': [
+        ("Time_s, Position_um, Region, Intensity", "only columns inside the tip or the body pole "
+                                                   "(Region); Intensity = dye above that pole's F0"),
     ],
     'kymograph.csv': [
         ("Time_s, Position_um, Intensity", "long format; Position_um is relative to the channel "

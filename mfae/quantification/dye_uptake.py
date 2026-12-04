@@ -181,6 +181,9 @@ class DyeUptakeAnalyzer:
             'uptake_total_vol_norm_std': [],
 
             'spatial_profiles': [],
+            # Pole kymograph: per frame, dye above F0 per column inside the
+            # tip and body-pole masks only (NaN in every other column)
+            'pole_profiles': [],
             'baseline_intensity': None,  
             'pipette_x_px': pipette_x,
 
@@ -478,6 +481,10 @@ class DyeUptakeAnalyzer:
             dye_corrected_total = np.maximum(dye_float - bg_total, 0)
             profile = utils.calculate_spatial_profile(dye_corrected_total, mask_total)
             self.results['spatial_profiles'].append(profile)  
+
+            # I. Pole profile: each pole above its own F0, NaN outside the poles
+            self.results['pole_profiles'].append(
+                utils.pole_profile(dye_float, ((mask_tip, bg_tip), (mask_pole, bg_pole))))
        
         # 4. Sync Time Vector
         processed_count = len(self.results['uptake_total'])
@@ -581,6 +588,8 @@ class DyeUptakeAnalyzer:
         for key in keys_to_zero:
             self.results[key].append(0.0)
         self.results['spatial_profiles'].append(np.zeros(10))
+        width = next((img.shape[1] for img in self.mem_imgs if img is not None), 10)
+        self.results['pole_profiles'].append(np.full(width, np.nan))
     # =========================================================================
     # EXPORT DATA
     # =========================================================================
@@ -836,7 +845,32 @@ class DyeUptakeAnalyzer:
         df.to_csv(save_path, index=False)
         logger.info(f"Uptake kymograph CSV saved: {save_path.name}")
 
-   
+    def export_pole_kymograph_csv(self, trap_idx: int, output_dir: Path) -> None:
+        """
+        Save the pole kymograph in long format: Time_s, Position_um, Region
+        (tip / pole), Intensity (dye above that pole's F0, mean per column).
+        Only columns inside the tip or body-pole mask have rows; Position_um
+        as in the dye kymograph CSV (negative = into the channel).
+        """
+        profiles = self.results.get('pole_profiles', [])
+        times = self.results.get('time_s', [])
+        n_frames = min(len(profiles), len(times))
+        if n_frames == 0:
+            return
+        pip_x = float(self.pipette_x)
+        rows = []
+        for i in range(n_frames):
+            p = np.asarray(profiles[i], dtype=float)
+            for c in np.nonzero(np.isfinite(p))[0]:
+                rows.append((float(times[i]), (float(c) - pip_x) * self.scale_factor,
+                             'tip' if c < pip_x else 'pole', float(p[c])))
+        df = pd.DataFrame(rows, columns=['Time_s', 'Position_um', 'Region', 'Intensity'])
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        save_path = output_dir / output_layout.trap_file('dye_pole_kymo_csv', trap_idx)
+        df.to_csv(save_path, index=False)
+        logger.info(f"Pole kymograph CSV saved: {save_path.name}")
+
     def compute_volume_correction(self):
         """
         Adds volume-corrected uptake to self.results.

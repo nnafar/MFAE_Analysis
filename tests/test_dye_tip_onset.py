@@ -161,6 +161,34 @@ def test_pole_onset_comes_before_the_body_onset_when_dye_enters_at_the_pole(tmp_
     assert (df['Pole_Mask_Count'] == 3 * 20).all()
 
 
+def test_pole_kymograph_shows_only_the_poles(tmp_path):
+    mp, mb = _masks()
+    n, pulse = 30, 10
+    rng = np.random.default_rng(6)
+    dye = []
+    for k in range(n):
+        img = 100 + rng.normal(0, 1, (H, W))
+        if k >= 14:
+            img[:, 10:13] += 30                             # dye at the tip
+            img[:, 67:70] += 50                             # and at the body pole
+        dye.append(img.astype(np.float32))
+    a, res = _run(dye, n, pulse, mp, mb)
+    pp = np.array(res['pole_profiles'])
+    assert pp.shape == (n, W)
+    shown = np.where(np.isfinite(pp).all(axis=0))[0]
+    assert list(shown) == [10, 11, 12, 67, 68, 69]          # tip and pole columns only
+    assert np.isnan(pp[:, 13:67]).all()
+    assert np.allclose(pp[20, 10:13], 30, atol=2) and np.allclose(pp[20, 67:70], 50, atol=2)
+    assert np.all(pp[:pulse, shown] < 3)                    # before uptake: about 0 above F0
+
+    a.export_pole_kymograph_csv(1, tmp_path)
+    df = pd.read_csv(tmp_path / "Trap_01_dye_pole_kymograph.csv")
+    assert list(df.columns) == ['Time_s', 'Position_um', 'Region', 'Intensity']
+    assert len(df) == n * 6
+    assert set(df.loc[df['Position_um'] < 0, 'Region']) == {'tip'}
+    assert set(df.loc[df['Position_um'] > 0, 'Region']) == {'pole'}
+
+
 def test_onset_threshold_uses_the_noise_of_all_frames_before_the_pulse():
     # 5 baseline frames that happen to be very quiet must not make the
     # threshold so low that ordinary noise after the pulse counts as uptake

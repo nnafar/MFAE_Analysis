@@ -39,6 +39,8 @@ def _fake_trap(trap_index: int, with_dye=True, with_actin=True, rupture=False):
     dye = {'time_s': prof_t, 'spatial_profiles': profiles,
            'raw_mean_tip': list(100 + 5 * rise + rng.normal(0, 1, n)),
            'raw_mean_prot': list(100 + 2 * rise + rng.normal(0, 1, n)),
+           'pole_profiles': [np.where((np.arange(50) < 5) | (np.arange(50) > 44),
+                                      np.linspace(5, 1, 50), np.nan) for _ in prof_t],
            'raw_mean_pole': list(100 + 4 * rise + rng.normal(0, 1, n)),
            'raw_mean_body': list(100 + 1 * rise + rng.normal(0, 1, n)),
            'mask_count_tip': [20] * n, 'mask_count_prot': [200] * n,
@@ -80,14 +82,14 @@ PARAMS = {'experiment_parameters': {'scale_factor': 0.3},
           'plotting_parameters': {'multipanel_columns': 3}}
 
 
-def test_all_seven_figures_written(tmp_path):
+def test_all_eight_figures_written(tmp_path):
     results = [_fake_trap(i, rupture=(i == 2)) for i in (0, 1, 2, 5, 7)]
     written = pmu.plot_trap_multipanels(results, _subdirs(tmp_path), 'EXP', PARAMS)
     names = sorted(p.name for p in written)
     assert names == sorted([
         'All_traps_protrusion_length.pdf', 'All_traps_membrane_kymographs.pdf',
         'All_traps_dye_kymographs.pdf', 'All_traps_dye_profiles_along_cell.pdf',
-        'All_traps_dye_onset.pdf',
+        'All_traps_dye_onset.pdf', 'All_traps_dye_pole_kymographs.pdf',
         'All_traps_actin_kymographs.pdf', 'All_traps_actin_zones.pdf'])
     assert all(p.stat().st_size > 0 for p in written)
 
@@ -102,7 +104,7 @@ def test_figures_skipped_when_channel_missing(tmp_path):
 def test_failed_traps_are_ignored(tmp_path):
     results = [_fake_trap(0), {'trap_index': 1, 'status': 'error', 'error': 'boom'},
                {'trap_index': 2, 'status': 'no_detection'}]
-    assert len(pmu.plot_trap_multipanels(results, _subdirs(tmp_path), 'EXP', PARAMS)) == 7
+    assert len(pmu.plot_trap_multipanels(results, _subdirs(tmp_path), 'EXP', PARAMS)) == 8
 
 
 def test_nothing_to_plot(tmp_path):

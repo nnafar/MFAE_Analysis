@@ -557,6 +557,7 @@ def static_parallel_worker(config_dict: Dict[str, Any]) -> Dict[str, Any]:
                     dirs[key].mkdir(parents=True, exist_ok=True)
                 uptake_analyzer.export_csv(trap_index + 1, dirs['dye_traces'])
                 uptake_analyzer.export_kymograph_csv(trap_index + 1, dirs['dye_kymo'])
+                uptake_analyzer.export_pole_kymograph_csv(trap_index + 1, dirs['dye_kymo'])
                 
                 # Pass pulse_time AND rupture_time down.  Uptake analysis
                 # no longer truncates at rupture; the dashboard now marks

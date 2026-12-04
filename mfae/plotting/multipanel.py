@@ -16,6 +16,7 @@ Output (per experiment; names and folders from output_layout.EXPERIMENT_FILES):
     1_Protrusion_and_Shape/Figures/All_traps_protrusion_length.pdf     length + haze per trap
     1_Protrusion_and_Shape/Figures/All_traps_membrane_kymographs.pdf   membrane kymograph per trap
     2_Dye_Uptake/Figures/All_traps_dye_kymographs.pdf                  dye kymograph per trap
+    2_Dye_Uptake/Figures/All_traps_dye_pole_kymographs.pdf             tip + body pole kymograph per trap
     2_Dye_Uptake/Figures/All_traps_dye_onset.pdf                       pole vs whole-region dF/F0, onsets
     2_Dye_Uptake/Figures/All_traps_dye_profiles_along_cell.pdf         dye profiles per trap
     3_Actin/Figures/All_traps_actin_kymographs.pdf                     actin kymograph per trap
@@ -91,6 +92,9 @@ def plot_trap_multipanels(all_results: List[Dict[str, Any]], subdirs: Dict[str, 
          prot_dir / _name('membrane_kymo_all'), {}),
         ("Uptake kymographs", _uptake_kymographs,
          subdirs['dye'] / _name('dye_kymo_all'),
+         {'show_pulse': show_dye_pulse, 'dye_params': dye_p}),
+        ("Uptake at the poles (tip, body pole)", _pole_kymographs,
+         subdirs['dye'] / _name('dye_pole_kymo_all'),
          {'show_pulse': show_dye_pulse, 'dye_params': dye_p}),
         ("Uptake onset: tip vs protrusion", _dye_onset_traces,
          subdirs['dye'] / _name('dye_onset_all'), {'show_pulse': show_dye_pulse}),
@@ -317,6 +321,40 @@ def _uptake_kymographs(traps, ncols, scale, show_pulse=True, dye_params=None, **
         _title(ax, r)
     _unify_image_limits(axes)
     pm.uptake_colorbar(fig, im, edges, label="Dye intensity above baseline (a.u., shared)",
+                       ax=axes, shrink=0.6)
+    fig.supxlabel(pm.POSITION_LABEL)
+    fig.supylabel("Time (s)")
+    _figure_legend(fig, axes)
+    return fig
+
+
+def _pole_kymographs(traps, ncols, scale, show_pulse=True, dye_params=None, **_):
+    """Dye kymographs of the tip and body pole only, on the scale of the all-traps dye kymographs."""
+    usable = []
+    for r in traps:
+        res = r.get('dye_data')
+        if (res and res.get('pole_profiles') and len(res.get('time_s', [])) >= 2
+                and any(np.isfinite(np.asarray(p, dtype=float)).any() for p in res['pole_profiles'])):
+            usable.append((r, res))
+    if not usable:
+        return None
+    # same colour categories as All_traps_dye_kymographs.pdf
+    scale_sets = [res.get('spatial_profiles') or res['pole_profiles'] for _, res in usable]
+    edges = pm.uptake_edges(scale_sets, dye_params)
+    fig, axes = _single_axes_grid(len(usable), ncols)
+    im = None
+    for (r, res), ax in zip(usable, axes):
+        pd_ = r['plot_data']
+        im = pm.draw_uptake_kymograph(ax, res['pole_profiles'], np.asarray(res['time_s'], dtype=float),
+                                      pd_['pipette_x'], scale,
+                                      pulse_time=pd_.get('pulse_time') if show_pulse else None,
+                                      rupture_time=pd_.get('rupture_time'), edges=edges,
+                                      onset_tip=res.get('tip_onset_time_s'),
+                                      onset_pole=res.get('pole_onset_time_s'),
+                                      bad_color=pm.POLE_KYMO_BAD)
+        _title(ax, r)
+    _unify_image_limits(axes)
+    pm.uptake_colorbar(fig, im, edges, label="Above pole F0 (a.u.); grey: not a pole",
                        ax=axes, shrink=0.6)
     fig.supxlabel(pm.POSITION_LABEL)
     fig.supylabel("Time (s)")

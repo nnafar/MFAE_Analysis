@@ -1046,6 +1046,22 @@ def calculate_spatial_profile(image: np.ndarray, mask: np.ndarray) -> np.ndarray
         profile[col_counts == 0] = 0
     return profile
 
+def pole_profile(image: np.ndarray, regions) -> np.ndarray:
+    """
+    One row of the pole kymograph: for each (mask, F0) in regions, the mean of
+    max(image - F0, 0) per column inside the mask; NaN in columns outside
+    every mask, so only the poles are shown.
+    """
+    out = np.full(image.shape[1], np.nan)
+    for mask, f0 in regions:
+        if mask is None or not np.any(mask):
+            continue
+        prof = calculate_spatial_profile(np.maximum(image - float(f0), 0), mask)
+        cols = np.any(mask > 0, axis=0)
+        out[cols] = prof[cols]
+    return out
+
+
 def _keep_connected_to_pipette_internal(mask: np.ndarray, pip_x: int, tolerance: int = 5) -> np.ndarray:
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     if num_labels <= 1: return mask

@@ -433,6 +433,14 @@ kymographs mark the onsets at the two poles (tip dotted amber, body pole dotted 
 mask movie outlines the tip and the body pole in yellow and lists the regions past their onset in
 the top-right corner.
 
+The **pole kymograph** (`All_traps_dye_pole_kymographs.pdf`, and `Trap_XX_dye_pole_kymograph.pdf`
+with the single-trap figures) shows only the tip and the body pole: the same position and time
+axes as the dye kymograph, but each column inside a pole holds that pole's dye above its own F0,
+and every other column is grey. The two bands follow the poles as the cell moves, so dye entering
+at either end is not hidden by the rest of the cell. It uses the colours of the all-traps dye
+kymographs and marks the tip and body-pole onsets. The values are in
+`Trap_XX_dye_pole_kymograph.csv` (`Time_s, Position_um, Region, Intensity`, only pole columns).
+
 The **dye kymographs** use colour categories instead of a continuous scale: each step is twice the
 intensity of the one below (the top is the brightest cell; 7 steps reach 1/128 of it), so a cell
 with little uptake gets its own colour next to one full of dye. Black is below the lowest step,
