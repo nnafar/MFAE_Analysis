@@ -20,6 +20,9 @@ from mfae.files import output_layout
 
 logger = logging.getLogger(__name__)
 
+# Uptake onset markers: tip and whole protrusion
+ONSET_COLORS = {'tip': '#F0A800', 'prot': '#1BA8B0'}   # amber, teal: visible on white and on the dark kymographs
+
 # Standard units for axis labels
 UNITS = {'E': 'Pa', 'E1': 'Pa', 'E2': 'Pa', 'eta': 'Pa·s', 'eta1': 'Pa·s', 'eta2': 'Pa·s', 'm': 'μm/s', 'b': 'μm', 'a': 'μm/sᵇ', 'c': 'μm'}
 
@@ -55,6 +58,18 @@ def plot_dye_uptake_dashboard(results: Dict[str, Any], trap_idx: int, output_dir
     if pipette_x is None:
         pipette_x = results.get('pipette_x_px', 0)
 
+    # --- Onset: tip vs whole protrusion (dF/F0) ---
+    dye_params = params.get('dye_uptake_parameters', {})
+    fig, ax = plt.subplots(figsize=(10, 5))
+    if draw_onset_traces(ax, results, rupture_time=rupture_time,
+                         pulse_time=pulse_time if dye_params.get('has_pulse', True) else None):
+        ax.set_xlabel("Time (s)")
+        ax.set_ylabel("dF/F0  (dashed: onset threshold)")
+        ax.set_title(f"Trap {trap_idx}: Uptake onset, tip vs protrusion")
+        ax.legend(loc='upper left')
+        utils.save_plot_pdf(output_dir / output_layout.trap_file('dye_onset_fig', trap_idx))
+    plt.close(fig)
+
     # --- E. Kymograph & Diffusion ---
     profiles = results['spatial_profiles']
     if profiles:
@@ -67,7 +82,8 @@ def plot_dye_uptake_dashboard(results: Dict[str, Any], trap_idx: int, output_dir
         edges = uptake_edges([profiles], dye_params)
         im = draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
                                    pulse_time=show_pulse, rupture_time=rupture_time,
-                                   edges=edges, onset_time=results.get('apex_onset_time_s'))
+                                   edges=edges, onset_tip=results.get('tip_onset_time_s'),
+                                   onset_prot=results.get('prot_onset_time_s'))
         uptake_colorbar(fig, im, edges, ax=ax)
         ax.set_xlabel(POSITION_LABEL)
         ax.set_ylabel("Time (s)")
@@ -184,13 +200,14 @@ def uptake_colorbar(fig, im, edges, label="Dye intensity above baseline (a.u.)",
 
 def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
                           pulse_time=None, rupture_time=None, vmin=None, vmax=None,
-                          edges=None, onset_time=None):
+                          edges=None, onset_tip=None, onset_prot=None):
     """
     Dye-channel kymograph (rows = frames, columns = position), coloured by
     category: each colour step is twice the intensity of the one below, so
     minimal uptake is as visible as strong uptake (edges from
     uptake_edges; computed from this trap alone if not given).
-    onset_time marks the uptake onset at the protrusion apex.
+    onset_tip / onset_prot mark the uptake onset at the protrusion tip
+    (dotted amber) and over the whole protrusion (dash-dot teal).
     """
     colors = utils.MFA_COLORS
     if edges is None:
@@ -204,9 +221,51 @@ def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
         pulse_kw=dict(color='white', linestyle='--', linewidth=1),
         rupture_kw=dict(color=colors['rupture'], linestyle='--', linewidth=2),
         pulse_time=pulse_time, rupture_time=rupture_time, norm=norm)
-    if onset_time is not None:
-        ax.axhline(onset_time, color='#FFD400', linestyle=':', linewidth=1.5, label='Uptake onset (apex)')
+    if onset_tip is not None:
+        ax.axhline(onset_tip, color=ONSET_COLORS['tip'], linestyle=':', linewidth=1.5, label='Uptake onset (tip)')
+    if onset_prot is not None:
+        ax.axhline(onset_prot, color=ONSET_COLORS['prot'], linestyle='-.', linewidth=1.2,
+                   label='Uptake onset (protrusion)')
     return im
+
+
+def draw_onset_traces(ax, results, pulse_time=None, rupture_time=None):
+    """
+    dF/F0 of the protrusion tip and of the whole protrusion over time, each
+    with its onset threshold (thin dashed) and onset (vertical line), so the
+    onset can be checked by eye and a tip that rises before (or more than)
+    the whole protrusion shows the dye being diluted from the tip.
+    Returns False if there is nothing to draw.
+    """
+    from mfae.quantification.dye_uptake import dff_trace
+    t = np.asarray(results.get('time_s', []), dtype=float)
+    if t.size == 0:
+        return False
+    f0 = results.get('f0') or {}
+    drawn = False
+    for region, label in (('prot', 'Protrusion'), ('tip', 'Tip')):
+        y = dff_trace(results, region)[:t.size]
+        if not np.any(np.isfinite(y)):
+            continue
+        c = ONSET_COLORS[region]
+        ax.plot(t[:y.size], y, color=c, linewidth=1.2, label=f"{label} dF/F0")
+        thr, base = results.get(f'{region}_onset_threshold'), f0.get(region)
+        if thr is not None and base:
+            ax.axhline(thr / base, color=c, linestyle='--', linewidth=0.8, alpha=0.8)
+        onset = results.get(f'{region}_onset_time_s')
+        if onset is not None:
+            ax.axvline(onset, color=c, linestyle=':' if region == 'tip' else '-.', linewidth=1.5,
+                       label=f"Onset ({label.lower()})")
+        drawn = True
+    if not drawn:
+        return False
+    ax.axhline(0, color='0.6', linewidth=0.6)
+    if pulse_time is not None:
+        ax.axvline(pulse_time, color=utils.MFA_COLORS['pulse'], linestyle='--', linewidth=1, label='Pulse')
+    if rupture_time is not None:
+        ax.axvline(rupture_time, color=utils.MFA_COLORS['rupture'], linestyle='--', linewidth=1.5,
+                   label='Rupture')
+    return True
 
 
 def draw_actin_kymograph(ax, profiles, t, pipette_x, scale,

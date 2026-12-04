@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""
+Dye uptake at the tip of the protrusion (deepest tip_fraction of its pixels),
+the uptake onset at the tip and over the whole protrusion, and the categorical
+colour scale of the dye kymographs.
+"""
+
+import sys
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+
+import numpy as np
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+
+cv2 = pytest.importorskip("cv2")
+from mfae import utils  # noqa: E402
+
+H, W, PIP = 30, 80, 40          # protrusion: columns 10..39 (tip at column 10), body: 40..69
+
+
+def _masks():
+    mp = np.zeros((H, W), np.uint8)
+    mp[12:18, 10:PIP] = 255
+    mb = np.zeros((H, W), np.uint8)
+    mb[5:25, PIP:70] = 255
+    return mp, mb
+
+
+def test_tip_mask_is_the_deepest_fraction_of_the_protrusion():
+    mp, _ = _masks()                                        # 30 columns x 6 rows = 180 px
+    tip = utils.build_tip_mask(mp, 0.10)
+    cols = np.where(tip.any(axis=0))[0]
+    assert list(cols) == [10, 11, 12]                       # 3 of 30 columns = 10% of the pixels
+    assert np.all(mp[tip > 0] > 0)                          # inside the protrusion
+    assert cv2.countNonZero(utils.build_tip_mask(mp, 0.05)) == 2 * 6   # rounds up to whole columns
+    assert not utils.build_tip_mask(np.zeros_like(mp), 0.1).any()
+
+
+def test_tip_mask_holds_its_share_of_pixels_on_a_tapered_tip():
+    # protrusion tapering to a point: by area the tip reaches further back than
+    # a fixed depth would, so it never shrinks to a few pixels
+    mp = np.zeros((H, W), np.uint8)
+    for c in range(10, PIP):
+        half = 1 + (c - 10) // 6
+        mp[15 - half:15 + half, c] = 255
+    total = cv2.countNonZero(mp)
+    for frac in (0.05, 0.10, 0.15):
+        n = cv2.countNonZero(utils.build_tip_mask(mp, frac))
+        assert frac * total <= n < frac * total + 2 * 10      # at most one column too many
+    assert np.where(utils.build_tip_mask(mp, 0.10).any(axis=0))[0][0] == 10
+
+
+def test_onset_noise_ignores_drift_and_single_spikes():
+    rng = np.random.default_rng(3)
+    v = 100 + np.linspace(0, 50, 300) + rng.normal(0, 2.0, 300)   # strong drift, noise SD 2
+    v[150] += 80                                                     # one bad frame
+    assert 1.5 < utils.onset_noise(v) < 2.6
+    assert utils.onset_noise([1.0, 2.0]) == 0.0
+
+
+def test_onset_needs_consecutive_frames_above_threshold():
+    d = np.array([0, 0, 5, 0, 0, 4, 6, 7, 8], dtype=float)
+    assert utils.detect_uptake_onset(d, 0, 3.0, 2) == 5      # the single spike at 2 is ignored
+    assert utils.detect_uptake_onset(d, 0, 3.0, 1) == 2
+    assert utils.detect_uptake_onset(d, 6, 3.0, 2) == 6      # search starts at the pulse
+    assert utils.detect_uptake_onset(d, 0, 10.0, 2) is None
+    gap = np.array([0, 5, np.nan, 5, 5], dtype=float)       # no mask breaks a run
+    assert utils.detect_uptake_onset(gap, 0, 3.0, 2) == 3
+
+
+def test_kymograph_levels_double_and_keep_faint_uptake_visible():
+    edges = utils.uptake_level_edges(1600.0, 7)
+    assert np.allclose(edges, [12.5, 25, 50, 100, 200, 400, 800, 1600])
+    cmap, norm = utils.uptake_level_cmap(edges)
+    assert cmap.N == len(edges)                              # black + one colour per step
+    idx = norm(np.array([0.0, 5.0, 15.0, 30.0, 700.0, 5000.0]))
+    assert list(idx) == [0, 0, 1, 2, 6, len(edges) - 1]      # 1% of the top already has its own colour
+    assert tuple(cmap(0)[:3]) == (0.0, 0.0, 0.0)             # below the lowest level: black
+    assert np.allclose(utils.uptake_level_edges(1.0, 7, levels=[100, 25, 50]), [25, 50, 100])
+
+
+def _run(dye, n, pulse, mp, mb, **dye_params):
+    from mfae.quantification.dye_uptake import DyeUptakeAnalyzer
+    params = {'experiment_parameters': {'scale_factor': 1.0},
+              'dye_uptake_parameters': {'enable': True, 'has_pulse': True, 'pulse_frame_idx': pulse,
+                                        'baseline_frames': 5, **dye_params}}
+    a = DyeUptakeAnalyzer([np.zeros((H, W), np.uint8)] * n, dye, PIP, 100, 100, None, params,
+                          frame_masks=[(mp, mb)] * n, start_idx=0)
+    return a, a.run([2.0 * k for k in range(n)])
+
+
+def test_tip_onset_comes_before_the_protrusion_onset_when_dye_spreads_from_the_tip(tmp_path):
+    mp, mb = _masks()
+    n, pulse = 40, 15
+    rng = np.random.default_rng(0)
+    dye = []
+    for k in range(n):
+        img = 100 + rng.normal(0, 1, (H, W))
+        if k >= 18:                                         # dye enters at the tip 3 frames after the pulse
+            reach = min(PIP, 13 + 2 * (k - 18))             # and spreads 2 columns a frame
+            img[:, 10:reach] += 30
+        dye.append(img.astype(np.float32))
+    a, res = _run(dye, n, pulse, mp, mb, tip_fraction=0.10)
+    assert res['tip_onset_frame_idx'] == 18
+    assert res['tip_onset_time_s'] == 36.0
+    # over the whole protrusion it takes longer to pass 5% of F0: diluted
+    assert res['prot_onset_frame_idx'] is not None
+    assert res['prot_onset_frame_idx'] > res['tip_onset_frame_idx']
+    tip, prot = a.dff('tip'), a.dff('prot')
+    assert tip[20] > 3 * prot[20]
+    assert res['tip_noise'] < 0.5                          # mean of 18 px with SD 1
+
+    a.export_csv(1, tmp_path)
+    df = pd.read_csv(next(tmp_path.glob("*.csv")))
+    for col in ('Tip_Intensity', 'Tip_Mask_Count', 'F0_Tip', 'Tip_dF_F0', 'Prot_dF_F0'):
+        assert col in df.columns
+    assert not any(c.startswith('Apex') for c in df.columns)
+    assert (df['Tip_Mask_Count'] == 3 * 6).all()
+    assert np.allclose(df['Tip_dF_F0'], tip, equal_nan=True)
+
+
+def test_onset_threshold_uses_the_noise_of_all_frames_before_the_pulse():
+    # 5 baseline frames that happen to be very quiet must not make the
+    # threshold so low that ordinary noise after the pulse counts as uptake
+    mp, mb = _masks()
+    n, pulse = 60, 40
+    rng = np.random.default_rng(5)
+    level = 100 + rng.normal(0, 4.0, n)                     # frame-to-frame noise of the whole cell
+    level[pulse - 5:pulse] = 100.0                          # quiet baseline frames
+    dye = [np.full((H, W), lv, np.float32) for lv in level]
+    _, res = _run(dye, n, pulse, mp, mb, onset_min_rise=0.0, onset_frames=2)
+    assert res['tip_noise'] > 2.5
+    assert res['tip_onset_frame_idx'] is None and res['prot_onset_frame_idx'] is None
+
+
+def test_no_onset_without_uptake():
+    mp, mb = _masks()
+    n = 15
+    rng = np.random.default_rng(1)
+    dye = [(100 + rng.normal(0, 1, (H, W))).astype(np.float32) for _ in range(n)]
+    _, res = _run(dye, n, 6, mp, mb)
+    assert res['tip_onset_frame_idx'] is None and res['tip_onset_time_s'] is None
+    assert res['prot_onset_frame_idx'] is None
+
+
+def test_trap_summary_has_both_onsets():
+    from mfae.pipeline import trap_summary_row
+    det = {'entry_frame_index': 0, 'exit_frame_index': 39, 'protrusion_lengths_um': [1.0] * 40}
+    row = trap_summary_row(0, det, [2.0 * k for k in range(40)], 15, 'analysed', dye_done=True,
+                           dye_onsets={'tip': 18, 'prot': 22})
+    assert row['Tip_onset_frame'] == 19 and row['Prot_onset_frame'] == 23
+    assert row['Tip_onset_after_pulse_s'] == 6.0 and row['Prot_onset_after_pulse_s'] == 14.0
+    assert row['Prot_minus_tip_onset_s'] == 8.0
+
+
+def test_lowest_category_stays_above_the_noise():
+    rng = np.random.default_rng(2)
+    m = np.abs(rng.normal(0, 2.0, (100, 60)))              # noise only, SD 2
+    m[60:, 20:40] += 40                                    # faint uptake
+    noise = utils.kymograph_noise([m])
+    assert 0.5 < noise < 3.0
+    edges = utils.uptake_level_edges(np.percentile(m, 99.5), 7, floor=3 * noise)
+    assert edges[0] >= 3 * noise and edges.size >= 2
+    from mfae.plotting import figures
+    edges_fig = figures.uptake_edges([list(m)])
+    assert np.isclose(edges_fig[0], edges[0])
+    _, norm = utils.uptake_level_cmap(edges_fig)
+    assert np.mean(norm(m[:60]) == 0) > 0.95                # background before uptake stays black
+    assert np.all(norm(m[70:, 25:35]) > 0)                  # the faint uptake does not

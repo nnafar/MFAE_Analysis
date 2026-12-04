@@ -1125,41 +1125,43 @@ def build_zone_masks(mask_prot: np.ndarray,
     }
 
 
-def build_tip_mask(mask_prot: np.ndarray) -> np.ndarray:
+def build_tip_mask(mask_prot: np.ndarray, fraction: float = 0.10) -> np.ndarray:
     """
-    Convenience wrapper that returns only the protrusion-tip mask (far half
-    of the protrusion, deepest in channel).  Uses the same midpoint split as
-    build_zone_masks so both are consistent by construction.
+    The tip of the protrusion: its deepest pixels (the end farthest into the
+    channel), whole columns taken from the tip until they hold at least
+    `fraction` of the protrusion's pixels (0.10 = 10%).  Sized by area, not
+    by a fixed depth, so it grows with the protrusion and holds enough pixels
+    for a steady mean even where the tip tapers to a point.  Moves with the
+    tip from frame to frame.  Used for the dye uptake at the tip.
     """
-    prot_cols = np.where(mask_prot.any(axis=0))[0]
-    if prot_cols.size < 2:
-        return np.zeros_like(mask_prot)
-
-    tip_x_start = int(prot_cols[0])
-    prot_x_end  = int(prot_cols[-1])
-    midpoint    = (tip_x_start + prot_x_end) // 2
-
-    mask_tip = mask_prot.copy()
-    mask_tip[:, midpoint + 1:] = 0
-    return mask_tip
-
-
-def build_apex_mask(mask_prot: np.ndarray, depth_px: float) -> np.ndarray:
-    """
-    The very tip of the protrusion: protrusion pixels within depth_px columns
-    of its deepest column (the end farthest into the channel).  Smaller than
-    the tip mask (far half of the protrusion), so dye entering at the tip is
-    not diluted by the rest of the protrusion; used for the uptake onset.
-    Moves with the tip from frame to frame.
-    """
-    prot_cols = np.where(mask_prot.any(axis=0))[0]
+    col_counts = np.count_nonzero(mask_prot, axis=0)
+    prot_cols = np.nonzero(col_counts)[0]
     if prot_cols.size == 0:
         return np.zeros_like(mask_prot)
     deepest = int(prot_cols[0])
-    width = max(1, int(round(float(depth_px))))
-    mask_apex = np.zeros_like(mask_prot)
-    mask_apex[:, deepest:deepest + width] = mask_prot[:, deepest:deepest + width]
-    return mask_apex
+    total = int(col_counts.sum())
+    need = max(1.0, float(fraction) * total)
+    cum = np.cumsum(col_counts[deepest:])
+    last = deepest + int(np.searchsorted(cum, need - 1e-9))   # first column reaching `need`
+    mask_tip = np.zeros_like(mask_prot)
+    mask_tip[:, deepest:last + 1] = mask_prot[:, deepest:last + 1]
+    return mask_tip
+
+
+def onset_noise(values: np.ndarray) -> float:
+    """
+    Frame-to-frame noise (SD) of a region's mean intensity, from the
+    differences between consecutive frames: 1.4826 x median |difference| / sqrt(2).
+    Robust to a single bad frame and to slow drift (focus, bleaching), so it
+    can use every frame before the pulse, not only the few baseline frames.
+    NaN frames are left out.  0 if fewer than 3 usable frames.
+    """
+    v = np.asarray(values, dtype=float)
+    d = np.diff(v)
+    d = d[np.isfinite(d)]
+    if d.size < 2:
+        return 0.0
+    return float(1.4826 * np.median(np.abs(d)) / np.sqrt(2.0))
 
 
 def detect_uptake_onset(delta: np.ndarray, start: int, threshold: float,

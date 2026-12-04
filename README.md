@@ -408,13 +408,24 @@ entry to its exit; other frames are empty (NaN). The log lists every cell found,
 frame), `Tracked` (the analysed cell's frames) and `Exit_Reason`, and the tracking movie labels
 the other cells as "not analysed". If many cells leave through the left edge, draw a wider trap box.
 
-**Dye uptake** is measured in the body, the protrusion, its tip half and its **apex** (the deepest
-2 µm of the protrusion, `apex_depth_um`), where dye entering at the tip shows first, before it is
-diluted over the rest of the cell. The **uptake onset** is the first frame from the pulse on where
-the apex dye rises above its pre-pulse baseline by more than 3 SD of the baseline frames and by at
-least 5% (`onset_sigma`, `onset_min_rise`), for 2 frames in a row (`onset_frames`).
-`trap_summary.csv` gives it as `Uptake_onset_frame` and `Uptake_onset_after_pulse_s`; the dye
-kymographs mark it with a dotted yellow line and the dye mask movie outlines the apex in yellow.
+**Dye uptake** is measured in the body, the whole protrusion and its **tip**: the deepest 10% of
+the protrusion's pixels (`tip_fraction`; 0.05-0.15 is sensible). The tip is sized by area rather
+than by a fixed depth, so it grows with the protrusion and keeps enough pixels for a steady mean
+where the protrusion tapers to a point. `dye_uptake.csv` gives the raw intensities and, for the tip
+and the whole protrusion, `Tip_dF_F0` and `Prot_dF_F0` (rise over the pre-pulse baseline F0).
+
+The **uptake onset** is found separately at the tip and over the whole protrusion: the first frame
+from the pulse on where the region's dye rises above its F0 by more than 3x its frame-to-frame noise
+and by at least 5% of F0 (`onset_sigma`, `onset_min_rise`), for 2 frames in a row (`onset_frames`).
+The noise is measured over every frame of the cell before the pulse, from the differences between
+consecutive frames, so a slow drift or a single odd frame does not change it. If dye enters at the
+tip and is diluted over the protrusion, the tip rises first and higher than the whole protrusion.
+`trap_summary.csv` gives `Tip_onset_frame`, `Prot_onset_frame`, the time of each from the pulse,
+and `Prot_minus_tip_onset_s` (> 0: the protrusion rises later than its tip).
+`All_traps_dye_onset.pdf` plots the tip and protrusion dF/F0 of every trap with their thresholds
+(dashed) and onsets, so you can check each onset by eye. The dye kymographs mark the tip onset
+with a dotted amber line and the protrusion onset with a dash-dot teal line. The dye mask movie
+outlines the tip in yellow and says "onset: tip" / "onset: tip+prot" in the top-right corner.
 
 The **dye kymographs** use colour categories instead of a continuous scale: each step is twice the
 intensity of the one below (the top is the brightest cell; 7 steps reach 1/128 of it), so a cell

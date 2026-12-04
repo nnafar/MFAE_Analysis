@@ -32,10 +32,11 @@
 # ===================================================================
 dye_uptake_parameters:
   baseline_frames: 5           # Frames before the pulse used as dye baseline.
-  # Uptake onset, measured in the apex mask (the very tip of the protrusion)
-  apex_depth_um: 2.0           # Apex = the deepest 2 µm of the protrusion.
-  onset_sigma: 3.0             # Onset: apex dye above baseline by > 3 SD of the baseline frames,
-  onset_min_rise: 0.05         #   and by > 5% of the apex baseline,
+  # Uptake at the tip of the protrusion; onset found at the tip and over the
+  # whole protrusion separately (a later protrusion onset = dilution)
+  tip_fraction: 0.10           # Tip = the deepest 10% of the protrusion's pixels (0.05-0.15).
+  onset_sigma: 3.0             # Onset: dye above F0 by > 3x the frame-to-frame noise before the pulse,
+  onset_min_rise: 0.05         #   and by > 5% of F0,
   onset_frames: 2              #   for 2 frames in a row.
   # Dye kymograph colours: categories, each step doubles the intensity
   kymograph_n_levels: 7        # Steps below the brightest level (7: down to 1/128 of it).

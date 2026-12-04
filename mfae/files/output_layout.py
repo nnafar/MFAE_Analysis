@@ -115,6 +115,7 @@ _TRAP_FILES = {
     'protrusion_fig':    ("Trap_{n:02d}_protrusion_length.pdf", "single-trap figure"),
     'membrane_kymo_fig': ("Trap_{n:02d}_membrane_kymograph.pdf", "single-trap figure"),
     'dye_kymo_fig':      ("Trap_{n:02d}_dye_kymograph.pdf", "single-trap figure"),
+    'dye_onset_fig':     ("Trap_{n:02d}_dye_onset.pdf", "single-trap figure"),
     'actin_kymo_fig':    ("Trap_{n:02d}_actin_kymograph.pdf", "single-trap figure"),
     'actin_zones_fig':   ("Trap_{n:02d}_actin_zones.pdf", "single-trap figure"),
     'fit_fig':           ("Trap_{n:02d}_viscoelastic_fit.pdf", "single-trap figure"),
@@ -139,6 +140,9 @@ EXPERIMENT_FILES = {
                             "cell body solidity (before vs after pulse)"),
     'dye_kymo_all':        ('dye', "All_traps_dye_kymographs.pdf",
                             "dye intensity along the cell over time, one panel per trap"),
+    'dye_onset_all':       ('dye', "All_traps_dye_onset.pdf",
+                            "dF/F0 at the protrusion tip and over the whole protrusion, with the "
+                            "onset thresholds and onsets, one panel per trap"),
     'dye_profiles_all':    ('dye', "All_traps_dye_profiles_along_cell.pdf",
                             "dye intensity along the cell, one line per time point"),
     'dye_uptake_all':      ('dye', "All_traps_dye_uptake.pdf",
@@ -341,9 +345,12 @@ COLUMN_NOTES = {
         ("Left_trap_frame", "last frame the analysed cell was in the trap (its body); after 'left ROI' "
                             "it can be later than Last_frame"),
         ("Frames_after_pulse", "frames the analysed cell was still in the trap after the pulse"),
-        ("Uptake_onset_frame", "first frame the dye rises at the very tip of the protrusion (apex mask, "
-                               "see dye_uptake.csv); empty if it never does"),
-        ("Uptake_onset_after_pulse_s", "time from the pulse to that onset"),
+        ("Tip_onset_frame", "first frame the dye rises at the protrusion tip (deepest 10% of the "
+                            "protrusion, see dye_uptake.csv); empty if it never does"),
+        ("Prot_onset_frame", "the same over the whole protrusion"),
+        ("Tip/Prot_onset_after_pulse_s", "time from the pulse to that onset"),
+        ("Prot_minus_tip_onset_s", "how much later the whole protrusion rises than its tip "
+                                   "(> 0: dye diluted from the tip)"),
         ("Protrusion_at_pulse_um", "protrusion length at the pulse frame"),
     ],
     'protrusion_trace.csv': [
@@ -359,9 +366,9 @@ COLUMN_NOTES = {
     ],
     'dye_uptake.csv': [
         ("Body/Prot/Tip_Intensity", "mean raw dye intensity inside the membrane masks (a.u.); "
-                                    "tip = far half of the protrusion"),
-        ("Apex_Intensity", "the same at the very tip: the deepest apex_depth_um (2 µm) of the "
-                           "protrusion, used for the uptake onset; NaN without a protrusion"),
+                                    "tip = the deepest tip_fraction (10%) of the protrusion's pixels"),
+        ("Tip/Prot_dF_F0", "(Intensity - F0) / F0 at the tip and over the whole protrusion, the "
+                           "signals the uptake onsets are found on; NaN without a mask"),
         ("*_Mask_Count", "mask size in pixels"),
         ("F0_*", "baseline: mean over the frames just before the pulse (inside the cell's frames)"),
     ],

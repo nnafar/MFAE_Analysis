@@ -643,10 +643,10 @@ class DyeUptakeConfig(_StrictModel):
     pulse_frame: float = Field(default=10.0, ge=0.1, le=1000.0, description="Frame number where pulse is applied (1-based index)")
     baseline_frames: int = Field(default=5, ge=1, description="Number of pre-pulse frames to average for baseline")
 
-    # Uptake onset, measured at the very tip (apex) of the protrusion
-    apex_depth_um: float = Field(default=2.0, gt=0.0, le=20.0, description="Apex mask: the deepest this many µm of the protrusion (the uptake onset is measured here)")
-    onset_sigma: float = Field(default=3.0, gt=0.0, description="Onset: apex dye must rise above baseline by this many SDs of the baseline frames")
-    onset_min_rise: float = Field(default=0.05, ge=0.0, description="Onset: and by at least this fraction of the apex baseline F0 (0.05 = 5%)")
+    # Uptake at the tip of the protrusion and its onset (tip and whole protrusion separately)
+    tip_fraction: float = Field(default=0.10, gt=0.0, le=0.5, description="Tip mask: the deepest this fraction of the protrusion's pixels (0.10 = 10%; 0.05-0.15 is sensible)")
+    onset_sigma: float = Field(default=3.0, gt=0.0, description="Onset: dye must rise above F0 by this many times the frame-to-frame noise before the pulse")
+    onset_min_rise: float = Field(default=0.05, ge=0.0, description="Onset: and by at least this fraction of the region's F0 (0.05 = 5%)")
     onset_frames: int = Field(default=2, ge=1, description="Onset: for this many frames in a row")
 
     # Colour scale of the dye kymographs: categories, each step doubling the intensity
