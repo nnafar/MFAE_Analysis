@@ -245,3 +245,20 @@ def test_lowest_category_stays_above_the_noise():
     _, norm = utils.uptake_level_cmap(edges_fig)
     assert np.mean(norm(m[:60]) == 0) > 0.95                # background before uptake stays black
     assert np.all(norm(m[70:, 25:35]) > 0)                  # the faint uptake does not
+
+
+def test_kymograph_axes_use_the_csv_sign_convention():
+    # figures and CSVs: position = (column - entrance) x scale, < 0 = in the channel
+    import matplotlib.pyplot as plt
+    from mfae.plotting import figures
+    profiles = [np.arange(W, dtype=float)] * 5                # column index as the value
+    fig, ax = plt.subplots()
+    figures.draw_uptake_kymograph(ax, profiles, np.arange(5.0), PIP, 0.5)
+    left, right = ax.get_images()[0].get_extent()[:2]
+    assert (left, right) == (-PIP * 0.5, (W - PIP) * 0.5)    # column 0 (deepest) on the left, negative
+    assert ax.get_xlim()[0] < ax.get_xlim()[1]                # not inverted
+    fig2, ax2 = plt.subplots()
+    figures.draw_membrane_kymograph(ax2, np.zeros((5, W), np.uint8), PIP, [10.0] * 5,
+                                    list(np.arange(5.0)), 0.5)
+    assert np.allclose(ax2.lines[0].get_xdata(), -5.0)       # 10 px protrusion: tip at -5 µm
+    plt.close('all')

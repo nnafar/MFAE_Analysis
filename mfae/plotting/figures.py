@@ -164,7 +164,14 @@ def plot_dye_uptake_dashboard(results: Dict[str, Any], trap_idx: int, output_dir
 # figures in this module and the all-trap grids in plotting/multipanel.py use
 # the same helpers, so both always look the same.
 
-POSITION_LABEL = "Position relative to channel entrance (\u00b5m)"
+# Position along the cell, as in every kymograph CSV: (column - entrance) x scale,
+# negative = into the channel (protrusion, left), positive = body side (right)
+POSITION_LABEL = "Position from entrance (\u00b5m; < 0 = in channel)"
+
+
+def position_extent(pipette_x, n_cols, scale):
+    """x extent (left, right) of a kymograph image: column 0 (deepest in the channel) on the left."""
+    return [-float(pipette_x) * scale, (n_cols - float(pipette_x)) * scale]
 
 
 def profiles_to_matrix(profiles: List[np.ndarray]) -> np.ndarray:
@@ -181,7 +188,7 @@ def _draw_profile_kymograph(ax, profiles, t, pipette_x, scale, cmap,
                             pulse_time=None, rupture_time=None,
                             vmin=None, vmax=None, norm=None):
     kymo = profiles_to_matrix(profiles)
-    extent = [pipette_x * scale, (pipette_x - kymo.shape[1]) * scale, t[-1], t[0]]
+    extent = position_extent(pipette_x, kymo.shape[1], scale) + [t[-1], t[0]]
     if norm is not None:
         im = ax.imshow(kymo, aspect='auto', extent=extent, cmap=cmap,
                        interpolation='nearest', norm=norm)
@@ -324,12 +331,12 @@ def draw_membrane_kymograph(ax, matrix, pipette_x, protrusions_px, time_data, sc
     colors = utils.MFA_COLORS
     h, w = matrix.shape
     total_time = time_data[-1] if time_data else h
-    extent = [pipette_x * scale, (pipette_x - w) * scale, total_time, 0]
+    extent = position_extent(pipette_x, w, scale) + [total_time, 0]
     # The display matrix is 8-bit, so a fixed 0-255 range keeps traps comparable.
     im = ax.imshow(matrix, cmap='gray', aspect='auto', extent=extent, vmin=0, vmax=255)
     if protrusions_px is not None and len(protrusions_px) == h:
         y_times = np.array(time_data) if len(time_data) == h else np.arange(h)
-        tip_x_um = [l * scale for l in protrusions_px]
+        tip_x_um = [-l * scale for l in protrusions_px]      # tip lies in the channel: negative
         ax.plot(tip_x_um, y_times, color=colors['secondary'], linewidth=2.0,
                 label='Detected Tip', alpha=0.9)
     ax.axvline(0, color=colors['pulse'], linestyle='--', linewidth=1.0, label='Entrance')
@@ -349,15 +356,13 @@ def draw_diffusion_profiles(ax, profiles, t, pipette_x, scale, n_curves=7, color
     indices = [int(i) for i in np.linspace(0, len(t) - 1, n_curves, dtype=int) if i < len(profiles)]
     rank_colors = utils.get_time_colormap(len(indices))
     max_w = max(len(p) for p in profiles)
-    x_axis = (pipette_x - np.arange(max_w)) * scale
+    x_axis = (np.arange(max_w) - pipette_x) * scale
     for i, idx in enumerate(indices):
         y = np.zeros(max_w)
         y[:len(profiles[idx])] = profiles[idx]
         color = color_for_time(t[idx]) if color_for_time else rank_colors[i]
         ax.plot(x_axis, y, color=color, linewidth=2.5, label=f"{t[idx]:.1f}s")
     ax.axvline(0, color=colors['pulse'], linestyle='--', alpha=0.6, label='Entrance')
-    if not ax.xaxis_inverted():
-        ax.invert_xaxis()
     return indices
 
 
@@ -451,7 +456,7 @@ def plot_kymograph(kymograph_matrix: np.ndarray, trap_index: int, output_dir: Pa
     title_bits.append('Kymograph')
     ax.set_title(' '.join(title_bits))
 
-    ax.set_xlabel('Position relative to channel entrance (µm)')
+    ax.set_xlabel(POSITION_LABEL)
     ax.set_ylabel('Time (s)')
     ax.legend(loc='upper right')
 
@@ -606,7 +611,7 @@ def plot_actin_kymograph(results: Dict[str, Any], trap_idx: int, output_dir: Pat
                               pulse_time=pulse_time, rupture_time=rupture_time)
 
     plt.colorbar(im, ax=ax, label="Actin Intensity")
-    ax.set_xlabel("Position relative to channel entrance (µm)")
+    ax.set_xlabel(POSITION_LABEL)
     ax.set_ylabel("Time (s)")
     ax.set_title(f"Trap {trap_idx}: Actin Kymograph")
     if rupture_time is not None or pulse_time is not None:

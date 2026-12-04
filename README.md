@@ -449,6 +449,9 @@ kymographs and marks the tip onset across the channel side and the body-pole ons
 side. The values are in
 `Trap_XX_dye_pole_kymograph.csv` (`Time_s, Position_um, Region, Intensity`, only pole columns).
 
+In every kymograph figure and CSV, position is measured from the channel entrance: negative
+into the channel (protrusion, left), positive on the body side (right).
+
 The **dye kymographs** use colour categories instead of a continuous scale: each step is twice the
 intensity of the one below (the top is the brightest cell; 7 steps reach 1/128 of it), so a cell
 with little uptake gets its own colour next to one full of dye. Black is below the lowest step,

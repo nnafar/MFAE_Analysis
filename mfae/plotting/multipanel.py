@@ -52,6 +52,7 @@ _GRID_RC = {
     "axes.titlesize":  10,
     "legend.fontsize": 8,
     "figure.titlesize": 12,
+    "figure.labelsize": 10,     # fig.supxlabel / supylabel
 }
 
 
@@ -195,11 +196,11 @@ def _unify_image_limits(axes) -> None:
     extents = [im.get_extent() for ax in axes for im in ax.get_images()]
     if not extents:
         return
-    x_hi = max(e[0] for e in extents)
-    x_lo = min(e[1] for e in extents)
+    x_lo = min(e[0] for e in extents)      # channel side (negative)
+    x_hi = max(e[1] for e in extents)      # body side (positive)
     t_max = max(e[2] for e in extents)
     t_min = min(e[3] for e in extents)
-    axes[0].set_xlim(x_hi, x_lo)
+    axes[0].set_xlim(x_lo, x_hi)
     axes[0].set_ylim(t_max, t_min)
 
 
