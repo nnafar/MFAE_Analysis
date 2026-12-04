@@ -882,6 +882,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'Cell_Body_Area_um2': None,
         'Cell_Prot_Area_um2': None,
         'Cell_Body_Area_PrePulse_um2': None,
+        'Cell_Body_Solidity': None,
         'Cell_Body_Volume_PrePulse_um3': None,
         'Max_Prot_length_PrePulse_um': None,
     }
@@ -928,6 +929,13 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         window = prot_area_arr[area_start:area_end]
         if len(window) > 0:
             row['Cell_Prot_Area_um2'] = float(np.nanmedian(window))
+
+    # Body solidity (area / convex hull area) over the same window as the areas.
+    solidity_arr = np.asarray(pd_data.get('Body_Solidity', np.array([])), dtype=float)
+    if solidity_arr.size > 0:
+        window = solidity_arr[area_start:area_end]
+        if window.size > 0 and np.isfinite(window).any():
+            row['Cell_Body_Solidity'] = float(np.nanmedian(window))
 
     ud_body_area = np.asarray(ud_data.get('Body_Area_um2', []), dtype=float)
     ud_time      = np.asarray(ud_data.get('Time_s',         []), dtype=float)

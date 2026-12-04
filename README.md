@@ -690,23 +690,32 @@ Output/Bulk_Analysis_results/
 
 <setup>/<YYMMDD_HHMM>/
 ├── README.txt
-├── 0_Tables/                  mechanics_results_all_traps.csv (one row per trap: fate, every fitted
-│                              parameter and fit-quality flag), attrition_per_experiment.csv (cells
-│                              found / analysed / excluded and why), Figure_Data/ (every plotted value)
-├── 1_Aspiration_Mechanics/    aspiration-only cells: viscoelastic fits, treatments compared, controls
-│   ├── <Treatment>/           one treatment (e.g. WT/, CytD/)
-│   └── All_treatments/        treatments compared
-├── 2_Before_Pulse/            pulsed vs aspiration-only cells, fitted before the pulse; fate vs mechanics
-│   ├── Aspiration/  <pulse>/  one cohort (<pulse> = e.g. 100V_5ms)
-│   └── All_conditions/        cohorts compared
-├── 3_At_Pulse/                fate (intact / ruptured) per pulse and trap, uptake and actin around the pulse,
-│                              dye timing per region (Dye_region_*)
-│   ├── <pulse>/
-│   └── All_conditions/
-└── 4_Whole_Trace/             whole-recording fits, mean uptake traces, uptake per trap
-    ├── <pulse>/
-    └── All_conditions/
+├── 0_Tables/              mechanics_results_all_traps.csv (one row per trap: fate, every fitted
+│                          parameter and fit-quality flag), attrition_per_experiment.csv (cells
+│                          found / analysed / excluded and why), Figure_Data/ (every plotted value)
+├── 1_Mechanics/           viscoelastic fits (aspiration-only cells; pulsed cells before the pulse),
+│                          maximum protrusion length, cell size and solidity, protrusion length before
+│                          the pulse, trap-position and body-volume controls
+├── 2_Electroporation/     fate (intact / ruptured) per pulse and trap, dye uptake over time, uptake
+│                          fits and kinetics, dye timing per region (Dye_region_*)
+├── 3_Actin/               actin baseline, over time, around the pulse, before vs after
+└── 4_Combined/            model-free fits (linear, power law), and everything relating two of the
+                           above: mechanics by fate, uptake vs mechanics, actin vs mechanics, protrusion
+                           length around the pulse and over the whole recording, trap position
+
+Inside each category, one folder per cohort:
+    Aspiration_<Treatment>/   aspiration-only cells of one treatment (e.g. Aspiration_WT/)
+    Aspiration/               aspiration-only cells pooled, as a cohort of the before-pulse comparisons
+    <pulse>/                  one pulse condition (e.g. 100V_5ms/)
+    All_conditions/           treatments or cohorts compared
 ```
+
+A figure goes to the category of what it shows; a figure that relates two categories (e.g. uptake
+against stiffness, or pre-pulse mechanics split by fate) goes to `4_Combined/`. The phase is in the
+file name (`..._before_pulse_...`, `..._around_pulse_...`, `..._whole_recording_...`). The plot code
+first writes into phase folders under `_staging/`; at the end of the run each file is renamed and
+sorted into its category (`CATEGORY_RULES` in `mfae/bulk/layout.py`; a name not in the table goes by
+keyword, otherwise to `4_Combined/`). A `_staging/` folder left in a run means it was interrupted.
 
 The treatment and pulse folders are made for the conditions in your data; folders a run writes
 nothing to are removed. Figures can be redrawn from `0_Tables/Figure_Data/` without rerunning
@@ -718,7 +727,7 @@ The bulk analysis pools the per-region dye timing of each experiment (see the dy
 [Checking the results](#4-checking-the-results)): the onset after the pulse, the time to half rise
 (t50) and the onset delays of the tip, the whole protrusion, the body pole and the whole body, read
 from each experiment's `0_Overview/trap_summary.csv`, and the `Tip/Prot/Pole/Body_dF_F0` traces from
-`Trap_XX_dye_uptake.csv`. Only pulsed cells with dye data are used. In `3_At_Pulse/All_conditions/`:
+`Trap_XX_dye_uptake.csv`. Only pulsed cells with dye data are used. In `2_Electroporation/All_conditions/`:
 
 | File | Shows |
 |---|---|
@@ -738,10 +747,20 @@ pipeline now takes per-trap dye values (`F0_*`, `Onset_Threshold_*`, `Noise_*`, 
 `Plateau_*`) as they are rather than as a maximum over frames, and carries the timing columns as
 `Dye_<column>`.
 
+### Cell size and solidity
+
+`1_Mechanics/All_conditions/Cell_size_and_solidity_by_condition.pdf` (and `.csv`, one row per trap)
+compares body area, protrusion area and body solidity (body area / convex hull area, 1 = convex)
+between aspiration-only cells of each treatment and each pulse condition. Each value is the trap's
+median over the 10 frames before the pulse (aspiration-only cells: the last 10 frames), so pulsed
+and aspiration-only cells are compared before anything happened to them. The same columns
+(`Cell_Body_Area_um2`, `Cell_Prot_Area_um2`, `Cell_Body_Solidity`) are in
+`mechanics_results_all_traps.csv`.
+
 **File names say what a figure shows, then how it is grouped, then the cohort**, e.g.
 `Viscoelastic_parameters_before_pulse_by_fate.pdf`, `Protrusion_length_whole_recording_by_condition.pdf`,
-`Max_protrusion_length_per_trap_100V_1ms_intact.pdf`, `Fate_pie_LifeAct_1ms.pdf`. The folder gives the
-phase (before the pulse / at the pulse / whole recording) and the condition. Words used:
+`Max_protrusion_length_per_trap_100V_1ms_intact.pdf`, `Fate_pie_LifeAct_1ms.pdf`. The category folder gives
+what kind of result it is and the cohort folder the condition. Words used:
 
 | Word | Means |
 |---|---|

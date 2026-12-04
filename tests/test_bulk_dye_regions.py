@@ -116,3 +116,23 @@ def test_old_results_without_timing_still_give_mean_traces(tmp_path):
     assert (out / 'Dye_region_mean_traces_WT.pdf').exists()
     assert not (out / 'Dye_region_onset_t50_WT.pdf').exists()
     assert loader.DYE_REGIONS == ('Tip', 'Prot', 'Pole', 'Body')
+
+
+def test_cell_size_and_solidity_figure(tmp_path):
+    from mfae.bulk.plots import cell_shape
+    rng = np.random.default_rng(0)
+    rows = []
+    for ctype, v, d, lab in (('ASP', 0, 0.0, 'ASP'), ('EP', 100, 5.0, '5ms'), ('EP', 100, 0.1, '100us')):
+        for i in range(5):
+            rows.append({'Experiment_Folder': 'e', 'Trap_ID': i + 1, 'Treatment': 'WT',
+                         'Condition_Type': ctype, 'Voltage_V': v, 'Duration_ms': d,
+                         'Duration_label': lab, 'Fate_Status': 'intact',
+                         'Cell_Body_Area_um2': rng.uniform(80, 120), 'Cell_Prot_Area_um2': rng.uniform(5, 20),
+                         'Cell_Body_Solidity': rng.uniform(0.85, 0.98)})
+    df = pd.DataFrame(rows)
+    table = cell_shape.cell_shape_table(df)
+    assert list(dict.fromkeys(table['Cohort'])) == ['WT\naspiration', 'WT\n100V 100us', 'WT\n100V 5ms']
+    out = cell_shape.plot_cell_size_and_solidity(df, tmp_path)
+    assert out.exists() and (tmp_path / 'Cell_size_and_solidity_by_condition.csv').exists()
+    assert cell_shape.plot_cell_size_and_solidity(df.drop(columns=['Cell_Body_Area_um2', 'Cell_Prot_Area_um2',
+                                                                   'Cell_Body_Solidity']), tmp_path / 'x') is None

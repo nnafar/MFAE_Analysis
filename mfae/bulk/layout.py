@@ -5,19 +5,23 @@ Folder layout of one bulk-analysis run (mfae/bulk/run.py).
 Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/   (setup e.g. Asymmetric_Efield)
     README.txt                    what every folder and file holds
     0_Tables/                     the numbers: one row per trap, attrition, Figure_Data/
-    1_Aspiration_Mechanics/       aspiration-only cells (no pulse): viscoelastic mechanics
-        <Treatment>/              single-treatment figures (e.g. WT/, CytD/)
-        All_treatments/           treatments compared
-    2_Before_Pulse/               pulsed vs aspiration-only cells, fitted before the pulse
-        Aspiration/  <pulse>/     single-cohort figures (<pulse> e.g. 100V_5ms)
-        All_conditions/           cohorts compared
-    3_At_Pulse/                   what happened at the pulse: fate, uptake, actin
-        <pulse>/  All_conditions/
-    4_Whole_Trace/                whole recording: model-independent fits, uptake
-        <pulse>/  All_conditions/
+    1_Mechanics/                  viscoelastic fits, max protrusion length, cell size and solidity
+    2_Electroporation/            what the pulse did: fate, dye uptake, dye timing per region
+    3_Actin/                      actin traces and baselines
+    4_Combined/                   model-free fits and everything relating two of the above
+                                  (mechanics vs fate or uptake, actin vs mechanics, trap position)
 
-Treatment and pulse sub-folders are made for the conditions present in the
-data, so any treatment or pulse gets its own folder.
+Inside each category, one folder per cohort:
+    Aspiration_<Treatment>/       aspiration-only cells of one treatment (e.g. Aspiration_WT/)
+    Aspiration/                   aspiration-only cells pooled (pre-pulse window comparisons)
+    <pulse>/                      one pulse condition (e.g. 100V_5ms/)
+    All_conditions/               treatments or cohorts compared
+
+The plot code writes into phase folders (aspiration / before the pulse / at
+the pulse / whole recording) under _staging/; at the end of the run
+rename_outputs() gives every file a plain name and sort_into_categories()
+moves it to its category by that name (CATEGORY_RULES). The phase is in the
+file name (..._before_pulse_..., ..._whole_recording_...).
 """
 
 import re
@@ -28,25 +32,91 @@ ALL_TREATMENTS = "All_treatments"
 ALL_CONDITIONS = "All_conditions"
 ASPIRATION = "Aspiration"
 
+STAGING = "_staging"
+
+# Phase folders the plot code writes into (under _staging/), as before.
 FOLDERS = {
-    # key:      (folder name,              description)
-    'tables':   ("0_Tables",               "The numbers behind everything: one row per trap, how many "
-                                           "cells were found/analysed/excluded and why, and every value "
-                                           "plotted in the figures (Figure_Data/)."),
-    'asp':      ("1_Aspiration_Mechanics", "Aspiration-only cells (no pulse): viscoelastic fits per cell, "
-                                           "parameters compared between treatments, and controls (trap "
-                                           "position, body volume, actin). <Treatment>/ = one treatment, "
-                                           f"{ALL_TREATMENTS}/ = treatments compared."),
-    'pre':      ("2_Before_Pulse",         "Pulsed vs aspiration-only cells, fitted on the same window before "
-                                           "the pulse: were the cohorts mechanically alike before the pulse, "
-                                           "and does pre-pulse mechanics predict fate? "
-                                           f"{ASPIRATION}/ and <pulse>/ = one cohort, {ALL_CONDITIONS}/ = compared."),
-    'at':       ("3_At_Pulse",             "What happened at the pulse: cell fate (intact / ruptured) per "
-                                           "condition and per trap, dye uptake and actin around the pulse, "
-                                           "and where the dye enters first (onset and half-rise time per region)."),
-    'whole':    ("4_Whole_Trace",          "The whole recording: model-independent fits (also for cohorts too "
-                                           "short for a pre-pulse fit), mean uptake traces, per-trap uptake."),
+    # key:      folder name
+    'asp':      "1_Aspiration_Mechanics",
+    'pre':      "2_Before_Pulse",
+    'at':       "3_At_Pulse",
+    'whole':    "4_Whole_Trace",
 }
+
+TABLES_FOLDER = ("0_Tables", "The numbers behind everything: one row per trap, how many cells were "
+                             "found/analysed/excluded and why, and every value plotted in the figures "
+                             "(Figure_Data/).")
+
+# The four output categories: key -> (folder name, description)
+CATEGORIES = {
+    'mechanics':       ("1_Mechanics",       "Mechanics of the cells: viscoelastic fits of the protrusion "
+                                             "length (aspiration-only cells, and pulsed cells before the "
+                                             "pulse), maximum protrusion length, cell size and solidity, "
+                                             "protrusion length over time before the pulse."),
+    'electroporation': ("2_Electroporation", "What the pulse did: cell fate (intact / ruptured) per "
+                                             "condition and trap, dye uptake over time, uptake fits and "
+                                             "kinetics, and where the dye enters first (onset and half-rise "
+                                             "time per region)."),
+    'actin':           ("3_Actin",           "Actin: baseline per treatment, actin over time, around the "
+                                             "pulse, and before vs after it."),
+    'combined':        ("4_Combined",        "Model-free fits of the protrusion length (linear, power law) "
+                                             "and everything relating two of the categories: mechanics by "
+                                             "fate, uptake vs mechanics, actin vs mechanics, protrusion "
+                                             "length around the pulse and over the whole recording, trap "
+                                             "position and parameter correlations."),
+}
+
+# Plain file-name prefix -> category. First match wins; checked before the
+# keyword fallback in category_of(). Cross-category figures go to 'combined'.
+CATEGORY_RULES = [
+    # combined first where a name would otherwise match a single category
+    ("Viscoelastic_parameters_before_pulse_by_fate", 'combined'),
+    ("Protrusion_length_before_pulse_by_fate",       'combined'),
+    ("Protrusion_length_whole_recording",            'combined'),
+    ("Protrusion_length_around_pulse",               'combined'),
+    ("Actin_vs_viscoelastic",                        'combined'),
+    ("Uptake_plateau_vs_",                           'combined'),
+    ("Uptake_at_100s_vs_",                           'combined'),
+    ("Uptake_plateau_correlations",                  'combined'),
+    ("Uptake_at_100s_correlations",                  'combined'),
+    ("Uptake_vs_mechanics",                          'combined'),
+    ("Mechanics_uptake_and_trap_position",           'combined'),
+    ("Cell_size_by_trap_position",                   'combined'),
+    ("Trap_position_heatmap",                        'combined'),
+    ("Trend_along_the_trap_row",                     'combined'),
+    ("Parameter_correlations",                       'combined'),
+    ("Model-free",                                   'combined'),
+    # mechanics
+    ("Viscoelastic",                                 'mechanics'),
+    ("Max_protrusion_length",                        'mechanics'),
+    ("Protrusion_length_over_time",                  'mechanics'),
+    ("Protrusion_length_before_pulse",               'mechanics'),
+    ("Mechanics_by_trap_position",                   'mechanics'),
+    ("Body_volume_vs_stiffness",                     'mechanics'),
+    ("Cell_size_and_solidity",                       'mechanics'),
+    ("Protrusion_Dist",                              'mechanics'),
+    # electroporation
+    ("Fate_",                                        'electroporation'),
+    ("Uptake",                                       'electroporation'),
+    ("Dye_",                                         'electroporation'),
+    # actin
+    ("Actin_",                                       'actin'),
+]
+
+
+def category_of(filename: str) -> str:
+    """Category key of one output file, from its plain name; unknown names go to 'combined'."""
+    name = plain_name(Path(filename).name)
+    low = name.lower()
+    for prefix, cat in CATEGORY_RULES:
+        if low.startswith(prefix.lower()):
+            return cat
+    for word, cat in (("actin", 'actin'), ("uptake", 'electroporation'), ("dye", 'electroporation'),
+                      ("fate", 'electroporation'), ("visco", 'mechanics')):
+        if word in low:
+            return cat
+    return 'combined'
+
 
 TABLES = {
     'results':   ("mechanics_results_all_traps.csv",
@@ -232,6 +302,7 @@ PLOT_NOTES = [
     ("Uptake_plateau_per_trap",           "dye uptake plateau per trap position"),
     ("Uptake_fit_per_cell",               "dye uptake fit for every cell"),
     ("Uptake_kinetics_table",             "uptake time constants and amplitudes (table)"),
+    ("Cell_size_and_solidity_by_condition", "body area, protrusion area and body solidity before the pulse, per cohort"),
     ("Dye_region_timing_per_trap",        "dye onset, half-rise time and onset delays per region, one row per pulsed trap"),
     ("Dye_region_timing_summary",         "dye timing per region: median and IQR per pulse and fate; delays vs 0 (table)"),
     ("Dye_region_onset_t50",              "dye onset and half-rise time per region (tip, protrusion, body pole, body), per pulse"),
@@ -273,8 +344,9 @@ def build(results_dir: Union[str, Path], treatments: Iterable[str] = (),
     labels ('5ms', '100us', ...) plus 'ASP' for the aspiration cohort.
     """
     root = Path(results_dir)
-    out: Dict[str, object] = {'root': root}
-    out.update({k: root / name for k, (name, _) in FOLDERS.items()})
+    stage = root / STAGING
+    out: Dict[str, object] = {'root': root, 'tables': root / TABLES_FOLDER[0]}
+    out.update({k: stage / name for k, name in FOLDERS.items()})
     out['figure_data_parent'] = out['tables']
 
     out['asp_all'] = out['asp'] / ALL_TREATMENTS
@@ -298,7 +370,7 @@ def build(results_dir: Union[str, Path], treatments: Iterable[str] = (),
     for v in list(out.values()):
         if isinstance(v, dict):
             folders += list(v.values())
-        elif isinstance(v, Path) and v != root:
+        elif isinstance(v, Path) and v not in (root, stage):
             folders.append(v)
     for d in folders:
         d.mkdir(parents=True, exist_ok=True)
@@ -330,6 +402,51 @@ def remove_empty_folders(root: Union[str, Path]) -> None:
             d.rmdir()
 
 
+def _cohort_folder(parts: Tuple[str, ...]) -> Tuple[str, ...]:
+    """
+    Cohort folder (plus any deeper folders) of a staged file, from its path
+    below _staging/ without the file name: (phase folder, cohort, ...).
+    """
+    if len(parts) < 2:
+        return (ALL_CONDITIONS,)
+    phase, cohort, rest = parts[0], parts[1], tuple(parts[2:])
+    if phase == FOLDERS['asp']:
+        cohort = ALL_CONDITIONS if cohort == ALL_TREATMENTS else f"{ASPIRATION}_{cohort}"
+    return (cohort,) + rest
+
+
+def sort_into_categories(root: Union[str, Path]) -> Dict[str, str]:
+    """
+    Move every output file of a run into its category folder (CATEGORIES),
+    keeping its cohort folder. Run after rename_outputs(). Returns
+    {old relative path: new relative path}. 0_Tables/ and README.txt stay.
+    """
+    root = Path(root)
+    tables = root / TABLES_FOLDER[0]
+    cat_dirs = {root / name for name, _ in CATEGORIES.values()}
+    moved: Dict[str, str] = {}
+    for f in sorted(p for p in root.rglob("*") if p.is_file()):
+        if f.name == "README.txt" and f.parent == root:
+            continue
+        if tables in f.parents or any(d in f.parents for d in cat_dirs):
+            continue
+        rel = f.relative_to(root)
+        if rel.parts[0] == STAGING:
+            sub = _cohort_folder(rel.parts[1:-1])
+        else:
+            sub = (ALL_CONDITIONS,)
+        target_dir = root.joinpath(CATEGORIES[category_of(f.name)][0], *sub)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target, k = target_dir / f.name, 2
+        while target.exists():                           # same name from two phases: keep both
+            target = target_dir / f"{f.stem}_{k}{f.suffix}"
+            k += 1
+        f.rename(target)
+        moved[rel.as_posix()] = target.relative_to(root).as_posix()
+    remove_empty_folders(root)
+    return moved
+
+
 def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] = None,
                  controls=None) -> Path:
     """README.txt listing the folders and files of this run, with what they show."""
@@ -350,10 +467,12 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         "Model-free = fits of the protrusion length L(t) without a material model (linear, power law);",
         "viscoelastic = Kelvin-Voigt / Jeffreys / Burgers fits. Uptake plateau = fitted amplitude A;",
         "uptake at 100 s = measured 100 s after the pulse.",
-        "Each figure folder has single-condition sub-folders and an All_... folder with the comparisons.",
+        "Each category has one folder per cohort (Aspiration_<treatment>, Aspiration, <pulse>) and",
+        "All_conditions/ with the comparisons. File names say the phase (before the pulse, around it,",
+        "whole recording).",
         "",
     ]
-    for key, (name, desc) in FOLDERS.items():
+    for name, desc in [TABLES_FOLDER] + list(CATEGORIES.values()) + [(STAGING, "files not sorted (run interrupted)")]:
         d = root / name
         if not d.is_dir():
             continue

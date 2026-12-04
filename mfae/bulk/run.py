@@ -10,10 +10,14 @@ analysed on its own and never pooled with another: results go to
 Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/ with a README.txt
 (layout and file names in mfae/bulk/layout.py):
     0_Tables/                 one row per trap, attrition, Figure_Data/
-    1_Aspiration_Mechanics/   aspiration-only mechanics (<Treatment>/, All_treatments/)
-    2_Before_Pulse/           pulsed vs aspiration-only before the pulse
-    3_At_Pulse/               fate, uptake and actin at the pulse
-    4_Whole_Trace/            whole-recording fits and uptake
+    1_Mechanics/              viscoelastic fits, max protrusion length, cell size and solidity
+    2_Electroporation/        fate, dye uptake, dye timing per region
+    3_Actin/                  actin traces
+    4_Combined/               model-free fits and cross-category figures
+each with one folder per cohort (Aspiration_<Treatment>/, Aspiration/, <pulse>/,
+All_conditions/). The plot code below writes into phase folders under _staging/
+(the folder names in the comments); bl.sort_into_categories moves each file to
+its category at the end of the run.
 """
 
 import logging
@@ -33,6 +37,7 @@ from mfae.bulk.plots import figures as tp
 from mfae.bulk.plots import common as bp
 from mfae.bulk.plots.uptake import register_uptake_plots
 from mfae.bulk.plots.dye_regions import run_dye_region_analysis
+from mfae.bulk.plots.cell_shape import plot_cell_size_and_solidity
 from mfae.bulk import utils
 from mfae.bulk import layout as bl
 
@@ -211,6 +216,13 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
             except Exception as e:
                 logger.error(f"Renaming the output files failed: {e}")
             try:
+                moved = bl.sort_into_categories(results_dir)
+                if moved:
+                    logger.info(f"Sorted {len(moved)} output file(s) into "
+                                + ", ".join(n for n, _ in bl.CATEGORIES.values()) + ".")
+            except Exception as e:
+                logger.error(f"Sorting the output files into categories failed: {e}")
+            try:
                 bl.write_readme(results_dir, output_root_dir, controls=control_dirs)
             except Exception as e:
                 logger.error(f"README failed: {e}")
@@ -265,13 +277,16 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
         elif m.condition_type == 'EP':
             pulses.add((m.voltage, m.duration_label))
     out = bl.build(results_dir, asp_treatments, pulses)
-    claim1_combined_dir      = out['asp_all']           # 1_Aspiration_Mechanics/All_treatments
-    claim1_treatment_map     = out['asp_by_treatment']  # 1_Aspiration_Mechanics/<Treatment>
-    prepulse_combined_dir    = out['pre_all']           # 2_Before_Pulse/All_conditions
-    prepulse_bucket_map      = out['pre_by_pulse']      # 2_Before_Pulse/{Aspiration,<pulse>}
-    at_pulse_combined_dir    = out['at_all']            # 3_At_Pulse/All_conditions
-    at_pulse_duration_map    = out['at_by_pulse']       # 3_At_Pulse/<pulse>
-    whole_trace_combined_dir = out['whole_all']         # 4_Whole_Trace/All_conditions
+    # Phase folders under _staging/; at the end of the run every file is
+    # moved to its category (1_Mechanics, 2_Electroporation, 3_Actin,
+    # 4_Combined) by bl.sort_into_categories, keeping its cohort folder.
+    claim1_combined_dir      = out['asp_all']           # aspiration, treatments compared
+    claim1_treatment_map     = out['asp_by_treatment']  # aspiration, one treatment
+    prepulse_combined_dir    = out['pre_all']           # before the pulse, cohorts compared
+    prepulse_bucket_map      = out['pre_by_pulse']      # before the pulse, {Aspiration,<pulse>}
+    at_pulse_combined_dir    = out['at_all']            # at the pulse, conditions compared
+    at_pulse_duration_map    = out['at_by_pulse']       # at the pulse, <pulse>
+    whole_trace_combined_dir = out['whole_all']         # whole recording, conditions compared
     logger.info(f"Conditions: aspiration {sorted(asp_treatments) or '-'}; "
                 f"pulses {[bl.pulse_folder(v, d) for v, d in sorted(pulses)] or '-'}")
 
@@ -408,6 +423,11 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
              filtered_grouped_data, mechanics_df,
              claim1_combined_dir, global_asp_dur,
              claim1_treatment_map)
+
+    # Cell size and solidity per cohort (before the pulse): 1_Mechanics.
+    _try("Cell size and solidity",
+         plot_cell_size_and_solidity,
+         mechanics_df, prepulse_combined_dir)
 
     # ------------------------------------------------------------------
     # Pre-pulse cohort filter (both ASP and EP-pre): now uses the

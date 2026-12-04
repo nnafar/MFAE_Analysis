@@ -122,18 +122,22 @@ def test_readme_describes_the_files_present(tmp_path):
 def test_bulk_layout_and_readme(tmp_path):
     from mfae.bulk import layout as bl
     out = bl.build(tmp_path / 'run', treatments=['WT', 'LifeAct'], pulses=[(100, '1ms'), (100, '5ms')])
-    assert out['asp_by_treatment']['LifeAct'] == tmp_path / 'run' / '1_Aspiration_Mechanics' / 'LifeAct'
-    assert out['pre_by_pulse']['ASP'] == tmp_path / 'run' / '2_Before_Pulse' / 'Aspiration'
-    assert out['at_by_pulse']['1ms'] == tmp_path / 'run' / '3_At_Pulse' / '100V_1ms'
-    assert out['whole_all'] == tmp_path / 'run' / '4_Whole_Trace' / 'All_conditions'
+    st = tmp_path / 'run' / '_staging'
+    assert out['asp_by_treatment']['LifeAct'] == st / '1_Aspiration_Mechanics' / 'LifeAct'
+    assert out['pre_by_pulse']['ASP'] == st / '2_Before_Pulse' / 'Aspiration'
+    assert out['at_by_pulse']['1ms'] == st / '3_At_Pulse' / '100V_1ms'
+    assert out['whole_all'] == st / '4_Whole_Trace' / 'All_conditions'
     (out['at_by_pulse']['1ms'] / 'Thesis_Fate_Pie_WT_1ms.pdf').write_text('x')
     bl.table(out, 'results').write_text('x')
+    bl.rename_outputs(out['root'])
+    bl.sort_into_categories(out['root'])
     text = bl.write_readme(out['root']).read_text()
     assert 'mechanics_results_all_traps.csv' in text
-    assert '100V_1ms/Thesis_Fate_Pie_WT_1ms.pdf' in text and 'intact vs ruptured' in text
+    assert '100V_1ms/Fate_pie_WT_1ms.pdf' in text and 'intact vs ruptured' in text
+    assert (tmp_path / 'run' / '2_Electroporation' / '100V_1ms' / 'Fate_pie_WT_1ms.pdf').exists()
     # folders nothing was written to are removed and not listed
-    assert '4_Whole_Trace' not in text and not (tmp_path / 'run' / '4_Whole_Trace').exists()
-    assert not (tmp_path / 'run' / '3_At_Pulse' / '100V_5ms').exists()
+    assert '4_Combined' not in text and not (tmp_path / 'run' / '4_Combined').exists()
+    assert not st.exists()
 
 
 def test_thesis_routing_follows_the_conditions_present(tmp_path):

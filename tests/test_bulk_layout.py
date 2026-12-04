@@ -75,15 +75,17 @@ def test_bulk_results_go_to_one_folder_with_a_folder_per_setup(tmp_path, monkeyp
 
     def fake_run(setup_dir, results_dir, cache_root, controls):
         made.append(results_dir)
-        (results_dir / "2_Before_Pulse" / "All_conditions").mkdir(parents=True)
-        (results_dir / "2_Before_Pulse" / "All_conditions" / "Thesis_Combined_Protrusion_Dynamics_MI.pdf").write_text("x")
+        d = results_dir / "_staging" / "2_Before_Pulse" / "All_conditions"
+        d.mkdir(parents=True)
+        (d / "Thesis_Combined_Protrusion_Dynamics_MI.pdf").write_text("x")
     monkeypatch.setattr(bulk_run, "_run", fake_run)
     monkeypatch.setattr(bulk_run, "_configure_logging", lambda: None)
     assert bulk_run.main(["--output-root", str(out)]) == 0
     rel = sorted(p.relative_to(out).parts[:2] for p in made)
     assert rel == [("Bulk_Analysis_results", "Asymmetric_Efield"), ("Bulk_Analysis_results", "Symmetric_Efield")]
     for r in made:
-        assert (r / "2_Before_Pulse" / "All_conditions" / "Protrusion_length_before_pulse_by_condition.pdf").exists()
+        assert (r / "1_Mechanics" / "All_conditions" / "Protrusion_length_before_pulse_by_condition.pdf").exists()
+        assert not (r / "_staging").exists()
         assert "Protrusion_length_before_pulse_by_condition.pdf" in (r / "README.txt").read_text()
     # a second run does not treat Bulk_Analysis_results as a setup
     assert [d.name for d in bulk_run.find_setups(out)] == ["Asymmetric_Efield", "Symmetric_Efield"]
@@ -112,3 +114,53 @@ def test_the_main_treatment_is_that_of_the_pulsed_cells():
     asp_only = pd.DataFrame({'Treatment': ['CytD', 'WT'], 'Condition_Type': ['ASP', 'ASP']})
     assert common.base_treatment(asp_only) == 'WT'
     assert bl.plain_name("Thesis_LifeAct_MeanUptakeTrace.pdf") == "Uptake_over_time_by_condition_LifeAct.pdf"
+
+
+@pytest.mark.parametrize("old", _names_in_the_code())
+def test_every_output_has_a_category(old):
+    assert bl.category_of(old) in bl.CATEGORIES
+
+
+@pytest.mark.parametrize("name, cat", [
+    ("Thesis_ASP_Visco_Parameter_Boxplots.pdf", "mechanics"),
+    ("Thesis_MI_Boxplot_EP-pre_100V_1ms_(intact).pdf", "mechanics"),
+    ("Cell_size_and_solidity_by_condition.pdf", "mechanics"),
+    ("Thesis_Fate_Pie_WT_5ms.pdf", "electroporation"),
+    ("Thesis_Uptake_Mean_Trace_BodyProt_WT.pdf", "electroporation"),
+    ("Dye_region_onset_t50_WT.pdf", "electroporation"),
+    ("Thesis_EP_Actin_Around_Pulse_5ms.pdf", "actin"),
+    ("Thesis_ASP_Actin_Baselines.pdf", "actin"),
+    ("Thesis_MI_Parameter_Boxplots.pdf", "combined"),
+    ("Thesis_Fate_PrePulse_Visco_Boxplots.pdf", "combined"),
+    ("Thesis_ASP_Actin_vs_E.pdf", "combined"),
+    ("Thesis_Uptake_vs_ProtLength_WT_U100.pdf", "combined"),
+    ("spatial_heatmap_EP-pre_50V_1ms_(ruptured)_Body.png", "combined"),
+])
+def test_categories(name, cat):
+    assert bl.category_of(name) == cat
+
+
+def test_sort_into_categories_keeps_the_cohort_folder(tmp_path):
+    out = bl.build(tmp_path, treatments=["WT", "CytD"], pulses=[(100, "5ms")])
+    assert out['tables'] == tmp_path / "0_Tables" and "_staging" in out['asp'].parts
+    files = {
+        out['asp_by_treatment']['WT'] / "Thesis_ASP_Visco_Parameter_Boxplots.pdf": "1_Mechanics/Aspiration_WT",
+        out['asp_all'] / "Thesis_ASP_Actin_Baselines.pdf": "3_Actin/All_conditions",
+        out['pre_by_pulse']['ASP'] / "Thesis_MI_Boxplot_ASP.pdf": "1_Mechanics/Aspiration",
+        out['at_by_pulse']['5ms'] / "Thesis_Fate_Pie_WT_5ms.pdf": "2_Electroporation/100V_5ms",
+        out['whole_all'] / "Thesis_MI_WholeTrace_Parameter_Boxplots.pdf": "4_Combined/All_conditions",
+        out['at_all'] / "Dye_region_timing_summary.csv": "2_Electroporation/All_conditions",
+    }
+    for f in files:
+        f.write_text("x")
+    (out['tables'] / "mechanics_results_all_traps.csv").write_text("x")
+    bl.rename_outputs(tmp_path)
+    moved = bl.sort_into_categories(tmp_path)
+    assert len(moved) == len(files)
+    targets = sorted(Path(v).parent.as_posix() for v in moved.values())
+    assert targets == sorted(files.values())
+    assert (out['tables'] / "mechanics_results_all_traps.csv").exists()
+    assert not (tmp_path / "_staging").exists()
+    readme = bl.write_readme(tmp_path).read_text()
+    for name, _ in bl.CATEGORIES.values():
+        assert f"{name}/" in readme
