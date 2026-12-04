@@ -42,7 +42,8 @@ FOLDERS = {
                                            "and does pre-pulse mechanics predict fate? "
                                            f"{ASPIRATION}/ and <pulse>/ = one cohort, {ALL_CONDITIONS}/ = compared."),
     'at':       ("3_At_Pulse",             "What happened at the pulse: cell fate (intact / ruptured) per "
-                                           "condition and per trap, dye uptake and actin around the pulse."),
+                                           "condition and per trap, dye uptake and actin around the pulse, "
+                                           "and where the dye enters first (onset and half-rise time per region)."),
     'whole':    ("4_Whole_Trace",          "The whole recording: model-independent fits (also for cohorts too "
                                            "short for a pre-pulse fit), mean uptake traces, per-trap uptake."),
 }
@@ -231,6 +232,11 @@ PLOT_NOTES = [
     ("Uptake_plateau_per_trap",           "dye uptake plateau per trap position"),
     ("Uptake_fit_per_cell",               "dye uptake fit for every cell"),
     ("Uptake_kinetics_table",             "uptake time constants and amplitudes (table)"),
+    ("Dye_region_timing_per_trap",        "dye onset, half-rise time and onset delays per region, one row per pulsed trap"),
+    ("Dye_region_timing_summary",         "dye timing per region: median and IQR per pulse and fate; delays vs 0 (table)"),
+    ("Dye_region_onset_t50",              "dye onset and half-rise time per region (tip, protrusion, body pole, body), per pulse"),
+    ("Dye_region_delays",                 "onset delays between regions (protrusion - tip, pole - tip, body - pole), per pulse"),
+    ("Dye_region_mean_traces",            "mean dye dF/F0 per region aligned to the pulse, per pulse"),
     ("Uptake_vs_mechanics",               "mechanics against dye uptake"),
     ("Mechanics_uptake_and_trap_position_3D", "mechanics, uptake and trap position together"),
     ("Fate_pie",                          "intact vs ruptured cells for one treatment and pulse"),

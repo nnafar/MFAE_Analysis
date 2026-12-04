@@ -172,6 +172,10 @@ class TrapData:
     uptake_data: Dict[str, np.ndarray]
     actin_data: Dict[str, np.ndarray] = field(default_factory=dict)
     fate_status: str = 'intact'   # 'intact' | 'ruptured_post'
+    # This trap's row of 0_Overview/trap_summary.csv, dye columns only:
+    # per-region onset and half-rise times after the pulse and the delays
+    # between regions (see DYE_SUMMARY_COLUMNS). Empty for older results.
+    dye_summary: Dict[str, float] = field(default_factory=dict)
 
     def __repr__(self):
         fate_tag = f"|{self.fate_status.upper()}" if self.fate_status != 'intact' else ''
@@ -394,6 +398,7 @@ class BulkDataLoader:
         # Tags: Run_Info/cell_annotations.csv first (set with --review or in a
         # spreadsheet); the older tag in the file name only when the table has none.
         table = annotations.tags(meta.full_path)
+        dye_summary = read_dye_summary(meta.full_path)
         for f_file in all_full_candidates:
             stem = f_file.stem
             # Strip the fixed prefix so _parse_fate_tag only sees the trailing
@@ -472,6 +477,7 @@ class BulkDataLoader:
                 uptake_data=uptake_dict,
                 actin_data=actin_dict,
                 fate_status=key,   # 'intact' or 'ruptured_post'
+                dye_summary=dict(dye_summary.get(trap_id, {})) if uptake_dict else {},
             )
             loaded_traps.append(trap_data)
 
@@ -804,6 +810,49 @@ class BulkDataLoader:
                 uptake_dict[k] = v[:n]
 
 
+# Dye timing columns copied from each experiment's trap_summary.csv
+# (written by mfae/pipeline.py trap_summary_row). Times are in seconds.
+DYE_REGIONS = ('Tip', 'Prot', 'Pole', 'Body')
+DYE_SUMMARY_COLUMNS = (
+    tuple(f'{R}_onset_after_pulse_s' for R in DYE_REGIONS)
+    + ('Prot_minus_tip_onset_s', 'Body_minus_pole_onset_s', 'Pole_minus_tip_onset_s')
+    + tuple(f'{R}_t50_after_pulse_s' for R in DYE_REGIONS)
+)
+
+# Columns of Trap_XX_dye_uptake.csv that hold one value per trap (repeated on
+# every row): the bulk scalar is that value, not the maximum over frames.
+_PER_TRAP_DYE_PREFIXES = ('F0_', 'Onset_Threshold_', 'Noise_', 'Rise_End_', 'Plateau_')
+
+
+def read_dye_summary(exp_dir: Path) -> Dict[int, Dict[str, float]]:
+    """
+    Dye timing columns of <exp_dir>/0_Overview/trap_summary.csv, by trap
+    number. Traps without dye analysis, and results written before the
+    columns existed, give an empty dict (or no entry).
+    """
+    path = Path(exp_dir) / output_layout.OVERVIEW / output_layout.EXPERIMENT_FILES['trap_summary'][1]
+    if not path.exists():
+        return {}
+    try:
+        df = pd.read_csv(path)
+    except Exception as e:
+        logger.warning(f"   Could not read {path.name}: {e}")
+        return {}
+    if 'Trap' not in df.columns:
+        return {}
+    cols = [c for c in DYE_SUMMARY_COLUMNS if c in df.columns]
+    out: Dict[int, Dict[str, float]] = {}
+    for _, row in df.iterrows():
+        try:
+            trap = int(row['Trap'])
+        except (TypeError, ValueError):
+            continue
+        if 'Dye_analysed' in df.columns and str(row['Dye_analysed']).strip().lower() not in ('true', '1', '1.0'):
+            continue
+        out[trap] = {c: float(pd.to_numeric(row[c], errors='coerce')) for c in cols}
+    return out
+
+
 def extract_all_scalars(grouped_data: Dict[Tuple[str, str, int, int, float], List[TrapData]]) -> pd.DataFrame:
     rows = []
     for (cell_type, treatment, press, volt, dur), traps in grouped_data.items():
@@ -837,7 +886,14 @@ def extract_all_scalars(grouped_data: Dict[Tuple[str, str, int, int, float], Lis
             if hasattr(trap, 'uptake_data') and trap.uptake_data:
                 for k, v in trap.uptake_data.items():
                     if 'time' not in k.lower() and isinstance(v, np.ndarray) and len(v) > 0:
-                        row_data[f"Uptake_{k}"] = _safe_max(v)
+                        if k.startswith(_PER_TRAP_DYE_PREFIXES):
+                            finite = v[np.isfinite(v)] if v.dtype.kind == 'f' else v
+                            row_data[f"Uptake_{k}"] = float(finite[0]) if len(finite) else float('nan')
+                        else:
+                            row_data[f"Uptake_{k}"] = _safe_max(v)
+
+            for k, v in (getattr(trap, 'dye_summary', None) or {}).items():
+                row_data[f"Dye_{k}"] = v
 
             rows.append(row_data)
 

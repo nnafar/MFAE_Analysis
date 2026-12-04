@@ -32,6 +32,7 @@ from mfae.bulk import mechanics as bm
 from mfae.bulk.plots import figures as tp
 from mfae.bulk.plots import common as bp
 from mfae.bulk.plots.uptake import register_uptake_plots
+from mfae.bulk.plots.dye_regions import run_dye_region_analysis
 from mfae.bulk import utils
 from mfae.bulk import layout as bl
 
@@ -541,6 +542,14 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
          tp.run_thesis_claim2_uptake_actin_plots,
          all_grouped_data, mechanics_df, at_pulse_combined_dir,
          at_pulse_duration_map)
+
+    # Dye timing per region (tip / protrusion / body pole / body): onset and
+    # half-rise times from each experiment's trap_summary.csv, delays between
+    # regions and mean dF/F0 per region, aligned to the pulse.
+    _try("Dye region timing (onset, t50, delays, mean traces)",
+         run_dye_region_analysis,
+         all_grouped_data, at_pulse_combined_dir,
+         bp.treatments_with_pulse(mechanics_df))
 
     _try("Uptake plots (mean trace, per-trap A, correlations)",
          register_uptake_plots,

@@ -342,7 +342,8 @@ Output/<setup>/<experiment>/
 ├── 0_Overview/
 │   ├── trap_map.png                   which trap is which
 │   └── trap_summary.csv               one row per trap: analysed cell, first/last frame, why
-│                                      tracking ended, protrusion at the pulse, what was analysed
+│                                      tracking ended, protrusion at the pulse, what was analysed,
+│                                      dye onset and half-rise time per region
 ├── 1_Protrusion_and_Shape/            membrane channel
 │   ├── Figures/                       All_traps_protrusion_length.pdf, All_traps_membrane_kymographs.pdf,
 │   │                                  All_traps_area_change.pdf, All_traps_body_solidity.pdf
@@ -351,10 +352,11 @@ Output/<setup>/<experiment>/
 │   │   └── Kymographs/                Trap_XX_membrane_kymograph.csv
 │   └── Movies/                        Trap_XX_tracking.avi (masks, tip and length trace per frame)
 ├── 2_Dye_Uptake/                      dye channel                       (if enabled)
-│   ├── Figures/                       All_traps_dye_uptake.pdf, _dye_kymographs.pdf, _dye_profiles_along_cell.pdf
-│   ├── Data/Traces/                   Trap_XX_dye_uptake.csv
-│   ├── Data/Kymographs/               Trap_XX_dye_kymograph.csv
-│   └── Movies/                        Trap_XX_dye_masks.avi
+│   ├── Figures/                       All_traps_dye_uptake.pdf, _dye_uptake_poles.pdf, _dye_onset.pdf,
+│   │                                  _dye_kymographs.pdf, _dye_pole_kymographs.pdf, _dye_profiles_along_cell.pdf
+│   ├── Data/Traces/                   Trap_XX_dye_uptake.csv (tip, protrusion, body pole, body per frame)
+│   ├── Data/Kymographs/               Trap_XX_dye_kymograph.csv, Trap_XX_dye_pole_kymograph.csv
+│   └── Movies/                        Trap_XX_dye_masks.avi (dye image, uptake map, region traces)
 ├── 3_Actin/                           actin channel                     (if enabled)
 │   ├── Figures/                       All_traps_actin_kymographs.pdf, All_traps_actin_zones.pdf
 │   ├── Data/Traces/                   Trap_XX_actin.csv
@@ -450,7 +452,8 @@ the half-rise time, which can therefore be compared between regions; a region fu
 still fills more slowly than one that saturates early. Empty without uptake (final rise below the
 onset threshold). `dye_uptake.csv` gives the final rise (`Rise_End_*`) and whether it had levelled
 off (`Plateau_*`); without a plateau the half-rise time depends on how long the recording ran. The
-onset figure marks each half rise with a diamond.
+onset figure marks each half rise with a diamond. The bulk analysis pools these times over
+experiments (see [Dye timing per region](#dye-timing-per-region)).
 
 `All_traps_dye_uptake_poles.pdf` is the pole version of `All_traps_dye_uptake.pdf`: the mean dye
 above F0 at the tip and at the body pole over time, one line per trap, cut at rupture, with each
@@ -696,7 +699,8 @@ Output/Bulk_Analysis_results/
 ├── 2_Before_Pulse/            pulsed vs aspiration-only cells, fitted before the pulse; fate vs mechanics
 │   ├── Aspiration/  <pulse>/  one cohort (<pulse> = e.g. 100V_5ms)
 │   └── All_conditions/        cohorts compared
-├── 3_At_Pulse/                fate (intact / ruptured) per pulse and trap, uptake and actin around the pulse
+├── 3_At_Pulse/                fate (intact / ruptured) per pulse and trap, uptake and actin around the pulse,
+│                              dye timing per region (Dye_region_*)
 │   ├── <pulse>/
 │   └── All_conditions/
 └── 4_Whole_Trace/             whole-recording fits, mean uptake traces, uptake per trap
@@ -707,6 +711,32 @@ Output/Bulk_Analysis_results/
 The treatment and pulse folders are made for the conditions in your data; folders a run writes
 nothing to are removed. Figures can be redrawn from `0_Tables/Figure_Data/` without rerunning
 (`mfae.bulk.figure_data.load_all(...)`).
+
+### Dye timing per region
+
+The bulk analysis pools the per-region dye timing of each experiment (see the dye uptake part of
+[Checking the results](#4-checking-the-results)): the onset after the pulse, the time to half rise
+(t50) and the onset delays of the tip, the whole protrusion, the body pole and the whole body, read
+from each experiment's `0_Overview/trap_summary.csv`, and the `Tip/Prot/Pole/Body_dF_F0` traces from
+`Trap_XX_dye_uptake.csv`. Only pulsed cells with dye data are used. In `3_At_Pulse/All_conditions/`:
+
+| File | Shows |
+|---|---|
+| `Dye_region_timing_per_trap.csv` | one row per pulsed trap: experiment, trap, treatment, pulse, fate (intact / ruptured) and every onset, t50 and delay column |
+| `Dye_region_timing_summary.csv` | per treatment, pulse and fate: n, median and IQR of each onset, t50 and delay; for the delays also the fraction > 0 and a Wilcoxon signed-rank p against 0 (from 5 non-zero values) |
+| `Dye_region_onset_t50_<treatment>.pdf` | onset (top) and t50 (bottom) per region, one column per pulse |
+| `Dye_region_delays_<treatment>.pdf` | protrusion - tip, pole - tip, body - pole; > 0: the second region rises later |
+| `Dye_region_mean_traces_<treatment>.pdf` | mean ± SEM dF/F0 per region aligned to the pulse (a time point is kept where at least 3 cells contribute) |
+
+The figures show intact cells; the tables have both fates. Compare regions by their timing, not by
+their dF/F0 level: brightness depends on cell thickness and, for PI, on nucleic acids (see the
+half-rise paragraph above). Results analysed before these columns existed give only the mean
+traces (the log says so); rerun the experiment analysis to get the timing.
+
+`0_Tables/mechanics_results_all_traps.csv` is unchanged; the per-trap scalar table used inside the
+pipeline now takes per-trap dye values (`F0_*`, `Onset_Threshold_*`, `Noise_*`, `Rise_End_*`,
+`Plateau_*`) as they are rather than as a maximum over frames, and carries the timing columns as
+`Dye_<column>`.
 
 **File names say what a figure shows, then how it is grouped, then the cohort**, e.g.
 `Viscoelastic_parameters_before_pulse_by_fate.pdf`, `Protrusion_length_whole_recording_by_condition.pdf`,
@@ -1051,11 +1081,12 @@ adds the same two commands, `mfae-experiment` and `mfae-bulk`, usable from any f
 | `mfae/membrane/detection.py` | Masks, protrusion length, cells per trap, entry/exit and rupture detection, threshold windows |
 | `mfae/membrane/kymo_tip.py` | Tip tracking on the kymograph (`tip_tracking: kymograph`) |
 | `mfae/membrane/kymograph.py`, `tracking_movie.py` | Membrane kymographs and per-trap tracking movies |
-| `mfae/quantification/dye_uptake.py`, `actin.py` | Dye and actin channels, measured in the membrane masks |
+| `mfae/quantification/dye_uptake.py`, `actin.py` | Dye and actin channels, measured in the membrane masks (dye: tip, protrusion, body pole, body; onset and half rise) |
+| `mfae/quantification/dye_movie.py` | The dye movie (dye image, per-pixel uptake map, region traces) |
 | `mfae/mechanics/models.py`, `fitting.py` | Channel geometry and flow, viscoelastic models, fitting |
 | `mfae/plotting/figures.py`, `multipanel.py` | Per-experiment figures (single-trap and all-trap) |
 | `mfae/utils.py` | Shared helpers, including the membrane enhancement and mask generation |
-| `mfae/bulk/` | Pooling experiments: `run.py` (pipeline), `loader.py`, `mechanics.py`, `layout.py`, `figure_data.py`, `plots/` |
+| `mfae/bulk/` | Pooling experiments: `run.py` (pipeline), `loader.py`, `mechanics.py`, `layout.py`, `figure_data.py`, `plots/` (`plots/dye_regions.py`: dye timing per region) |
 
 Import modules by their package path (`from mfae.membrane import detection`); the scripts and
 tests put the project folder on the path. To change where results are written, edit
