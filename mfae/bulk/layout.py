@@ -94,6 +94,8 @@ CATEGORY_RULES = [
     ("Mechanics_by_trap_position",                   'mechanics'),
     ("Body_volume_vs_stiffness",                     'mechanics'),
     ("Cell_size_and_solidity",                       'mechanics'),
+    ("Cell_body_",                                   'mechanics'),
+    ("Cell_protrusion_area",                         'mechanics'),
     ("Protrusion_Dist",                              'mechanics'),
     # electroporation
     ("Fate_",                                        'electroporation'),
@@ -259,6 +261,7 @@ def rename_outputs(root: Union[str, Path]) -> Dict[str, str]:
 
 # File-name prefix -> what the figure shows (for README.txt). First match wins.
 PLOT_NOTES = [
+    ("Viscoelastic_fit_per_cell_before_pulse", "pre-pulse viscoelastic best fit for every cell of one cohort (the fits behind the before-pulse SuperPlot)"),
     ("Viscoelastic_fit_per_cell",         "viscoelastic best fit for every aspirated cell of one treatment"),
     ("Max_protrusion_length_per_trap",    "maximum protrusion length per trap, one condition"),
     ("Protrusion_length_over_time_by_treatment", "mean protrusion length over time, treatments overlaid"),
@@ -302,7 +305,11 @@ PLOT_NOTES = [
     ("Uptake_plateau_per_trap",           "dye uptake plateau per trap position"),
     ("Uptake_fit_per_cell",               "dye uptake fit for every cell"),
     ("Uptake_kinetics_table",             "uptake time constants and amplitudes (table)"),
-    ("Cell_size_and_solidity_by_condition", "body area, protrusion area and body solidity before the pulse, per cohort"),
+    ("Cell_size_and_solidity_per_trap",   "body area, protrusion area and body solidity before the pulse, one row per trap"),
+    ("Cell_size_and_solidity_summary",    "cell size and solidity per cohort: cells, experiments, median [IQR], mean of experiment means (table)"),
+    ("Cell_body_area_by_condition",       "body area before the pulse per cohort (SuperPlot)"),
+    ("Cell_protrusion_area_by_condition", "protrusion area before the pulse per cohort (SuperPlot)"),
+    ("Cell_body_solidity_by_condition",   "body solidity (area / convex hull) before the pulse per cohort (SuperPlot)"),
     ("Dye_region_timing_per_trap",        "dye onset, half-rise time and onset delays per region, one row per pulsed trap"),
     ("Dye_region_timing_summary",         "dye timing per region: median and IQR per pulse and fate; delays vs 0 (table)"),
     ("Dye_region_onset_t50",              "dye onset and half-rise time per region (tip, protrusion, body pole, body), per pulse"),

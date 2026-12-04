@@ -693,9 +693,10 @@ Output/Bulk_Analysis_results/
 ├── 0_Tables/              mechanics_results_all_traps.csv (one row per trap: fate, every fitted
 │                          parameter and fit-quality flag), attrition_per_experiment.csv (cells
 │                          found / analysed / excluded and why), Figure_Data/ (every plotted value)
-├── 1_Mechanics/           viscoelastic fits (aspiration-only cells; pulsed cells before the pulse),
-│                          maximum protrusion length, cell size and solidity, protrusion length before
-│                          the pulse, trap-position and body-volume controls
+├── 1_Mechanics/           viscoelastic fits per cell and SuperPlots of their parameters (aspiration-only
+│                          cells; pulsed cells before the pulse), maximum protrusion length, cell size
+│                          and solidity, protrusion length before the pulse, trap-position and
+│                          body-volume controls
 ├── 2_Electroporation/     fate (intact / ruptured) per pulse and trap, dye uptake over time, uptake
 │                          fits and kinetics, dye timing per region (Dye_region_*)
 ├── 3_Actin/               actin baseline, over time, around the pulse, before vs after
@@ -747,14 +748,42 @@ pipeline now takes per-trap dye values (`F0_*`, `Onset_Threshold_*`, `Noise_*`, 
 `Plateau_*`) as they are rather than as a maximum over frames, and carries the timing columns as
 `Dye_<column>`.
 
+### Viscoelastic fits
+
+`1_Mechanics/` holds two sets of viscoelastic fits (Kelvin-Voigt / Jeffreys / Burgers, best by AICc):
+
+- **Aspiration-only cells**, over the whole aspiration: `Aspiration_<treatment>/Viscoelastic_fit_per_cell_<treatment>.pdf`
+  (one panel per cell) and `All_conditions/Viscoelastic_parameters_by_treatment.pdf` (SuperPlot).
+- **Before the pulse**, for pulsed and aspiration-only cells on the same window (the last part
+  before the pulse; aspiration-only cells: the same length from entry):
+  `<pulse>/` or `Aspiration/Viscoelastic_fit_per_cell_before_pulse_<cohort>.pdf` (one panel per cell,
+  R² below 0.85 in red; these cells are left out of the SuperPlot) and
+  `All_conditions/Viscoelastic_parameters_before_pulse_by_condition.pdf` (SuperPlot of E, E1, η1, η2, τ).
+
+A fit needs at least 15 frames. Pulsed cells with fewer frames before the pulse (e.g. a pulse at
+frame 10) get no pre-pulse fit, and a setup without aspiration-only experiments gets no
+aspiration fits; then `1_Mechanics/` has no viscoelastic figures and the log says
+`Global Common MI Pre-Pulse Duration: None` / `aspiration -`. Such cells are still described by the
+model-free fits of the whole recording (`4_Combined/`).
+
+Cohorts in the SuperPlots are labelled `No pulse`, then each pulse with voltage, duration and fate
+(`50 V, 1 ms (Intact)`, `100 V, 1 ms (Intact)`, ...), shortest pulse and lowest voltage first.
+
 ### Cell size and solidity
 
-`1_Mechanics/All_conditions/Cell_size_and_solidity_by_condition.pdf` (and `.csv`, one row per trap)
-compares body area, protrusion area and body solidity (body area / convex hull area, 1 = convex)
-between aspiration-only cells of each treatment and each pulse condition. Each value is the trap's
-median over the 10 frames before the pulse (aspiration-only cells: the last 10 frames), so pulsed
-and aspiration-only cells are compared before anything happened to them. The same columns
-(`Cell_Body_Area_um2`, `Cell_Prot_Area_um2`, `Cell_Body_Solidity`) are in
+Body area, protrusion area and body solidity (body area / convex hull area, 1 = convex) per cohort,
+in `1_Mechanics/All_conditions/`. Each value is the trap's median over the 10 frames before the
+pulse (aspiration-only cells: the last 10 frames), so pulsed and aspiration-only cells are compared
+before anything happened to them.
+
+| File | Shows |
+|---|---|
+| `Cell_body_area_by_condition.pdf`, `Cell_protrusion_area_by_condition.pdf`, `Cell_body_solidity_by_condition.pdf` | one SuperPlot each: colour = experiment, shape = chip, large markers = experiment means, bar = mean of experiment means ± SEM, brackets = Mann-Whitney U between neighbouring cohorts |
+| `Cell_size_and_solidity_per_trap.csv` | one row per trap |
+| `Cell_size_and_solidity_summary.csv` | per cohort and quantity: cells, experiments, median, IQR, mean of experiment means ± SEM |
+| `Cell_size_and_solidity_summary.tex` | the same as a LaTeX table (booktabs): median [IQR] per quantity, n cells (experiments) |
+
+The columns (`Cell_Body_Area_um2`, `Cell_Prot_Area_um2`, `Cell_Body_Solidity`) are also in
 `mechanics_results_all_traps.csv`.
 
 **File names say what a figure shows, then how it is grouped, then the cohort**, e.g.
@@ -1105,7 +1134,7 @@ adds the same two commands, `mfae-experiment` and `mfae-bulk`, usable from any f
 | `mfae/mechanics/models.py`, `fitting.py` | Channel geometry and flow, viscoelastic models, fitting |
 | `mfae/plotting/figures.py`, `multipanel.py` | Per-experiment figures (single-trap and all-trap) |
 | `mfae/utils.py` | Shared helpers, including the membrane enhancement and mask generation |
-| `mfae/bulk/` | Pooling experiments: `run.py` (pipeline), `loader.py`, `mechanics.py`, `layout.py`, `figure_data.py`, `plots/` (`plots/dye_regions.py`: dye timing per region) |
+| `mfae/bulk/` | Pooling experiments: `run.py` (pipeline), `loader.py`, `mechanics.py`, `layout.py`, `figure_data.py`, `plots/` (`plots/dye_regions.py`: dye timing per region; `plots/cell_shape.py`: cell size and solidity; `plots/visco_panels.py`: pre-pulse viscoelastic fit per cell) |
 
 Import modules by their package path (`from mfae.membrane import detection`); the scripts and
 tests put the project folder on the path. To change where results are written, edit

@@ -118,21 +118,56 @@ def test_old_results_without_timing_still_give_mean_traces(tmp_path):
     assert loader.DYE_REGIONS == ('Tip', 'Prot', 'Pole', 'Body')
 
 
-def test_cell_size_and_solidity_figure(tmp_path):
+def test_cell_size_and_solidity_figures_and_tables(tmp_path):
     from mfae.bulk.plots import cell_shape
     rng = np.random.default_rng(0)
     rows = []
-    for ctype, v, d, lab in (('ASP', 0, 0.0, 'ASP'), ('EP', 100, 5.0, '5ms'), ('EP', 100, 0.1, '100us')):
-        for i in range(5):
-            rows.append({'Experiment_Folder': 'e', 'Trap_ID': i + 1, 'Treatment': 'WT',
-                         'Condition_Type': ctype, 'Voltage_V': v, 'Duration_ms': d,
-                         'Duration_label': lab, 'Fate_Status': 'intact',
-                         'Cell_Body_Area_um2': rng.uniform(80, 120), 'Cell_Prot_Area_um2': rng.uniform(5, 20),
-                         'Cell_Body_Solidity': rng.uniform(0.85, 0.98)})
+    for ctype, v, d, lab in (('EP', 100, 5.0, '5ms'), ('ASP', 0, 0.0, 'ASP'), ('EP', 50, 1.0, '1ms'),
+                             ('EP', 100, 1.0, '1ms')):
+        for e in (1, 2):
+            for i in range(4):
+                rows.append({'Experiment_Folder': f'26010{e}_MDA_WT_Chip{e}_Experiment{e}', 'Date': 260100 + e,
+                             'Trap_ID': i + 1, 'Treatment': 'WT', 'Condition_Type': ctype, 'Voltage_V': v,
+                             'Duration_ms': d, 'Duration_label': lab, 'Fate_Status': 'intact',
+                             'Cell_Body_Area_um2': rng.uniform(80, 120), 'Cell_Prot_Area_um2': rng.uniform(5, 20),
+                             'Cell_Body_Solidity': rng.uniform(0.85, 0.98)})
     df = pd.DataFrame(rows)
     table = cell_shape.cell_shape_table(df)
-    assert list(dict.fromkeys(table['Cohort'])) == ['WT\naspiration', 'WT\n100V 100us', 'WT\n100V 5ms']
-    out = cell_shape.plot_cell_size_and_solidity(df, tmp_path)
-    assert out.exists() and (tmp_path / 'Cell_size_and_solidity_by_condition.csv').exists()
+    assert list(dict.fromkeys(table['Category'])) == ['No pulse', '50 V, 1 ms (Intact)',
+                                                      '100 V, 1 ms (Intact)', '100 V, 5 ms (Intact)']
+    written = cell_shape.plot_cell_size_and_solidity(df, tmp_path)
+    names = sorted(p.name for p in written)
+    assert names == sorted(['Cell_size_and_solidity_per_trap.csv', 'Cell_size_and_solidity_summary.csv',
+                            'Cell_size_and_solidity_summary.tex', 'Cell_body_area_by_condition.pdf',
+                            'Cell_protrusion_area_by_condition.pdf', 'Cell_body_solidity_by_condition.pdf'])
+    assert all(p.exists() for p in written)
+    summ = pd.read_csv(tmp_path / 'Cell_size_and_solidity_summary.csv')
+    assert set(summ['N_experiments']) == {2} and set(summ['N_cells']) == {8}
+    tex = (tmp_path / 'Cell_size_and_solidity_summary.tex').read_text()
+    assert r'\begin{tabular}' in tex and '50 V, 1 ms (Intact) & 8 (2)' in tex
     assert cell_shape.plot_cell_size_and_solidity(df.drop(columns=['Cell_Body_Area_um2', 'Cell_Prot_Area_um2',
-                                                                   'Cell_Body_Solidity']), tmp_path / 'x') is None
+                                                                   'Cell_Body_Solidity']), tmp_path / 'x') == []
+
+
+def test_prepulse_viscoelastic_fit_panels(tmp_path):
+    from mfae.bulk import mechanics as bm
+    from mfae.bulk.plots import visco_panels
+    r_eff, p = 3.135, 1100
+    t = np.arange(120) * 3.0
+    l_kv = bm._kelvin_voigt(t, r_eff, p, bm.HALFSPACE_C, 300.0, 3000.0)
+    traps = []
+    for i in range(3):
+        m = _meta(tmp_path, f'exp{i}', duration=1.0, label='1ms')
+        m.pulse_frame = 100
+        L = l_kv + np.random.default_rng(i).normal(0, 0.05, t.size)
+        traps.append(TrapData(trap_id=i + 1, metadata=m, protrusion_data={'Time_s': t, 'Protrusion_Length_um': L},
+                              uptake_data={}))
+    out_map = {'1ms': tmp_path / '100V_1ms'}
+    written = visco_panels.plot_prepulse_visco_fit_panels({'g': traps}, tmp_path / 'all', out_map, r_eff, None)
+    assert [w.name for w in written] == ['Viscoelastic_fit_per_cell_before_pulse_WT_100V_1ms.pdf']
+    assert written[0].parent == tmp_path / '100V_1ms'
+    tw, lw = bm.prepulse_visco_window(t, traps[0].protrusion_data['Protrusion_Length_um'], traps[0].metadata, None)
+    assert tw.size == 100 and tw[-1] < t[100]
+    short = _meta(tmp_path, 'short')
+    short.pulse_frame = 10                                    # too few frames before the pulse
+    assert bm.prepulse_visco_window(t, l_kv, short, None) == (None, None)

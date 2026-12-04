@@ -38,6 +38,7 @@ from mfae.bulk.plots import common as bp
 from mfae.bulk.plots.uptake import register_uptake_plots
 from mfae.bulk.plots.dye_regions import run_dye_region_analysis
 from mfae.bulk.plots.cell_shape import plot_cell_size_and_solidity
+from mfae.bulk.plots.visco_panels import plot_prepulse_visco_fit_panels
 from mfae.bulk import utils
 from mfae.bulk import layout as bl
 
@@ -428,6 +429,13 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     _try("Cell size and solidity",
          plot_cell_size_and_solidity,
          mechanics_df, prepulse_combined_dir)
+
+    # Pre-pulse viscoelastic fit of every cell (the fits behind the pre-pulse
+    # viscoelastic SuperPlot), one PDF per cohort: 1_Mechanics/<cohort>/.
+    _try("Pre-pulse viscoelastic fit per cell",
+         plot_prepulse_visco_fit_panels,
+         all_grouped_data, prepulse_combined_dir, prepulse_bucket_map,
+         r_eff, global_pre_dur)
 
     # ------------------------------------------------------------------
     # Pre-pulse cohort filter (both ASP and EP-pre): now uses the

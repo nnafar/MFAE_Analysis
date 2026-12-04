@@ -4,6 +4,7 @@ Plotting Module for Bulk MFAE Analysis.
 """
 
 import logging
+import re
 import math
 import warnings
 import numpy as np
@@ -313,9 +314,10 @@ def format_condition_label(condition_type: str,
     if str(condition_type).upper() == "ASP":
         base = "No pulse"
     else:
-        dur_disp = {"100us": "100 µs", "100µs": "100 µs",
-                    "5ms": "5 ms"}.get(str(duration_label),
-                                       str(duration_label) if duration_label else "")
+        dur_disp = str(duration_label) if duration_label else ""
+        m = re.fullmatch(r"([\d.]+)\s*(us|µs|ms|s)", dur_disp)
+        if m:
+            dur_disp = f"{m.group(1)} {'µs' if m.group(2) == 'us' else m.group(2)}"
         
         if include_voltage and voltage_v is not None:
             base = f"{int(voltage_v)} V, {dur_disp}"
@@ -497,8 +499,10 @@ def _sp_build_legend_handles(df: pd.DataFrame,
     """
     handles: List[mlines.Line2D] = []
     date_treatment = df.groupby("Date")["Treatment"].first().to_dict()
+    present = sorted({str(t) for t in date_treatment.values()})
+    treatments = [t for t in CATEGORY_ORDER if t in present] + [t for t in present if t not in CATEGORY_ORDER]
 
-    for treatment in CATEGORY_ORDER:
+    for treatment in treatments:
         dates = sorted([int(d) for d, t in date_treatment.items()
                         if str(t) == treatment])
         if not dates:
@@ -1842,10 +1846,11 @@ def _prepulse_visco_category_label(row: pd.Series) -> str:
 
 def _prepulse_new_category_label(row: pd.Series) -> str:
     """
-    Chapter 3 new-convention category label for the pre-pulse cohort.
-    ASP rows -> 'No pulse' (CytD baseline is annotated ' (CytD)' when
-    include_cytd=True keeps it in the cohort). EP rows -> the full
-    label from format_condition_label with fate suffix.
+    Category label for the pre-pulse cohort. ASP rows -> 'No pulse' (other
+    treatments annotated, e.g. 'No pulse (CytD)'). EP rows -> voltage,
+    duration and fate, e.g. '100 V, 5 ms (Intact)': the voltage is always
+    given, so pulses of the same duration at different voltages (50 V and
+    100 V, 1 ms) stay separate.
     """
     ct = str(row.get('Condition_Type', '')).upper()
     treatment = str(row.get('Treatment', ''))
@@ -1858,52 +1863,41 @@ def _prepulse_new_category_label(row: pd.Series) -> str:
         duration_label=row.get('Duration_label'),
         fate_status=row.get('Fate_Status'),
         with_fate=True,
-        include_voltage=False
+        include_voltage=True
     )
 
 
 def _prepulse_category_order(df: pd.DataFrame) -> List[str]:
     """
-    Ordered category list for the pre-pulse SuperPlot:
-        No pulse
-        No pulse (CytD)          [only if present]
-        100 V, 100 µs (Intact)
-        100 V, 100 µs (Ruptured)
-        100 V, 5 ms (Intact)
-        100 V, 5 ms (Ruptured)
-    Uses the actual pulse durations present in the dataframe to build the
-    EP entries so the function generalises beyond the current two durations.
+    Ordered category list for the pre-pulse SuperPlots: 'No pulse' first
+    (then other aspiration treatments), then the pulses from the shortest
+    to the longest and, for the same duration, the lowest voltage first;
+    intact before ruptured.
     """
-    present = list(df['Category'].unique())
+    present = list(dict.fromkeys(df['Category']))
     ordered: List[str] = []
 
-    nopulse_wt = format_condition_label(condition_type='ASP')
-    if nopulse_wt in present:
-        ordered.append(nopulse_wt)
-    for cyt_candidate in (f"{nopulse_wt} (CytD)",):
-        if cyt_candidate in present:
-            ordered.append(cyt_candidate)
+    nopulse = format_condition_label(condition_type='ASP')
+    if nopulse in present:
+        ordered.append(nopulse)
+    ordered += sorted(c for c in present if c.startswith(f"{nopulse} (") and c not in ordered)
 
-    # Sort EP durations: shorter pulses first (100us -> 5ms).
-    dur_priority = {'100us': 0, '100µs': 0, '5ms': 1}
-    dur_labels = sorted(
-        {str(d) for d in df.loc[df['Condition_Type'] == 'EP',
-                                'Duration_label'].dropna().unique()},
-        key=lambda d: dur_priority.get(d, 99),
-    )
-    for dur in dur_labels:
-        for fate in ('intact', 'ruptured_post'):
-            lab = format_condition_label(
-                condition_type='EP', voltage_v=100,
-                duration_label=dur, fate_status=fate, with_fate=True)
-            if lab in present:
-                ordered.append(lab)
+    ep = df[df['Condition_Type'] == 'EP']
+    if not ep.empty:
+        dur = (pd.to_numeric(ep['Duration_ms'], errors='coerce') if 'Duration_ms' in ep.columns
+               else pd.Series(np.nan, index=ep.index))
+        volt = pd.to_numeric(ep.get('Voltage_V', pd.Series(np.nan, index=ep.index)), errors='coerce')
+        fate_rank = ep.get('Fate_Status', pd.Series('', index=ep.index)).map(
+            {'intact': 0, 'ruptured_post': 1}).fillna(2)
+        keyed = pd.DataFrame({'c': ep['Category'], 'd': dur.fillna(np.inf), 'v': volt.fillna(np.inf),
+                              'f': fate_rank}).drop_duplicates('c').sort_values(['d', 'v', 'f'])
+        ordered += [c for c in keyed['c'] if c not in ordered]
 
-    # Append anything else that happens to be present (safety net).
-    for c in present:
+    for c in present:                       # safety net
         if c not in ordered:
             ordered.append(c)
     return ordered
+
 
 def plot_prepulse_visco_parameter_boxplots(
     mechanics_df: pd.DataFrame,

@@ -320,6 +320,46 @@ def _check_identifiability(t: np.ndarray, l: np.ndarray,
 
     return {'flow_ok': flow_ok, 'plateau_ok': plateau_ok}
 
+def prepulse_visco_window(time_raw: np.ndarray, length_raw: np.ndarray, meta,
+                          global_pre_dur: Optional[float]):
+    """
+    (time, length) of the pre-pulse viscoelastic fit (PrePulse_* columns), or
+    (None, None) with fewer than 15 points. Aspiration-only cells: from entry,
+    capped at global_pre_dur. Pulsed cells: the frames before the pulse with a
+    protrusion, the last global_pre_dur seconds.
+    """
+    time_raw = np.asarray(time_raw, dtype=float)
+    length_raw = np.asarray(length_raw, dtype=float)
+    if len(time_raw) < 15 or len(length_raw) != len(time_raw):
+        return None, None
+    if meta.condition_type == "ASP":
+        t0 = time_raw - time_raw[0]
+        mask = t0 <= global_pre_dur if global_pre_dur is not None else np.ones_like(t0, dtype=bool)
+    elif meta.condition_type == "EP" and 0 < meta.pulse_frame < len(time_raw):
+        t_al = time_raw - time_raw[meta.pulse_frame]
+        with np.errstate(invalid='ignore'):
+            mask = (t_al < 0) & (length_raw > 0)
+        if global_pre_dur is not None:
+            mask &= t_al >= -global_pre_dur
+    else:
+        return None, None
+    if mask.sum() < 15:
+        return None, None
+    return time_raw[mask], length_raw[mask]
+
+
+def visco_curve(model: str, params: Dict, t: np.ndarray, r_eff: float, delta_p: float,
+                C: float = HALFSPACE_C) -> Optional[np.ndarray]:
+    """Length predicted by a fitted viscoelastic model (best_model / best_params of fit_viscoelastic)."""
+    if model == 'Kelvin-Voigt':
+        return _kelvin_voigt(t, r_eff, delta_p, C, params['E'], params['eta'])
+    if model == 'Jeffreys':
+        return _jeffreys(t, r_eff, delta_p, C, params['E'], params['eta1'], params['eta2'])
+    if model == 'Burgers':
+        return _burgers(t, r_eff, delta_p, C, params['E1'], params['eta1'], params['E2'], params['eta2'])
+    return None
+
+
 def fit_viscoelastic(time: np.ndarray, length: np.ndarray,
                      r_eff: float, delta_p: float,
                      C: float = HALFSPACE_C,
@@ -1036,29 +1076,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
     # written to PrePulse_* columns and do not overwrite the long-window
     # ASP fits above.
     # -------------------------------------------------------------------
-    t_pp_visco = None
-    l_pp_visco = None
-
-    if is_asp:
-        t_asp_zero = time_raw - time_raw[0]
-        if global_pre_dur is not None:
-            pp_mask = t_asp_zero <= global_pre_dur
-        else:
-            pp_mask = np.ones_like(t_asp_zero, dtype=bool)
-
-        if pp_mask.sum() >= 15:
-            t_pp_visco = time_raw[pp_mask]
-            l_pp_visco = length_raw[pp_mask]
-
-    elif is_ep_standard and pf_valid:
-        t_aligned_pp = time_raw - time_raw[pf]
-        pre_mask_pp  = (t_aligned_pp < 0) & (length_raw > 0)
-        if global_pre_dur is not None:
-            pre_mask_pp = pre_mask_pp & (t_aligned_pp >= -global_pre_dur)
-
-        if np.sum(pre_mask_pp) >= 15:
-            t_pp_visco = time_raw[pre_mask_pp]
-            l_pp_visco = length_raw[pre_mask_pp]
+    t_pp_visco, l_pp_visco = prepulse_visco_window(time_raw, length_raw, meta, global_pre_dur)
 
     if t_pp_visco is not None and len(t_pp_visco) >= 15:
         t_pp_zero = t_pp_visco - t_pp_visco[0]

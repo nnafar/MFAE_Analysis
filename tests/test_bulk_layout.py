@@ -124,7 +124,9 @@ def test_every_output_has_a_category(old):
 @pytest.mark.parametrize("name, cat", [
     ("Thesis_ASP_Visco_Parameter_Boxplots.pdf", "mechanics"),
     ("Thesis_MI_Boxplot_EP-pre_100V_1ms_(intact).pdf", "mechanics"),
-    ("Cell_size_and_solidity_by_condition.pdf", "mechanics"),
+    ("Cell_body_area_by_condition.pdf", "mechanics"),
+    ("Cell_size_and_solidity_summary.tex", "mechanics"),
+    ("Viscoelastic_fit_per_cell_before_pulse_WT_100V_1ms.pdf", "mechanics"),
     ("Thesis_Fate_Pie_WT_5ms.pdf", "electroporation"),
     ("Thesis_Uptake_Mean_Trace_BodyProt_WT.pdf", "electroporation"),
     ("Dye_region_onset_t50_WT.pdf", "electroporation"),
