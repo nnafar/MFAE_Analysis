@@ -208,6 +208,7 @@ class DyeUptakeAnalyzer:
             'body_noise': None,
             'f0': {},
             'pulse_frame_idx': None,
+            'start_idx': int(start_idx),     # stack index of the first row of every trace
         }
         
     def _get_masks(self, frame_idx: int, mem_img: np.ndarray) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
@@ -741,6 +742,12 @@ class DyeUptakeAnalyzer:
             val = float(getattr(self, 'f0', {}).get(key, np.nan))
             return [val] * n
 
+        _REG = (('tip', 'Tip'), ('prot', 'Prot'), ('pole', 'Pole'), ('body', 'Body'))
+
+        def _res(key: str) -> list:
+            v = self.results.get(key)
+            return [float(v) if v is not None else np.nan] * n
+
         def _dff(region: str) -> list:
             return list(self.dff(region)) + [np.nan] * max(0, n - len(self.results[f'raw_mean_{region}']))
 
@@ -770,6 +777,12 @@ class DyeUptakeAnalyzer:
             'F0_Prot':         _scalar('prot'),
             'F0_Tip':          _scalar('tip'),
             'F0_Pole':         _scalar('pole'),
+
+            # Onset rule per region (scalar broadcast): the rise above F0 it
+            # had to pass (a.u.) and the frame-to-frame noise it came from;
+            # threshold = max(onset_sigma x noise, onset_min_rise x F0)
+            **{f'Onset_Threshold_{R}': _res(f'{r}_onset_threshold') for r, R in _REG},
+            **{f'Noise_{R}': _res(f'{r}_noise') for r, R in _REG},
 
             # Scale factor (um/px) is broadcast to every row so downstream
             # code can convert mask counts to area without loading the

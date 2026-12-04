@@ -254,11 +254,15 @@ def draw_uptake_kymograph(ax, profiles, t, pipette_x, scale,
         pulse_kw=dict(color='white', linestyle='--', linewidth=1),
         rupture_kw=dict(color=colors['rupture'], linestyle='--', linewidth=2),
         pulse_time=pulse_time, rupture_time=rupture_time, norm=norm)
+    # each onset only across its own side of the entrance (tip: channel side,
+    # body pole: body side), so equal onsets do not hide each other
+    x_channel, x_body = ax.get_xlim()
     if onset_tip is not None:
-        ax.axhline(onset_tip, color=ONSET_COLORS['tip'], linestyle=':', linewidth=1.5, label='Uptake onset (tip)')
+        ax.hlines(onset_tip, 0, x_channel, color=ONSET_COLORS['tip'], linestyle=':', linewidth=1.5,
+                  label='Uptake onset (tip)')
     if onset_pole is not None:
-        ax.axhline(onset_pole, color=ONSET_COLORS['pole'], linestyle=':', linewidth=1.5,
-                   label='Uptake onset (body pole)')
+        ax.hlines(onset_pole, x_body, 0, color=ONSET_COLORS['pole'], linestyle=':', linewidth=1.5,
+                  label='Uptake onset (body pole)')
     return im
 
 
@@ -982,8 +986,11 @@ def plot_aggregate_dye_metrics(all_results: List[Dict[str, Any]], output_dir: Pa
             m_b = np.array(dye_data.get(f'uptake_cell_body{metric_suffix}', []))
             m_t = np.array(dye_data.get(f'uptake_total{metric_suffix}', []))
             
-            # Truncate plotting cleanly if the cell ruptured
+            # Truncate plotting cleanly if the cell ruptured (rupture_idx is a
+            # stack index; the traces start at the cell's entry frame)
             r_idx = res['data'].get('rupture_idx')
+            if r_idx is not None:
+                r_idx = max(0, int(r_idx) - int(dye_data.get('start_idx') or 0))
             if r_idx is not None and r_idx < len(t):
                 t, m_p, m_b, m_t = t[:r_idx], m_p[:r_idx], m_b[:r_idx], m_t[:r_idx]
             
@@ -1017,6 +1024,77 @@ def plot_aggregate_dye_metrics(all_results: List[Dict[str, Any]], output_dir: Pa
     # was creating three variants of essentially the same information.
     _plot_aggregated_3panel("", "Dye Uptake (Absolute)", "Mean Intensity (a.u.)", "_Absolute")
         
+def plot_aggregate_pole_dye_metrics(all_results: List[Dict[str, Any]], output_dir: Path,
+                                    experiment_id: str, params: Dict[str, Any]):
+    """
+    All_traps_dye_uptake_poles.pdf: the dye at the two poles of the cell, the
+    protrusion tip and the body pole, one line per trap, as in
+    All_traps_dye_uptake.pdf: mean intensity minus the region's pre-pulse F0
+    (a.u.), cut at rupture.  Onsets as dots on each trace.
+    """
+    from mfae.quantification.dye_uptake import dff_trace
+    utils.set_paper_style()
+    valid = sorted((r for r in all_results
+                    if r.get('status') in ('success', 'detection_only', 'fit_failed')
+                    and r.get('dye_data') and r['dye_data'].get('raw_mean_tip') is not None
+                    and r['dye_data'].get('f0')),
+                   key=lambda r: r['trap_index'])
+    if not valid:
+        return
+    colors = utils.get_time_colormap(max(len(valid), 1))
+    pulse_time = None
+    dye_params = params.get('dye_uptake_parameters', {})
+    if dye_params.get('has_pulse', True):
+        pulse_idx = valid[0]['data'].get('pulse_idx')
+        t_first = valid[0]['data'].get('time') or []
+        if pulse_idx is not None and 0 <= pulse_idx < len(t_first):
+            pulse_time = t_first[pulse_idx]
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5), sharey=True)
+    plotted = False
+    for i, res in enumerate(valid):
+        dye = res['dye_data']
+        t = np.asarray(dye.get('time_s', []), dtype=float)
+        r_idx = res['data'].get('rupture_idx')
+        start = int(dye.get('start_idx') or 0)
+        cut = len(t) if r_idx is None else max(0, min(len(t), int(r_idx) - start))
+        for ax, region in zip(axes, ('tip', 'pole')):
+            f0 = float(dye['f0'].get(region, np.nan))
+            y = dff_trace(dye, region)[:len(t)] * f0          # = intensity - F0, NaN without mask
+            if not np.any(np.isfinite(y[:cut])):
+                continue
+            ax.plot(t[:cut], y[:cut], color=colors[i], linewidth=1.5, alpha=0.8,
+                    label=f"Trap {res['trap_index'] + 1}")
+            on = dye.get(f'{region}_onset_time_s')
+            if on is not None and on <= (t[cut - 1] if cut else -np.inf):
+                k = int(np.argmin(np.abs(t - on)))
+                ax.plot(t[k], y[k], 'o', color=colors[i], markersize=5, markeredgecolor='k',
+                        markeredgewidth=0.5)
+            plotted = True
+    if plotted:
+        for ax, region in zip(axes, ('tip', 'pole')):
+            if pulse_time is not None:
+                ax.axvline(pulse_time, color=utils.MFA_COLORS['pulse'], linestyle='--',
+                           linewidth=2.5, alpha=0.7, label='Pulse')
+            ax.axhline(0, color='0.6', linewidth=0.8)
+            ax.set_title(f"{ONSET_LABELS[region]} ({'deepest' if region == 'tip' else 'right-most'} "
+                         f"{100 * float(dye_params.get(region + '_fraction', 0.10)):.0f}%)")
+            ax.set_xlabel("Time (s)")
+            ax.grid(True, alpha=0.3)
+        axes[0].set_ylabel("Mean intensity above F0 (a.u.)")
+        handles, labels = axes[0].get_legend_handles_labels()
+        seen = dict(zip(labels, handles))
+        for h, l in zip(*axes[1].get_legend_handles_labels()):
+            seen.setdefault(l, h)
+        axes[1].legend(list(seen.values()), list(seen.keys()), bbox_to_anchor=(1.05, 1),
+                       loc='upper left', ncol=max(1, len(valid) // 15 + 1))
+        fig.suptitle(f"{experiment_id} - Dye uptake at the poles (dots: onset)", y=1.02,
+                     fontsize=16, weight='bold')
+        plt.tight_layout()
+        utils.save_plot_pdf(output_dir / output_layout.EXPERIMENT_FILES['dye_uptake_poles_all'][1])
+    plt.close(fig)
+
+
 def plot_shear_analysis_card(metrics: Dict[str, float], save_path: Path):
     utils.set_paper_style(base_fontsize=12)
     fig, ax = plt.subplots(figsize=(8, 5))

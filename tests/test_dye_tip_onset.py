@@ -136,6 +136,11 @@ def test_tip_onset_comes_before_the_protrusion_onset_when_dye_spreads_from_the_t
     assert not any(c.startswith('Apex') for c in df.columns)
     assert (df['Tip_Mask_Count'] == 3 * 6).all()
     assert np.allclose(df['Tip_dF_F0'], tip, equal_nan=True)
+    for r in ('Tip', 'Prot', 'Pole', 'Body'):
+        assert df[f'Onset_Threshold_{r}'].nunique() == 1
+    # the tip threshold: 5% of F0 (100) beats 3x its small noise
+    assert np.isclose(df['Onset_Threshold_Tip'][0], 0.05 * a.f0['tip'])
+    assert df['Noise_Tip'][0] < 0.5
 
 
 def test_pole_onset_comes_before_the_body_onset_when_dye_enters_at_the_pole(tmp_path):
@@ -179,7 +184,7 @@ def test_pole_kymograph_shows_only_the_poles(tmp_path):
     assert list(shown) == [10, 11, 12, 67, 68, 69]          # tip and pole columns only
     assert np.isnan(pp[:, 13:67]).all()
     assert np.allclose(pp[20, 10:13], 30, atol=2) and np.allclose(pp[20, 67:70], 50, atol=2)
-    assert np.all(pp[:pulse, shown] < 3)                    # before uptake: about 0 above F0
+    assert np.all(pp[:pulse, shown] < 1)                    # before uptake: 0 above F0, no noise offset
 
     a.export_pole_kymograph_csv(1, tmp_path)
     df = pd.read_csv(tmp_path / "Trap_01_dye_pole_kymograph.csv")

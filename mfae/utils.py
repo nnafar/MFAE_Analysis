@@ -1048,15 +1048,17 @@ def calculate_spatial_profile(image: np.ndarray, mask: np.ndarray) -> np.ndarray
 
 def pole_profile(image: np.ndarray, regions) -> np.ndarray:
     """
-    One row of the pole kymograph: for each (mask, F0) in regions, the mean of
-    max(image - F0, 0) per column inside the mask; NaN in columns outside
-    every mask, so only the poles are shown.
+    One row of the pole kymograph: for each (mask, F0) in regions, the
+    column's mean inside the mask minus F0, clipped at 0; NaN in columns
+    outside every mask, so only the poles are shown.  F0 is subtracted from
+    the mean, not from each pixel, so pixel noise does not add a false
+    positive offset (the mean of clipped noise is above 0).
     """
     out = np.full(image.shape[1], np.nan)
     for mask, f0 in regions:
         if mask is None or not np.any(mask):
             continue
-        prof = calculate_spatial_profile(np.maximum(image - float(f0), 0), mask)
+        prof = np.maximum(calculate_spatial_profile(image, mask) - float(f0), 0)
         cols = np.any(mask > 0, axis=0)
         out[cols] = prof[cols]
     return out

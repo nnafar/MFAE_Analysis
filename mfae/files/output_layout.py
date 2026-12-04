@@ -152,6 +152,9 @@ EXPERIMENT_FILES = {
                             "pole vs the whole body, with the onset thresholds and onsets, per trap"),
     'dye_profiles_all':    ('dye', "All_traps_dye_profiles_along_cell.pdf",
                             "dye intensity along the cell, one line per time point"),
+    'dye_uptake_poles_all': ('dye', "All_traps_dye_uptake_poles.pdf",
+                             "mean dye above F0 over time at the protrusion tip and the body pole, "
+                             "one line per trap, onsets as dots"),
     'dye_uptake_all':      ('dye', "All_traps_dye_uptake.pdf",
                             "mean dye intensity over time in protrusion, body and whole cell"),
     'actin_kymo_all':      ('actin', "All_traps_actin_kymographs.pdf",
@@ -381,6 +384,9 @@ COLUMN_NOTES = {
                            "body's pixels, the outer pole opposite the tip"),
         ("Tip/Prot/Pole/Body_dF_F0", "(Intensity - F0) / F0 per region, the signals the uptake "
                                      "onsets are found on; NaN without a mask"),
+        ("Onset_Threshold_*, Noise_*", "per region: the rise above F0 (a.u.) the onset had to pass, "
+                                       "max(onset_sigma x Noise, onset_min_rise x F0), and the "
+                                       "frame-to-frame noise before the pulse"),
         ("*_Mask_Count", "mask size in pixels"),
         ("F0_*", "baseline: mean over the frames just before the pulse (inside the cell's frames)"),
     ],

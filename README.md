@@ -433,12 +433,20 @@ kymographs mark the onsets at the two poles (tip dotted amber, body pole dotted 
 mask movie outlines the tip and the body pole in yellow and lists the regions past their onset in
 the top-right corner.
 
+`All_traps_dye_uptake_poles.pdf` is the pole version of `All_traps_dye_uptake.pdf`: the mean dye
+above F0 at the tip and at the body pole over time, one line per trap, cut at rupture, with each
+onset as a dot. `dye_uptake.csv` also gives, per region, the onset threshold it had to pass
+(`Onset_Threshold_*`, a.u. above F0) and the noise it came from (`Noise_*`), so you can see whether
+3x the noise or 5% of F0 decided the onset.
+
 The **pole kymograph** (`All_traps_dye_pole_kymographs.pdf`, and `Trap_XX_dye_pole_kymograph.pdf`
 with the single-trap figures) shows only the tip and the body pole: the same position and time
 axes as the dye kymograph, but each column inside a pole holds that pole's dye above its own F0,
-and every other column is grey. The two bands follow the poles as the cell moves, so dye entering
+and every other column is grey (F0 is subtracted from each column's mean, so pixel noise adds no
+offset). The two bands follow the poles as the cell moves, so dye entering
 at either end is not hidden by the rest of the cell. It uses the colours of the all-traps dye
-kymographs and marks the tip and body-pole onsets. The values are in
+kymographs and marks the tip onset across the channel side and the body-pole onset across the body
+side. The values are in
 `Trap_XX_dye_pole_kymograph.csv` (`Time_s, Position_um, Region, Intensity`, only pole columns).
 
 The **dye kymographs** use colour categories instead of a continuous scale: each step is twice the

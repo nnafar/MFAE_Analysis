@@ -1418,6 +1418,11 @@ class MFAAnalysis:
                 self.experiment_id,
                 self.params
             )
+            try:
+                figures.plot_aggregate_pole_dye_metrics(
+                    all_results, self.subdirs['dye'], self.experiment_id, self.params)
+            except Exception:
+                logger.warning("Pole dye uptake figure failed.", exc_info=True)
 
         # README.txt: what every folder and file in this result holds
         try:

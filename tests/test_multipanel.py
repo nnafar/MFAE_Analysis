@@ -335,3 +335,19 @@ def test_trap_image_export_is_off_by_default_and_follows_the_trap_list(tmp_path)
     assert (meta['trap_number'], meta['pip'], meta['thr_prot'], meta['thr_body'], meta['smooth']) == (1, 140, 110, 120, 2.0)
     assert meta['roi_coords'] == [5, 45, 10, 190] and 'image_processing' in meta
     assert run(tmp_path / 'all', True, []).exists()                     # [] = every trap
+
+
+def test_pole_uptake_figure(tmp_path):
+    from mfae.plotting import figures
+    results = [_fake_trap(i) for i in (0, 1, 2)]
+    for r in results:
+        r['data'] = {'time': [i * DT for i in range(N_FRAMES)], 'pulse_idx': 10,
+                     'rupture_idx': 30 if r['trap_index'] == 1 else None}
+        r['dye_data']['start_idx'] = 4
+    figures.plot_aggregate_pole_dye_metrics(results, tmp_path, 'EXP', PARAMS)
+    assert (tmp_path / 'All_traps_dye_uptake_poles.pdf').stat().st_size > 0
+    # nothing to plot: no file, no error
+    figures.plot_aggregate_pole_dye_metrics([{'trap_index': 0, 'status': 'error'}],
+                                            tmp_path / 'none', 'EXP', PARAMS)
+    assert not (tmp_path / 'none').exists()
+
