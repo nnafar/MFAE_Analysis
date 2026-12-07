@@ -626,6 +626,8 @@ Add `--traps 3,6` to review only some traps. Without `--only`, every analysed ex
 - `--traps` needs exactly one experiment, so always pair it with `--only`. It keeps the trap box;
   to change a box or add a trap, use `--fresh`.
 - `--traps` and `--thresholds` re-analyse by themselves; no `--redo` needed.
+- After re-analysing experiments, run the bulk analysis again to update the pooled figures; to
+  redo only some of them, see [Rerunning some parts](#rerunning-some-parts).
 
 ### The saved setup (session_cache.json)
 
@@ -696,28 +698,7 @@ Spyder (IPython console):
 | Statistics and figures per setup, aspiration experiments as controls | Terminal: `python run_bulk_analysis.py`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --wdir` |
 | Same, without shared aspiration controls | Terminal: `python run_bulk_analysis.py --controls none`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--controls none" --wdir` |
 | Results stored somewhere other than `Output/` | Terminal: `python run_bulk_analysis.py --output-root D:/MFAE_Output`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--output-root D:/MFAE_Output" --wdir` |
-| Only some parts, e.g. uptake and actin | Terminal: `python run_bulk_analysis.py --parts uptake actin`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--parts uptake actin" --wdir` |
-
-**Only some parts.** `--parts` makes only the figures you name; without it, everything is made.
-Name one or more parts, separated by spaces or commas; upper / lower case and hyphens don't matter
-(`pre-pulse` = `prepulse`):
-
-| Part | Makes |
-|---|---|
-| `aspiration` | aspiration-only mechanics: viscoelastic fits per cell and their SuperPlots, protrusion length, trap-position and cell-size controls |
-| `prepulse` | mechanics before the pulse: viscoelastic fits per cell, SuperPlots, protrusion length by fate |
-| `wholetrace` | mechanics over the whole recording: model-free fits (linear, power law), protrusion length by fate and around the pulse |
-| `fate` | fate (intact / ruptured) per pulse and per trap |
-| `uptake` | dye uptake: mean traces, fits and kinetics tables, uptake vs mechanics, dye timing per region |
-| `actin` | actin: baseline, over time, around the pulse, before vs after, actin vs mechanics |
-| `shape` | cell size and solidity |
-
-Loading the experiments and fitting every cell still run in full, so `0_Tables/`
-(mechanics_results_all_traps.csv, attrition, Figure_Data) is complete, and a figure that relates
-two parts (e.g. uptake vs pre-pulse stiffness) has the fits it needs. Figures that relate two
-parts belong to the second one: uptake vs mechanics is `uptake`, actin vs mechanics is `actin`.
-A partial run goes to its own folder, `<YYMMDD>_<parts>` (e.g. `261207_uptake_actin`), so it never
-replaces the full run of the day; running the same parts again that day replaces that folder.
+| Only some parts, e.g. uptake and actin ([details](#rerunning-some-parts)) | Terminal: `python run_bulk_analysis.py --parts uptake actin`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--parts uptake actin" --wdir` |
 
 It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
 voltage, duration from the experiment names; upper / lower case ignored, any treatment: see
@@ -789,6 +770,51 @@ keyword, otherwise to `4_Combined/`). A `_staging/` folder left in a run means i
 The treatment and pulse folders are made for the conditions in your data; folders a run writes
 nothing to are removed. Figures can be redrawn from `0_Tables/Figure_Data/` without rerunning
 (`mfae.bulk.figure_data.load_all(...)`).
+
+### Rerunning some parts
+
+To redo only some figures of a bulk analysis (e.g. after re-analysing an experiment, or to get
+the uptake figures again), rerun the bulk analysis with `--parts`:
+
+Terminal:
+
+```bash
+python run_bulk_analysis.py --parts uptake actin
+```
+
+Spyder:
+
+```
+%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--parts uptake actin" --wdir
+```
+
+Name one or more parts, separated by spaces or commas; upper / lower case and hyphens don't matter
+(`pre-pulse` = `prepulse`). Without `--parts`, everything is made.
+
+| Part | Makes |
+|---|---|
+| `aspiration` | aspiration-only mechanics: viscoelastic fits per cell and their SuperPlots, protrusion length, trap-position and cell-size controls |
+| `prepulse` | mechanics before the pulse: viscoelastic fits per cell, SuperPlots, protrusion length by fate |
+| `wholetrace` | mechanics over the whole recording: model-free fits (linear, power law), protrusion length by fate and around the pulse |
+| `fate` | fate (intact / ruptured) per pulse and per trap |
+| `uptake` | dye uptake: mean traces, fits and kinetics tables, uptake vs mechanics, dye timing per region |
+| `actin` | actin: baseline, over time, around the pulse, before vs after, actin vs mechanics |
+| `shape` | cell size and solidity |
+
+Figures that relate two parts belong to the second one: uptake vs mechanics is `uptake`, actin vs
+mechanics is `actin`.
+
+- **A rerun starts from the experiment results in `Output/`, not from the earlier bulk run.** It
+  loads every experiment and fits every cell again, then draws only the parts you named. So it
+  includes experiments added or re-analysed since, and the latest figure style, but it takes about
+  as long as a full run minus the figures skipped. `0_Tables/` (mechanics_results_all_traps.csv,
+  attrition, Figure_Data) is always complete, and a figure that relates two parts has the fits it
+  needs.
+- **It goes to its own folder,** `<YYMMDD>_<parts>` (e.g. `261207_uptake_actin`), next to the full
+  run, which it never replaces. Running the same parts again that day replaces that folder.
+- It combines with the other options, e.g. `--parts prepulse --controls none`.
+- To change a figure without rerunning at all, redraw it from the earlier run's
+  `0_Tables/Figure_Data/` (`mfae.bulk.figure_data.load_all(...)`).
 
 ### Figure style
 
