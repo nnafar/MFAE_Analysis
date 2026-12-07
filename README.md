@@ -699,13 +699,13 @@ Spyder (IPython console):
 
 It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
 voltage, duration from the experiment names; upper / lower case ignored, any treatment: see
-[Naming experiments](#7-naming-experiments)) and writes one folder per run, named by date and time, with a `README.txt` that lists every file and
+[Naming experiments](#7-naming-experiments)) and writes one folder per run, named by today's date (`261207`; a second run that day is `261207_2`), with a `README.txt` that lists every file and
 what it shows.
 
 - **All bulk results are in `Output/Bulk_Analysis_results/`, one folder per setup.** Every folder
   in `Output/` that holds experiment results (e.g. `Symmetric_Efield/`, `Asymmetric_Efield/`) is
   one setup, analysed on its own and never pooled with another. Its results go to
-  `Output/Bulk_Analysis_results/<setup>/<date_time>/`. Experiments directly in `Output/` (no setup
+  `Output/Bulk_Analysis_results/<setup>/<YYMMDD>/`. Experiments directly in `Output/` (no setup
   folder) go to `Bulk_Analysis_results/All_experiments/`.
 - **Aspiration-only controls are shared.** The aspiration-only (0 V) experiments in
   `Output/Aspiration/` are added as the control group to every setup's analysis, so each setup's
@@ -716,10 +716,10 @@ what it shows.
 
 ```
 Output/Bulk_Analysis_results/
-├── Asymmetric_Efield/<YYMMDD_HHMM>/   one run (the layout below)
-└── Symmetric_Efield/<YYMMDD_HHMM>/
+├── Asymmetric_Efield/<YYMMDD>/   one run (the layout below)
+└── Symmetric_Efield/<YYMMDD>/
 
-<setup>/<YYMMDD_HHMM>/
+<setup>/<YYMMDD>/
 ├── README.txt
 ├── 0_Tables/              mechanics_results_all_traps.csv (one row per trap: fate, every fitted
 │                          parameter and fit-quality flag), attrition_per_experiment.csv (cells

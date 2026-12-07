@@ -7,7 +7,7 @@ statistics and figures.
 
 Each setup folder in Output/ (e.g. Symmetric_Efield/, Asymmetric_Efield/) is
 analysed on its own and never pooled with another: results go to
-Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/ with a README.txt
+Output/Bulk_Analysis_results/<setup>/<YYMMDD>/ with a README.txt
 (layout and file names in mfae/bulk/layout.py):
     0_Tables/                 one row per trap, attrition, Figure_Data/
     1_Mechanics/              viscoelastic fits, max protrusion length, cell size and solidity
@@ -46,7 +46,7 @@ from mfae.bulk import layout as bl
 from mfae.paths import DEFAULT_OUTPUT_ROOT
 
 DEFAULT_CONTROLS = "Aspiration"   # shared aspiration-only control folder, used when it exists
-RESULTS_FOLDER = "Bulk_Analysis_results"   # Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/
+RESULTS_FOLDER = "Bulk_Analysis_results"   # Output/Bulk_Analysis_results/<setup>/<YYMMDD>/
 ALL_EXPERIMENTS = "All_experiments"        # setup name for experiments directly in Output/
 
 logger = logging.getLogger(__name__)
@@ -109,7 +109,7 @@ def _parse_args(argv=None):
         help="Folder with the per-experiment results from run_experiment.py "
              f"(default: %(default)s). Each setup folder in it (e.g. Symmetric_Efield/, made by "
              "batch runs) is analysed on its own, into <output-root>/Bulk_Analysis_results/<setup>/"
-             "<YYMMDD_HHMM>/; experiments directly in it go to Bulk_Analysis_results/All_experiments/.",
+             "<YYMMDD>/; experiments directly in it go to Bulk_Analysis_results/All_experiments/.",
     )
     parser.add_argument(
         "--controls", default=None, metavar="FOLDER",
@@ -188,7 +188,7 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
     """
     Bulk analysis of one setup: the experiments directly in `output_root_dir`,
     plus the aspiration-only experiments in `control_dirs` (shared controls).
-    Results: <results_root>/<setup name>/<YYMMDD_HHMM>/ (results_root defaults
+    Results: <results_root>/<setup name>/<YYMMDD>/ (results_root defaults
     to Bulk_Analysis_results/ next to the setup folder).
     """
     output_root_dir = Path(output_root_dir)
@@ -197,12 +197,11 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
     results_root = Path(results_root)
     # experiments directly in Output/ (no setup folder) get a name of their own
     setup = ALL_EXPERIMENTS if output_root_dir.resolve() == results_root.parent.resolve() else output_root_dir.name
-    # One folder per run, named by date and time, so runs never overwrite
-    # each other. The folders are made once the conditions present are known
-    # (see mfae/bulk/layout.py and the README.txt written at the end).
-    run_stamp   = datetime.now().strftime("%y%m%d_%H%M")
-    results_dir = results_root / setup / run_stamp
-    results_dir.mkdir(parents=True, exist_ok=True)
+    # One folder per run, named by today's date (YYMMDD); a second run on
+    # the same day gets YYMMDD_2, then _3, ..., so runs never overwrite each
+    # other. The folders inside are made once the conditions present are
+    # known (see mfae/bulk/layout.py and the README.txt written at the end).
+    results_dir = new_run_dir(results_root / setup)
     # Working caches (pickled trap data); removed when the run ends.
     cache_root  = results_dir / "_cache"
     try:
@@ -230,6 +229,25 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
                 logger.error(f"README failed: {e}")
         logger.info(f"Results: {results_dir}  (see README.txt)")
     return results_dir
+
+
+def new_run_dir(setup_dir: Path, today: Optional[datetime] = None) -> Path:
+    """
+    Make and return the folder of a new run in `setup_dir`: today's date
+    as YYMMDD (e.g. 261207), or YYMMDD_2, YYMMDD_3, ... when a run of
+    today already exists.
+    """
+    stamp = (today or datetime.now()).strftime("%y%m%d")
+    setup_dir = Path(setup_dir)
+    setup_dir.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        candidate = setup_dir / (stamp if n == 1 else f"{stamp}_{n}")
+        try:
+            candidate.mkdir()
+            return candidate
+        except FileExistsError:
+            n += 1
 
 
 def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,

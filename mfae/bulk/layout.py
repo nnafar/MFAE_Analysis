@@ -2,7 +2,7 @@
 """
 Folder layout of one bulk-analysis run (mfae/bulk/run.py).
 
-Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/   (setup e.g. Asymmetric_Efield)
+Output/Bulk_Analysis_results/<setup>/<YYMMDD>/   (setup e.g. Asymmetric_Efield)
     README.txt                    what every folder and file holds
     0_Tables/                     the numbers: one row per trap, attrition, Figure_Data/
     1_Mechanics/                  viscoelastic fits, max protrusion length, cell size and solidity

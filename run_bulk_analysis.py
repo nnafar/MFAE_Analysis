@@ -10,7 +10,7 @@ Run run_experiment.py on each experiment first, then:
 From Spyder:
     %runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --wdir
 
-Results go to Output/Bulk_Analysis_results/<YYMMDD_HHMM>/ (README.txt there
+Results go to Output/Bulk_Analysis_results/<YYMMDD>/ (README.txt there
 explains every file). The code is in mfae/bulk/; this script only starts it.
 """
 

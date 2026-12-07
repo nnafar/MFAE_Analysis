@@ -406,3 +406,12 @@ def test_setup_folders_are_recognised_by_keyword(tmp_path):
     # A listed condition folder inside a differently named setup folder
     cond = tmp_path / "asymmetric efield" / "5ms_100V"
     assert batch.experiment_setup(cond / f"{PULSED}.czi", cond) == "Asymmetric_Efield"
+
+
+def test_bulk_run_folder_is_todays_date(tmp_path):
+    from datetime import datetime
+    from mfae.bulk.run import new_run_dir
+    day = datetime(2026, 12, 7, 9, 48)
+    assert new_run_dir(tmp_path, day).name == "261207"
+    assert new_run_dir(tmp_path, day).name == "261207_2"
+    assert new_run_dir(tmp_path, day).name == "261207_3"
