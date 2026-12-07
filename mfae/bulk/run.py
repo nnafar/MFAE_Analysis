@@ -96,6 +96,22 @@ class DiskBackedDict:
     def keys(self):
         return self.keys_map.keys()
 
+    def values(self):
+        for _k, v in self.items():
+            yield v
+
+    def get(self, k, default=None):
+        return self[k] if k in self.keys_map else default
+
+    def __contains__(self, k):
+        return k in self.keys_map
+
+    def __iter__(self):
+        return iter(self.keys_map)
+
+    def __len__(self):
+        return len(self.keys_map)
+
     def __getitem__(self, k):
         with open(self.keys_map[k], 'rb') as f:
             return pickle.load(f)

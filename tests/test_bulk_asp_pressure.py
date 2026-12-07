@@ -83,3 +83,17 @@ def test_uptake_groups_controls_by_pressure():
     order = list(uptake.CONDITION_ORDER)
     assert order[:2] == ['ASP_1100Pa', 'ASP_1900Pa']
     assert uptake.CONDITION_LABEL['ASP_1900Pa'] == 'ASP, 1900 Pa'
+
+
+def test_disk_backed_dict_works_like_a_dict(tmp_path):
+    from mfae.bulk.run import DiskBackedDict
+    d = DiskBackedDict(tmp_path / 'cache')
+    d.update({('A', 1): [1, 2], ('B', 2): [3]})
+    assert sorted(map(len, d.values())) == [1, 2]
+    assert len(d) == 2 and ('A', 1) in d and d.get(('C', 3)) is None
+    assert sorted(d) == [('A', 1), ('B', 2)]
+
+
+def test_flag_mask_treats_missing_as_false():
+    s = pd.Series([True, None, False, 'True', float('nan')], dtype=object)
+    assert utils.flag_mask(s).tolist() == [True, False, False, True, False]

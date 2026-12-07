@@ -1052,13 +1052,13 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
     body_area_arr = pd_data.get('Body_Area_um2', np.array([]))
     if len(body_area_arr) > 0:
         window = body_area_arr[area_start:area_end]
-        if len(window) > 0:
+        if np.isfinite(np.asarray(window, dtype=float)).any():
             row['Cell_Body_Area_um2'] = float(np.nanmedian(window))
 
     prot_area_arr = pd_data.get('Protrusion_Area_um2', np.array([]))
     if len(prot_area_arr) > 0:
         window = prot_area_arr[area_start:area_end]
-        if len(window) > 0:
+        if np.isfinite(np.asarray(window, dtype=float)).any():
             row['Cell_Prot_Area_um2'] = float(np.nanmedian(window))
 
     # Body solidity (area / convex hull area) over the same window as the areas.

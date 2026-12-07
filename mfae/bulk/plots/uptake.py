@@ -494,7 +494,7 @@ def select_uptake_cohort(df: pd.DataFrame,
     # --- Gate 2: per-region R2 flag -----------------------------------
     # fillna(False) makes a missing flag equivalent to a failed one, so
     # a cell with no fit can never slip through.
-    gate = candidates[f'{prefix}_R2_Flag'].fillna(False).astype(bool)
+    gate = utils.flag_mask(candidates[f'{prefix}_R2_Flag'])
     gate_pass = candidates.loc[gate]
 
     # --- Gate 3: runaway exclusion ------------------------------------
@@ -1033,10 +1033,10 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
     )
     filter_labels = ['EP', '|'.join(fate_states)]
     if require_mi_flag:
-        mask = mask & mechanics_df['MI_Whole_R2_Flag'].fillna(False).astype(bool)
+        mask = mask & utils.flag_mask(mechanics_df['MI_Whole_R2_Flag'])
         filter_labels.append('MI_Whole_R2_Flag')
     if require_prepulse_flag:
-        mask = mask & mechanics_df['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)
+        mask = mask & utils.flag_mask(mechanics_df['PrePulse_Visco_R2_Flag'])
         filter_labels.append('PrePulse_Visco_R2_Flag')
     ok = mechanics_df.loc[mask]
     filter_desc = ' + '.join(filter_labels)
@@ -1056,7 +1056,7 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
         sub = ok
         if require_uptake_flag:
             flag_col = f'{REGION_PREFIX[canonical]}_R2_Flag'
-            sub = sub[sub[flag_col].fillna(False).astype(bool)]
+            sub = sub[utils.flag_mask(sub[flag_col])]
         if runaway_rule != 'none':
             sub = apply_runaway_gate(sub, canonical, rule=runaway_rule)
         accepted_by_region[region_key] = set(
@@ -1361,7 +1361,7 @@ def plot_thesis_mean_uptake_by_fit_subset(grouped_data: Dict,
         for region_key, canonical in (('Body', 'Body'),
                                       ('Prot', 'Protrusion')):
             flag_col = f'{REGION_PREFIX[canonical]}_R2_Flag'
-            passed = arm[flag_col].fillna(False).astype(bool)
+            passed = utils.flag_mask(arm[flag_col])
 
             gate_pass = arm[passed]
             r2_failed = arm[~passed]
@@ -1598,10 +1598,10 @@ def plot_thesis_uptake_amplitude_per_trap(mechanics_df: pd.DataFrame,
     # ---- Additional cohort gates -------------------------------------
     filter_labels = [f'{treatment}']
     if require_mi_flag:
-        df = df[df['MI_Whole_R2_Flag'].fillna(False).astype(bool)]
+        df = df[utils.flag_mask(df['MI_Whole_R2_Flag'])]
         filter_labels.append('MI_Whole_R2_Flag')
     if require_prepulse_flag:
-        df = df[df['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)]
+        df = df[utils.flag_mask(df['PrePulse_Visco_R2_Flag'])]
         filter_labels.append('PrePulse_Visco_R2_Flag')
     filter_desc = ' + '.join(filter_labels)
     if df.empty:
@@ -1629,7 +1629,7 @@ def plot_thesis_uptake_amplitude_per_trap(mechanics_df: pd.DataFrame,
 
     for ax, region in zip(axes, ('Body', 'Prot')):
         a_col, flag_col, ylab = region_spec[region]
-        keep = df[flag_col].fillna(False).astype(bool) & df[a_col].notna()
+        keep = utils.flag_mask(df[flag_col]) & df[a_col].notna()
         sub = df[keep].copy()
                 # Analysis cohort: the per-region R2 flag alone is not
                 # enough, because runaway fits pass it comfortably.  Apply
@@ -1752,7 +1752,7 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
                        f"fate_states={fate_states}.")
         return
 
-    df = df[df['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)].copy()
+    df = df[utils.flag_mask(df['PrePulse_Visco_R2_Flag'])].copy()
     if df.empty:
         logger.warning("Pre-pulse correlations skipped: no cells pass "
                        "PrePulse_Visco_R2_Flag.")
@@ -1809,7 +1809,7 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
             if cohort == 'EP_only':
                 sub = sub[sub['Condition_Type'] == 'EP']
             if yflag is not None:
-                sub = sub[sub[yflag].fillna(False).astype(bool)]
+                sub = sub[utils.flag_mask(sub[yflag])]
                 if runaway_rule != 'none' and yflag in _FLAG_TO_REGION:
                     sub = apply_runaway_gate(
                         sub, _FLAG_TO_REGION[yflag], rule=runaway_rule)
@@ -1967,7 +1967,7 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
                        f"fate_states={fate_states}.")
         return
 
-    df = df[df['MI_Whole_R2_Flag'].fillna(False).astype(bool)].copy()
+    df = df[utils.flag_mask(df['MI_Whole_R2_Flag'])].copy()
     if df.empty:
         logger.warning("MI-whole correlations skipped: no cells pass "
                        "MI_Whole_R2_Flag.")
@@ -2026,7 +2026,7 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
             if cohort == 'EP_only':
                 sub = sub[sub['Condition_Type'] == 'EP']
             if yflag is not None:
-                sub = sub[sub[yflag].fillna(False).astype(bool)]
+                sub = sub[utils.flag_mask(sub[yflag])]
                 if runaway_rule != 'none' and yflag in _FLAG_TO_REGION:
                     sub = apply_runaway_gate(
                         sub, _FLAG_TO_REGION[yflag], rule=runaway_rule)
@@ -2229,7 +2229,7 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
         a_col, flag_col, xlab = region_spec[region]
         keep = df[a_col].notna() & df[prot_len_col].notna()
         if flag_col is not None:
-            keep = keep & df[flag_col].fillna(False).astype(bool)
+            keep = keep & utils.flag_mask(df[flag_col])
         sub = df[keep].copy()
 
         if uptake_metric == 'A' and runaway_rule != 'none':
@@ -2415,10 +2415,10 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
     )
     filter_labels = ['EP', '|'.join(fate_states)]
     if require_mi_flag:
-        mask = mask & mechanics_df['MI_Whole_R2_Flag'].fillna(False).astype(bool)
+        mask = mask & utils.flag_mask(mechanics_df['MI_Whole_R2_Flag'])
         filter_labels.append('MI_Whole_R2_Flag')
     if require_prepulse_flag:
-        mask = mask & mechanics_df['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)
+        mask = mask & utils.flag_mask(mechanics_df['PrePulse_Visco_R2_Flag'])
         filter_labels.append('PrePulse_Visco_R2_Flag')
 
     ok = mechanics_df.loc[mask]
@@ -2600,7 +2600,7 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
                                 linestyle=ls)
 
                 # Per-region annotation line.
-                mark = '✓' if flag else '✗'
+                mark = 'pass' if flag else 'fail'   # Arial has no tick/cross glyphs
                 if model is None:
                     ann_lines.append(f"{region_name}: fit failed")
                 else:
@@ -3155,7 +3155,7 @@ def build_uptake_correlation_sweep_table(
     for region in ('Body', 'Protrusion'):
         for arm in PULSE_ORDER:
             sub = _uptake_cohort(region, arm=arm)
-            sub = sub[sub['MI_Whole_R2_Flag'].fillna(False).astype(bool)]
+            sub = sub[utils.flag_mask(sub['MI_Whole_R2_Flag'])]
             rows.append(_spearman_row(
                 'Whole-trace slope m', 'MI_Whole_Linear_Slope',
                 y_cols[region], region, arm, sub))
@@ -3175,7 +3175,7 @@ def build_uptake_correlation_sweep_table(
 
     for arm in arms_present:
         body = _uptake_cohort('Body', arm=arm)
-        body = body[body['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)]
+        body = body[utils.flag_mask(body['PrePulse_Visco_R2_Flag'])]
         for pcol, plabel in (('PrePulse_E_Pa', 'Pre-pulse E'),
                              ('PrePulse_E1_Pa', 'Pre-pulse E1'),
                              ('PrePulse_eta1_Pa_s', 'Pre-pulse eta1'),
@@ -3208,7 +3208,7 @@ def build_uptake_correlation_sweep_table(
 
                 sub_slope = _uptake_cohort(region, arm=arm)
                 sub_slope = sub_slope[
-                    sub_slope['MI_Whole_R2_Flag'].fillna(False).astype(bool)]
+                    utils.flag_mask(sub_slope['MI_Whole_R2_Flag'])]
                 # Slope vs. volume at reference time: should be strongly
                 # positive near-definitionally (more creep -> more
                 # volume by the time we read it), confirming the two

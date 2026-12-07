@@ -98,7 +98,7 @@ def cell_table(attrition_df: pd.DataFrame, mechanics_df: pd.DataFrame,
         model = np.where(asp, m.get('Best_Model'), m.get('PrePulse_Best_Model'))
         flag = np.where(asp, m.get('Visco_R2_Flag'), m.get('PrePulse_Visco_R2_Flag'))
         fitted = pd.notna(pd.Series(model, index=m.index))
-        passed = pd.Series(flag, index=m.index).fillna(False).astype(bool)
+        passed = utils.flag_mask(pd.Series(flag, index=m.index))
         m['Fit'] = np.where(~fitted, 'none', np.where(passed, 'pass', 'fail'))
         rupt = m['Fate_Status'].astype(str).str.lower().str.startswith('rupt')
         m['Outcome'] = np.where(rupt, 'ruptured', 'intact')

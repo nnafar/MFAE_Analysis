@@ -1834,7 +1834,7 @@ def plot_thesis_mechanics_vs_uptake_mi(mechanics_df: pd.DataFrame, output_dir: P
                             ('Protrusion', prot_uptake)):
         _flag = f'{REGION_PREFIX[_region]}_R2_Flag'
         if _flag in df.columns:
-            df.loc[~df[_flag].fillna(False).astype(bool), _a_col] = np.nan
+            df.loc[~utils.flag_mask(df[_flag]), _a_col] = np.nan
         _kept = apply_runaway_gate(df, _region, rule=DEFAULT_RUNAWAY_RULE)
         df.loc[~df.index.isin(_kept.index), _a_col] = np.nan
 
@@ -1989,7 +1989,7 @@ def plot_thesis_spatial_mechanics_uptake(mechanics_df: pd.DataFrame, output_dir:
     # fitted through amplitudes of order 1e4 that carry no information.
     _flag = f'{REGION_PREFIX["Protrusion"]}_R2_Flag'
     if _flag in df.columns:
-        df = df[df[_flag].fillna(False).astype(bool)]
+        df = df[utils.flag_mask(df[_flag])]
     df = apply_runaway_gate(df, 'Protrusion', rule=DEFAULT_RUNAWAY_RULE)
     u_label = 'Log10 Protrusion Uptake\nPlateau (ADU/µm³)'
                    
@@ -3960,7 +3960,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
         keys = [utils.condition_key(v, d, pr) for v, d, pr in
                 zip(m['Voltage_V'], m['Duration_label'],
                     m['Pressure_Pa'] if 'Pressure_Pa' in m.columns else [None] * len(m))]
-        m = m[[k == ck for k in keys]]
+        m = m[np.array([k == ck for k in keys], dtype=bool)]
         return set(zip(m['Experiment_Folder'], m['Trap_ID']))
 
     # cohort tuples: (key, pairs, pulse_colour, fate, label, protocol):
@@ -4828,7 +4828,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
                 matrix[i, :] = f(common_t)
             n_t = np.sum(np.isfinite(matrix), axis=0)
             min_n = max(1, int(np.ceil(min_frac_contributing * n_start)))
-            mask = np.isfinite(np.nanmean(matrix, axis=0)) & (n_t >= min_n)
+            mask = (n_t > 0) & (n_t >= min_n)   # the mean is finite where any trace counts
             t_plot = common_t[mask]
 
             c_idx = list(conditions).index(cond_key)

@@ -562,6 +562,12 @@ def control_key(condition: Any = None, pressure: Any = None) -> str:
     return asp_key(p)
 
 
+def flag_mask(values) -> "pd.Series":
+    """True where a yes/no flag column is True (missing, False or anything else -> False)."""
+    s = values if isinstance(values, pd.Series) else pd.Series(values)
+    return s.map(lambda v: str(v).strip().lower() in ('true', '1', '1.0')).astype(bool)
+
+
 def asp_label(key: Any = 'ASP') -> str:
     """'No pulse', or 'No pulse, 1900 Pa'."""
     p = asp_pressure(key)
