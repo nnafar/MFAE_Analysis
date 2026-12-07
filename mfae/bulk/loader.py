@@ -25,7 +25,7 @@ import numpy as np
 from copy import copy
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # The folder naming rule and the results layout are shared with the
 # per-experiment analysis, so the two can never disagree.
@@ -162,6 +162,13 @@ class ExperimentMetadata:
     condition_type: str
     full_path: Path
     fstar: Optional[float] = None
+    # The treatment as named, before the cell type is put in front of it
+    # (see unify_names); equal to `treatment` when only one cell type is loaded.
+    treatment_name: str = ""
+
+    def __post_init__(self):
+        if not self.treatment_name:
+            self.treatment_name = self.treatment
 
 
 @dataclass
@@ -216,6 +223,61 @@ class ExperimentAttrition:
         for bucket in ATTRITION_BUCKET_ORDER:
             row[bucket] = self.bucket_counts.get(bucket, 0)
         return row
+
+
+def condition_prefix(cell_type: Any, treatment: Any) -> str:
+    """
+    '<cell type>_<treatment>' for condition labels, without repeating the cell
+    type when the treatment label already starts with it ('HeLa', 'HeLa WT'
+    -> 'HeLa_WT').
+    """
+    cell, treat = str(cell_type), str(treatment)
+    if treat.startswith(cell + ' '):
+        treat = treat[len(cell) + 1:]
+    return f"{cell}_{treat}"
+
+
+
+_condition_prefix = condition_prefix
+
+NAME_FIELDS = ('cell_type', 'treatment', 'chip', 'experiment_number')
+
+
+def unify_names(metas: List[ExperimentMetadata]) -> None:
+    """
+    Make the name fields of the loaded experiments consistent, in place:
+
+    * Values that differ only in upper / lower case are the same (WT = wt,
+      Chip1 = CHIP1, LifeAct = lifeact): each takes the spelling used by most
+      experiments (ties: the first in alphabetical order), so they are grouped,
+      coloured and labelled together.
+    * When more than one cell type is loaded, the cell type is put in front of
+      the treatment ("HeLa WT", "MDAMB231 WT"), so every figure and table that
+      groups by treatment keeps the cell types apart. `treatment_name` keeps
+      the treatment alone.
+    """
+    for attr in NAME_FIELDS:
+        spellings: Dict[str, Dict[str, int]] = {}
+        for m in metas:
+            v = getattr(m, attr)
+            spellings.setdefault(v.lower(), {}).setdefault(v, 0)
+            spellings[v.lower()][v] += 1
+        chosen = {low: sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+                  for low, c in spellings.items()}
+        for low, c in spellings.items():
+            if len(c) > 1:
+                logger.info(f"Name field {attr}: {', '.join(sorted(c))} are taken as one: "
+                            f"'{chosen[low]}'")
+        for m in metas:
+            setattr(m, attr, chosen[getattr(m, attr).lower()])
+    for m in metas:
+        m.treatment_name = m.treatment
+    cell_types = sorted({m.cell_type for m in metas})
+    if len(cell_types) > 1:
+        logger.info(f"Several cell types ({', '.join(cell_types)}): groups are labelled "
+                    f"'<cell type> <treatment>' in the figures.")
+        for m in metas:
+            m.treatment = f"{m.cell_type} {m.treatment_name}"
 
 
 class BulkDataLoader:
@@ -277,6 +339,7 @@ class BulkDataLoader:
     def iter_groups(self):
         logger.info(f"Scanning root directory: {self.root_dir}")
         grouped_metadata = {}
+        found: List[ExperimentMetadata] = []
 
         entries = [(e, False) for e in sorted(self.root_dir.iterdir())]
         for d in self.control_dirs:
@@ -289,16 +352,18 @@ class BulkDataLoader:
                     logger.warning(f"   Ignored in the control folder (not aspiration-only): {entry.name}")
                     continue
                 if metadata:
-                    group_key = (
-                        metadata.cell_type,
-                        metadata.treatment,
-                        metadata.pressure,
-                        metadata.voltage,
-                        metadata.duration,
-                    )
-                    if group_key not in grouped_metadata:
-                        grouped_metadata[group_key] = []
-                    grouped_metadata[group_key].append(metadata)
+                    found.append(metadata)
+
+        unify_names(found)
+        for metadata in found:
+            group_key = (
+                metadata.cell_type,
+                metadata.treatment,
+                metadata.pressure,
+                metadata.voltage,
+                metadata.duration,
+            )
+            grouped_metadata.setdefault(group_key, []).append(metadata)
 
         for group_key, meta_list in grouped_metadata.items():
             traps = []
@@ -858,7 +923,7 @@ def extract_all_scalars(grouped_data: Dict[Tuple[str, str, int, int, float], Lis
     for (cell_type, treatment, press, volt, dur), traps in grouped_data.items():
         for trap in traps:
             row_data = {
-                'Condition': f"{cell_type}_{treatment}_{press}Pa_{volt}V_{dur}ms",
+                'Condition': f"{_condition_prefix(cell_type, treatment)}_{press}Pa_{volt}V_{dur}ms",
                 'Condition_Type': trap.metadata.condition_type,
                 'Date': trap.metadata.date,
                 'Cell_Type': cell_type,

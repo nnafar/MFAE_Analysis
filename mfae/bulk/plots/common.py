@@ -78,8 +78,9 @@ MFAE_PALETTE_FULL: List[str] = [
 ]
 
 # --- Per-treatment date ramps for SuperPlot experiment encoding ---
-# Deepest shade = earliest experiment within a treatment. Six stops each;
-# extend if a treatment exceeds six independent experiment-days.
+# Deepest shade = earliest experiment within a treatment. WT and CytD keep
+# their thesis ramps; any other treatment gets shades of its own colour
+# (utils.treatment_color), as many as it has experiment days.
 WT_DATE_RAMP:   List[str] = ["#1065ab", "#3a93c3", "#5da5d5", "#8ec4de",
                              "#4a7bad", "#0a2e5a"]
 CYTD_DATE_RAMP: List[str] = ["#b31529", "#d75f4c", "#f6a482", "#fedbc7",
@@ -90,31 +91,29 @@ TREATMENT_RAMPS: Dict[str, List[str]] = {
     "CytD": CYTD_DATE_RAMP,
 }
 
-# Treatments without a ramp above (e.g. LifeAct) get one generated from a
-# fixed list of colour families, the same for a treatment in every run.
-_EXTRA_RAMP_BASES: List[str] = ["#1b7837", "#762a83", "#e08214", "#01665e", "#8c510a", "#c51b7d"]
-
 
 def base_treatment(mechanics_df) -> str:
     """
     The setup's main treatment, used where a figure shows one treatment or
     takes its aspiration-only controls from one: the treatment of most pulsed
     cells (e.g. LifeAct on the symmetric setup, even when shared aspiration
-    controls are WT); without pulsed cells, WT if present, else the most
-    common treatment.
+    controls are WT; ties: the reference treatment, WT, else the first in
+    order); without pulsed cells, the reference treatment (WT) if present,
+    else the most common treatment.
     """
     try:
         t = mechanics_df['Treatment'].dropna().astype(str)
         ep = mechanics_df.loc[mechanics_df['Condition_Type'] == 'EP', 'Treatment'].dropna().astype(str)
     except (KeyError, TypeError, AttributeError):
-        return "WT"
+        return utils.REFERENCE_TREATMENT
     if not ep.empty:
         counts = ep.value_counts()
-        top = counts[counts == counts.max()].index
-        return "WT" if "WT" in top else sorted(top)[0]
-    if t.empty or (t == "WT").any():
-        return "WT"
-    return t.value_counts().idxmax()
+        top = list(counts[counts == counts.max()].index)
+        return utils.reference_treatment(top)
+    if t.empty:
+        return utils.REFERENCE_TREATMENT
+    ref = next((x for x in utils.order_treatments(t.unique()) if utils.is_reference(x)), None)
+    return ref if ref is not None else t.value_counts().idxmax()
 
 
 def treatments_with_pulse(mechanics_df) -> tuple:
@@ -122,26 +121,19 @@ def treatments_with_pulse(mechanics_df) -> tuple:
     try:
         ep = mechanics_df.loc[mechanics_df['Condition_Type'] == 'EP', 'Treatment'].dropna().astype(str)
     except (KeyError, TypeError, AttributeError):
-        return ("WT",)
-    found = sorted(set(ep))
+        return (utils.REFERENCE_TREATMENT,)
+    found = utils.order_treatments(set(ep))
     if not found:
         return (base_treatment(mechanics_df),)
     base = base_treatment(mechanics_df)
     return tuple([base] + [x for x in found if x != base] if base in found else found)
 
 
-def treatment_ramp(treatment: str) -> List[str]:
-    """Date ramp for a treatment not in TREATMENT_RAMPS (six shades of one colour)."""
-    if treatment in TREATMENT_RAMPS:
+def treatment_ramp(treatment: str, n: int = 6) -> List[str]:
+    """Date ramp of a treatment: its thesis ramp (WT, CytD) or n shades of its colour."""
+    if treatment in TREATMENT_RAMPS and n <= len(TREATMENT_RAMPS[treatment]):
         return TREATMENT_RAMPS[treatment]
-    import hashlib
-    import matplotlib.colors as mcolors
-    k = int(hashlib.md5(str(treatment).encode()).hexdigest(), 16) % len(_EXTRA_RAMP_BASES)
-    base = np.array(mcolors.to_rgb(_EXTRA_RAMP_BASES[k]))
-    shades = [base * f + (1 - f) * np.ones(3) if f <= 1 else base / f for f in (1.0, 0.75, 0.55, 0.4, 1.3, 1.7)]
-    ramp = [mcolors.to_hex(np.clip(c, 0, 1)) for c in shades]
-    TREATMENT_RAMPS[treatment] = ramp
-    return ramp
+    return utils.treatment_ramp(treatment, max(n, 6))
 
 # --- Chip_ID -> marker mapping (global, stable) ---
 CHIP_MARKER_MAP: Dict[str, str] = {
@@ -153,8 +145,8 @@ CHIP_MARKER_MAP: Dict[str, str] = {
     "Chip6": "P",
 }
 
-# --- Fixed treatment order (WT before CytD, per Chapter 3 convention) ---
-CATEGORY_ORDER: List[str] = ["WT", "CytD"]
+# --- Treatment order: WT first, CytD next, then the others (utils.order_treatments) ---
+CATEGORY_ORDER: List[str] = ["WT", "CytD"]   # kept for old callers; use utils.order_treatments
 
 # --- Pulse-condition trace palette (WT-condition comparisons) ---
 NO_PULSE_COLOUR    = "#0a1e3d"   # dark navy
@@ -173,10 +165,22 @@ PULSE_TRACE_PALETTE: Dict[Tuple[str, Optional[str]], str] = {
 # Distinct from PULSE_TRACE_PALETTE: those darker/lighter shades are for
 # comparing conditions within WT (No pulse vs 5 ms vs 100 µs). The pair
 # below is for comparing treatments within the No-pulse (ASP) cohort.
-ASP_TREATMENT_COLOUR: Dict[str, str] = {
+class _TreatmentColours(dict):
+    """WT blue, CytD red, any other treatment its own colour (utils.treatment_color)."""
+    def __missing__(self, key):
+        return utils.treatment_color(key)
+
+    def get(self, key, default=None):
+        return self[key]
+
+    def __contains__(self, key):
+        return True
+
+
+ASP_TREATMENT_COLOUR: Dict[str, str] = _TreatmentColours({
     "WT":   "#1065ab",
     "CytD": "#b31529",
-}
+})
 
 # --- Shared trace style (L(t) and I/F0 mean-trace figures) ---
 # Reference style: plot_thesis_ep_wholetrace_by_fate (and via it the
@@ -216,14 +220,15 @@ def build_trace_line_kwargs(pulse_colour: str,
         Drives linestyle and marker face:
             'intact' / 'baseline'  -> solid line, filled marker
             'ruptured_post'        -> dashed line, open marker with coloured edge
-    treatment : {'WT', 'CytD'}
-        Drives marker shape: circle for WT, square for CytD.
+    treatment : str
+        Drives marker shape: circle for WT, square for CytD, the
+        treatment's own marker otherwise (utils.get_style_marker).
     is_baseline : bool
         If True, dims the whole line to TRACE_BASELINE_ALPHA. Used when
         the No-pulse trace appears alongside EP traces so it reads as
         background reference rather than a comparison condition.
     """
-    marker    = TRACE_MARKER_BY_TREATMENT.get(treatment, "o")
+    marker    = TRACE_MARKER_BY_TREATMENT.get(treatment) or utils.get_style_marker(treatment)
     linestyle = TRACE_LINESTYLE_BY_FATE.get(fate, "-")
     alpha     = TRACE_BASELINE_ALPHA if is_baseline else 1.0
     if str(fate).lower() == "ruptured_post":
@@ -330,38 +335,30 @@ def format_condition_label(condition_type: str,
 
 
 def _sp_build_style_maps(df: pd.DataFrame
-                         ) -> Tuple[Dict[int, str], Dict[int, str], Dict[str, str]]:
+                         ) -> Tuple[Dict[Tuple[str, int], str], Dict[Tuple[str, int], str], Dict[str, str]]:
     """
     For a filtered dataframe, assign:
-      date_colours[date]: hex colour from the ramp of that Date's Treatment,
-                          deepest shade for earliest date within treatment
-      date_labels[date]:  'Experiment 1', 'Experiment 2', ... within treatment
+      date_colours[(treatment, date)]: hex colour from the treatment's ramp,
+                          deepest shade for its earliest date
+      date_labels[(treatment, date)]:  'Experiment 1', 'Experiment 2', ... within treatment
       chip_markers[chip]: 'o', '^', 's', ...
 
     Requires columns: 'Date' (int), 'Treatment' (str), 'Chip_ID' (str).
-    Raises ValueError if a Treatment has more dates than its ramp supports.
+    Keyed by treatment and date, so two treatments measured on the same day
+    each keep their own colour.
     """
-    date_treatment = df.groupby("Date")["Treatment"].first().to_dict()
-
     dates_by_treatment: Dict[str, List[int]] = {}
-    for d, t in date_treatment.items():
+    for (t, d) in df.groupby(["Treatment", "Date"]).groups.keys():
         dates_by_treatment.setdefault(str(t), []).append(int(d))
-    for t in dates_by_treatment:
-        dates_by_treatment[t] = sorted(dates_by_treatment[t])
 
-    date_colours: Dict[int, str] = {}
-    date_labels:  Dict[int, str] = {}
+    date_colours: Dict[Tuple[str, int], str] = {}
+    date_labels:  Dict[Tuple[str, int], str] = {}
     for treatment, dates in dates_by_treatment.items():
-        ramp = TREATMENT_RAMPS.get(treatment) or treatment_ramp(treatment)
-        if len(dates) > len(ramp):
-            raise ValueError(
-                f"Treatment '{treatment}' has {len(dates)} experiment-dates "
-                f"but the ramp only provides {len(ramp)} colours. Extend "
-                f"the ramp in mfae/bulk/plots/common.py ({'WT_DATE_RAMP' if treatment == 'WT' else 'CYTD_DATE_RAMP'})."
-            )
+        dates = sorted(dates)
+        ramp = treatment_ramp(treatment, len(dates))
         for i, d in enumerate(dates):
-            date_colours[d] = ramp[i]
-            date_labels[d]  = f"Experiment {i + 1}"
+            date_colours[(treatment, d)] = ramp[i % len(ramp)]
+            date_labels[(treatment, d)]  = f"Experiment {i + 1}"
 
     chip_ids = sorted(df["Chip_ID"].unique())
     fallback = ["o", "^", "s", "D", "v", "P", "X", "*"]
@@ -421,7 +418,7 @@ def _sp_render_panel(ax,
 
         # Small cell-level dots
         for _, row in cat_df.iterrows():
-            colour = date_colours.get(int(row["Date"]), "#7f7f7f")
+            colour = date_colours.get((str(row["Treatment"]), int(row["Date"])), "#7f7f7f")
             marker = chip_markers.get(row["Chip_ID"], "o")
             x = x_idx + rng.uniform(-_SP_JITTER_WIDTH, _SP_JITTER_WIDTH)
             ax.scatter(x, row[col],
@@ -431,7 +428,7 @@ def _sp_render_panel(ax,
             all_values.append(row[col])
 
         # Per-replicate mean markers with ordered horizontal offset
-        replicate_keys = sorted(cat_df.groupby(["Date", "Chip_ID"]).groups.keys())
+        replicate_keys = sorted(cat_df.groupby(["Treatment", "Date", "Chip_ID"]).groups.keys())
         n_reps = len(replicate_keys)
         if n_reps == 1:
             offsets = [0.0]
@@ -440,11 +437,12 @@ def _sp_render_panel(ax,
                                   _SP_REPLICATE_OFFSET_HALFWIDTH, n_reps)
 
         replicate_means: List[float] = []
-        for (date, chip), x_off in zip(replicate_keys, offsets):
-            rep_df = cat_df[(cat_df["Date"] == date) & (cat_df["Chip_ID"] == chip)]
+        for (treat, date, chip), x_off in zip(replicate_keys, offsets):
+            rep_df = cat_df[(cat_df["Treatment"] == treat) & (cat_df["Date"] == date)
+                            & (cat_df["Chip_ID"] == chip)]
             rep_mean = float(rep_df[col].mean())
             replicate_means.append(rep_mean)
-            colour = date_colours.get(int(date), "#7f7f7f")
+            colour = date_colours.get((str(treat), int(date)), "#7f7f7f")
             marker = chip_markers.get(chip, "o")
             ax.scatter(x_idx + x_off, rep_mean,
                        s=mean_markersize, marker=marker,
@@ -477,7 +475,7 @@ def _sp_render_panel(ax,
                             zorder=5)
 
     ax.set_xticks(range(len(categories)))
-    ax.set_xticklabels(categories)
+    ax.set_xticklabels([utils.tick_label(c) for c in categories])
     ax.tick_params(axis='x', which='major', pad=6)
     if log_axis and all_values and min(all_values) > 0:
         ax.set_yscale("log")
@@ -485,8 +483,8 @@ def _sp_render_panel(ax,
 
 def _sp_build_legend_handles(df: pd.DataFrame,
                              chips_present: List[str],
-                             date_colours: Dict[int, str],
-                             date_labels:  Dict[int, str],
+                             date_colours: Dict[Tuple[str, int], str],
+                             date_labels:  Dict[Tuple[str, int], str],
                              chip_markers: Dict[str, str]) -> List[mlines.Line2D]:
     """
     Treatment-grouped legend:
@@ -498,23 +496,21 @@ def _sp_build_legend_handles(df: pd.DataFrame,
           Chip 1, Chip 2, ...
     """
     handles: List[mlines.Line2D] = []
-    date_treatment = df.groupby("Date")["Treatment"].first().to_dict()
-    present = sorted({str(t) for t in date_treatment.values()})
-    treatments = [t for t in CATEGORY_ORDER if t in present] + [t for t in present if t not in CATEGORY_ORDER]
+    keys = [(str(t), int(d)) for t, d in df.groupby(["Treatment", "Date"]).groups.keys()]
+    treatments = utils.order_treatments({t for t, _ in keys})
 
     for treatment in treatments:
-        dates = sorted([int(d) for d, t in date_treatment.items()
-                        if str(t) == treatment])
+        dates = sorted(d for t, d in keys if t == treatment)
         if not dates:
             continue
         handles.append(mlines.Line2D([0], [0], marker="", linestyle="",
-                                     label=r"$\bf{" + treatment + "}$"))
+                                     label=utils.bold_mathtext(treatment)))
         for d in dates:
             handles.append(mlines.Line2D([0], [0], marker="o", linestyle="",
-                                         markerfacecolor=date_colours[d],
+                                         markerfacecolor=date_colours[(treatment, d)],
                                          markeredgecolor="black",
                                          markersize=11,
-                                         label=date_labels[d]))
+                                         label=date_labels[(treatment, d)]))
 
     handles.append(mlines.Line2D([0], [0], marker="", linestyle="",
                                  label=r"$\bf{Chip}$"))
@@ -563,13 +559,15 @@ def render_visco_parameter_superplot(
     category_col : str
         DataFrame column carrying the x-axis category (default 'Treatment').
     categories : list of str, optional
-        Ordered list of category values to draw. Defaults to CATEGORY_ORDER
-        filtered by what's present.
+        Ordered list of category values to draw. Defaults to every category
+        present, in utils.order_treatments order (WT, CytD, then the others).
     bracket_pairs : list of (i, j) index tuples, optional
         Which category pairs to draw statistical brackets between (indices
         into `categories`). Defaults:
           - 2 categories:  single bracket (0, 1)
-          - >2 categories: adjacent pairs (0,1), (1,2), ...
+          - >2 treatments (category_col 'Treatment'): each against the WT
+            of its cell type
+          - >2 other categories: adjacent pairs (0,1), (1,2), ...
         Pass an empty list to suppress all brackets.
     """
     apply_thesis_rcparams()
@@ -580,11 +578,18 @@ def render_visco_parameter_superplot(
     df["Category"] = df[category_col].astype(str)
 
     if categories is None:
-        categories = [c for c in CATEGORY_ORDER if c in df["Category"].unique()]
+        categories = utils.order_treatments(df["Category"].unique())
 
     if bracket_pairs is None:
         if len(categories) == 2:
             bracket_pairs = [(0, 1)]
+        elif len(categories) > 2 and category_col == "Treatment":
+            # Treatments: each against the reference (WT) of its cell type
+            bracket_pairs = []
+            for i, c in enumerate(categories):
+                ref = utils.reference_for(c, categories)
+                if ref is not None and ref != c:
+                    bracket_pairs.append((categories.index(ref), i))
         elif len(categories) > 2:
             bracket_pairs = [(i, i + 1) for i in range(len(categories) - 1)]
         else:
@@ -730,8 +735,9 @@ def render_visco_parameter_superplot(
 
 def get_cond_label(meta: bfh.ExperimentMetadata) -> str:
     if meta.condition_type == "ASP":
-        return f"{meta.cell_type}_{meta.treatment}_{meta.pressure}Pa_ASP"
-    return f"{meta.cell_type}_{meta.treatment}_{meta.pressure}Pa_{meta.voltage}V_{meta.duration_label}"
+        return f"{utils.condition_prefix(meta.cell_type, meta.treatment)}_{meta.pressure}Pa_ASP"
+    return (f"{utils.condition_prefix(meta.cell_type, meta.treatment)}_{meta.pressure}Pa_"
+            f"{meta.voltage}V_{meta.duration_label}")
 
 def align_time_to_pulse(time_array: np.ndarray, pulse_time_s: float, condition_type: str) -> np.ndarray:
     if len(time_array) == 0:
@@ -1507,11 +1513,11 @@ def _cond_label_from_row(row: pd.Series) -> str:
 
 
 def _asp_category_label(meta: bfh.ExperimentMetadata) -> str:
-    return f"{meta.cell_type}_{meta.treatment}_{meta.pressure}Pa"
+    return f"{utils.condition_prefix(meta.cell_type, meta.treatment)}_{meta.pressure}Pa"
 
 
 def _asp_category_label_from_row(row: pd.Series) -> str:
-    return f"{row['Cell_Type']}_{row['Treatment']}_{row['Pressure_Pa']}Pa"
+    return f"{utils.condition_prefix(row['Cell_Type'], row['Treatment'])}_{row['Pressure_Pa']}Pa"
 
 
 def _reduce_labels(labels: List[str], sep: str = '_') -> Dict[str, str]:
@@ -1665,7 +1671,7 @@ def plot_asp_parameter_boxplots(
     bracket_fontsize: Optional[float] = None,
 ) -> None:
     """
-    ASP-only viscoelastic parameter SuperPlot (WT vs CytD) plus the
+    ASP-only viscoelastic parameter SuperPlot (treatments compared) plus the
     stacked-bar model-selection frequency chart.
 
     The SuperPlot replaces the previous box+strip figure but writes to the
@@ -1796,7 +1802,7 @@ def plot_asp_parameter_boxplots(
 
 def plot_asp_actin_f0_boxplots(mechanics_df: pd.DataFrame, output_dir: Path) -> None:
     """
-    ASP-only actin F0 SuperPlot (WT vs CytD): body region (F0_Body) and
+    ASP-only actin F0 SuperPlot (treatments compared): body region (F0_Body) and
     protrusion region (F0_Prot). Uses the same cohort filter as
     `plot_asp_parameter_boxplots` so cell counts match the visco figure.
     """
@@ -1844,10 +1850,24 @@ def _prepulse_visco_category_label(row: pd.Series) -> str:
     return f"{base} (intact)"
 
 
-def _prepulse_new_category_label(row: pd.Series) -> str:
+def asp_baseline_treatment(df: pd.DataFrame) -> Optional[str]:
     """
-    Category label for the pre-pulse cohort. ASP rows -> 'No pulse' (other
-    treatments annotated, e.g. 'No pulse (CytD)'). EP rows -> voltage,
+    The aspiration-only treatment shown as the plain 'No pulse' baseline: the
+    reference treatment (WT) if it has aspiration-only cells, else the first
+    aspiration-only treatment in order (utils.order_treatments).
+    """
+    try:
+        asp = df.loc[df['Condition_Type'] == 'ASP', 'Treatment'].dropna().astype(str).unique()
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return utils.reference_treatment(asp)
+
+
+def _prepulse_new_category_label(row: pd.Series, baseline: Optional[str] = utils.REFERENCE_TREATMENT) -> str:
+    """
+    Category label for the pre-pulse cohort. ASP rows -> 'No pulse' for the
+    baseline treatment (asp_baseline_treatment; other treatments annotated,
+    e.g. 'No pulse (CytD)'). EP rows -> voltage,
     duration and fate, e.g. '100 V, 5 ms (Intact)': the voltage is always
     given, so pulses of the same duration at different voltages (50 V and
     100 V, 1 ms) stay separate.
@@ -1856,7 +1876,7 @@ def _prepulse_new_category_label(row: pd.Series) -> str:
     treatment = str(row.get('Treatment', ''))
     if ct == 'ASP':
         label = format_condition_label(condition_type='ASP')
-        return label if treatment == 'WT' else f"{label} ({treatment})"
+        return label if treatment == str(baseline) else f"{label} ({treatment})"
     return format_condition_label(
         condition_type='EP',
         voltage_v=row.get('Voltage_V'),
@@ -1911,7 +1931,9 @@ def plot_prepulse_visco_parameter_boxplots(
     r"""
     Pre-pulse viscoelastic parameter SuperPlot (Chapter 3 Claim 2).
 
-    Compares 'No pulse' (WT ASP baseline; and optionally CytD baseline)
+    Compares 'No pulse' (the aspiration-only baseline: WT if present, see
+    asp_baseline_treatment; with include_cytd the other aspiration-only
+    treatments too)
     against the EP-pre cohorts split by fate:
         No pulse
         100 V, 100 µs (Intact)
@@ -1931,17 +1953,18 @@ def plot_prepulse_visco_parameter_boxplots(
         (mechanics_df['PrePulse_Visco_R2_Flag'] == True)
     ].copy()
 
-    # Optionally exclude non-WT ASP baselines (e.g., CytD)
+    # Optionally exclude the other aspiration-only treatments (e.g. CytD)
+    baseline = asp_baseline_treatment(df)
     if not include_cytd:
         df = df[~((df['Condition_Type'] == 'ASP') &
-                  (df['Treatment'] != 'WT'))].copy()
+                  (df['Treatment'].astype(str) != str(baseline)))].copy()
 
     if df.empty:
         logger.info("  No cells pass pre-pulse viscoelastic filter — skipping.")
         return
 
     # Assign custom labels and retrieve category ordering
-    df['Category'] = df.apply(_prepulse_new_category_label, axis=1)
+    df['Category'] = df.apply(_prepulse_new_category_label, axis=1, baseline=baseline)
     categories = _prepulse_category_order(df)
 
     # Define panel configurations: (column_name, y_axis_label, panel_title)

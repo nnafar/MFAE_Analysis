@@ -695,8 +695,9 @@ Spyder (IPython console):
 | Same, without shared aspiration controls | Terminal: `python run_bulk_analysis.py --controls none`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--controls none" --wdir` |
 | Results stored somewhere other than `Output/` | Terminal: `python run_bulk_analysis.py --output-root D:/MFAE_Output`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--output-root D:/MFAE_Output" --wdir` |
 
-It reads the experiment results, groups the cells by condition (from the experiment names) and
-writes one folder per run, named by date and time, with a `README.txt` that lists every file and
+It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
+voltage, duration from the experiment names; upper / lower case ignored, any treatment: see
+[Naming experiments](#7-naming-experiments)) and writes one folder per run, named by date and time, with a `README.txt` that lists every file and
 what it shows.
 
 - **All bulk results are in `Output/Bulk_Analysis_results/`, one folder per setup.** Every folder
@@ -879,6 +880,25 @@ YYMMDD_CellType_Treatment_Chip_Experiment-<P>Pa-<V>V-<D><ms|us|s>-frame<N>
 
 `…-100V-1ms-frame10` means a 100 V, 1 ms pulse at file number 10. Any voltage or duration works;
 you never type them into the config. `0V` means aspiration only.
+
+**How the bulk analysis uses the name.** Every field is read, so any cell type and any treatment
+work, not only `WT` and `CytD`:
+
+- **Grouping.** Cells are pooled into one group when their cell type, treatment, pressure,
+  voltage and duration are the same. The date and chip are kept for each cell (they set the
+  experiment colours and chip markers in the SuperPlots, and a replicate is one date and chip).
+- **Upper or lower case doesn't matter.** `WT`, `wt` and `Wt` are one treatment; `Chip1` and
+  `CHIP1` are one chip; `LifeAct` and `lifeact` are one treatment. The spelling used by most
+  experiments is the one shown in figures and tables, and the log lists what was merged. Other
+  differences still count: `Chip1` and `Chip01` are two chips, `WT` and `Wildtype` two treatments.
+- **Any treatment.** WT stays blue (circles) and CytD red (squares); every other treatment gets
+  its own colour family and marker. Figures list WT first, then CytD, then the others
+  alphabetically. Statistics compare each treatment with WT (with no WT: the first treatment in
+  that order).
+- **Several cell types.** With one cell type, figures show the treatment alone (`WT`). With more,
+  each group is shown as `<cell type> <treatment>` (`HeLa WT`, `MDAMB231 WT`), so cell types are
+  never drawn as one group, and each treatment is compared with the WT of its own cell type. The
+  `Cell_Type` column of the tables always holds the cell type.
 
 `--check` shows what it read from the name and warns when a name does not match the rule or its
 pressure differs from `constant_pressure`. If a name can't follow the rule, set

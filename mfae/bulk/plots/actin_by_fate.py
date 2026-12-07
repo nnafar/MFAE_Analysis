@@ -63,7 +63,7 @@ logger = logging.getLogger(__name__)
 # `_EP_PULSE_ORDER`, and `_duration_sort_key` in that module) and must
 # be kept in sync with the main module by hand.
 # =============================================================================
-_TREATMENT_ORDER: Tuple[str, ...] = ('WT', 'CytD')
+_TREATMENT_ORDER = utils.TREATMENT_ORDER   # this run's treatments, WT first (utils.set_treatments)
 
 _EP_PULSE_ORDER: Tuple[str, ...] = ('100us', '5ms')
 

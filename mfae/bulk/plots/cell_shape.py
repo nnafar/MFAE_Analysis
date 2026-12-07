@@ -58,7 +58,8 @@ def cell_shape_table(mechanics_df: pd.DataFrame) -> pd.DataFrame:
     df = df[df[cols].notna().any(axis=1)]
     if df.empty:
         return df
-    df['Category'] = df.apply(bp._prepulse_new_category_label, axis=1)
+    df['Category'] = df.apply(bp._prepulse_new_category_label, axis=1,
+                              baseline=bp.asp_baseline_treatment(df))
     order = bp._prepulse_category_order(df)
     df['_order'] = df['Category'].map({c: i for i, c in enumerate(order)})
     df = df.sort_values(['_order', 'Experiment_Folder', 'Trap_ID']).drop(columns='_order')

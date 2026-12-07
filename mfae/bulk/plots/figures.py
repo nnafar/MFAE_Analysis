@@ -264,10 +264,10 @@ def plot_asp_protrusion_dynamics(grouped_data: Dict,
             c_mean = data['mean']
             c_sd = data['sd']
 
-            # Determine treatment from the condition label. ASP-only figure
-            # compares WT vs CytD, so we use the ASP-treatment palette
-            # rather than the pulse-condition palette.
-            cell_type = 'CytD' if 'CytD' in cond_label else 'WT'
+            # Treatment from the condition label. The ASP-only figure
+            # compares treatments, so it uses the treatment palette rather
+            # than the pulse-condition palette.
+            cell_type = utils.treatment_from_condition(cond_label)
             colour = bp.ASP_TREATMENT_COLOUR.get(
                 cell_type, utils.get_style_color(cell_type, 'ASP'))
 
@@ -626,27 +626,24 @@ def _parse_bucket_to_style(bucket_label: str) -> Tuple[str, str]:
 
 def _cell_type_from_grouped_data(grouped_data: Dict) -> str:
     """
-    Best-effort inference of cell type from a `grouped_data` payload.
+    The treatment of a `grouped_data` payload (the one with most traps; ties:
+    WT, then the order of utils.order_treatments). Used for the colour and
+    marker of figures that show one treatment.
     """
-    for key in grouped_data.keys(): # <-- Added .keys() to prevent KeyError: 0
+    counts: Dict[str, int] = {}
+    for key in grouped_data.keys():          # .keys(): grouped_data may be disk-backed
         traps = grouped_data[key]
         if not traps:
             continue
-        meta = traps[0].metadata
-        
-        # Prioritize 'treatment' which holds 'WT' or 'CytD' in this dataset
-        ct = getattr(meta, 'treatment', None)
-        if ct in ('WT', 'CytD'):
-            return ct
-            
-        # Fallback to cell_type just in case
-        ct_alt = getattr(meta, 'cell_type', None)
-        if ct_alt in ('WT', 'CytD'):
-            return ct_alt
-            
-    logger.warning("_cell_type_from_grouped_data: could not infer treatment; "
-                   "defaulting to 'WT'.")
-    return 'WT'
+        t = str(getattr(traps[0].metadata, 'treatment', '') or '')
+        if t:
+            counts[t] = counts.get(t, 0) + len(traps)
+    if not counts:
+        logger.warning("_cell_type_from_grouped_data: no treatment found; using '%s'.",
+                       utils.REFERENCE_TREATMENT)
+        return utils.REFERENCE_TREATMENT
+    top = max(counts.values())
+    return utils.reference_treatment([t for t, n in counts.items() if n == top])
 
 def _safe_filename(label: str) -> str:
     return label.replace(' ', '_')
@@ -705,18 +702,11 @@ def _resolve_output_dir(bucket_label: str,
 
 def _treatment_to_folder_key(cond_or_treatment: str) -> str:
     """
-    Extract the treatment token ('WT' or 'CytD') from a condition label or a
-    bare treatment string. Used to route claim-1 per-treatment plots into
-    the WT/ or CytD/ subfolder.
+    The treatment of a condition label or a bare treatment ('WT', 'CytD',
+    'LifeAct', 'HeLa WT', ...). Used to route the per-treatment aspiration
+    plots into their treatment's subfolder.
     """
-    s = str(cond_or_treatment)
-    # CytD must be tested before WT because a "WT" substring could also
-    # occur in labels that mention CytD (defensive; unlikely in practice).
-    if 'CytD' in s:
-        return 'CytD'
-    if 'WT' in s:
-        return 'WT'
-    return ''
+    return utils.treatment_from_condition(cond_or_treatment)
 
 
 def _resolve_treatment_dir(cond_or_treatment: str,
@@ -724,7 +714,9 @@ def _resolve_treatment_dir(cond_or_treatment: str,
                            output_dir_map: Optional[Dict[str, Path]] = None) -> Path:
     if output_dir_map is None:
         return default_dir
-    key = _match_map_key(cond_or_treatment, output_dir_map) or _treatment_to_folder_key(cond_or_treatment)
+    key = _treatment_to_folder_key(cond_or_treatment)
+    if key not in output_dir_map:
+        key = _match_map_key(cond_or_treatment, output_dir_map)
     return output_dir_map.get(key, default_dir)
 
 def plot_mi_protrusion_dynamics(grouped_data: Dict,
@@ -2043,11 +2035,11 @@ def plot_thesis_fate_counts(mechanics_df: pd.DataFrame,
 
     # ---- Assemble tidy count table (rows = (Treatment, Duration_label)) ---
     all_keys = set(counts_analysis.index) | set(excluded_counts.index)
-    # Sort by treatment first (WT before CytD), then by duration
-    treatment_order = {'WT': 0, 'CytD': 1}
+    # Sort by treatment first (WT, CytD, then the others), then by duration
+    treatment_order = {t: i for i, t in enumerate(utils.order_treatments(k[0] for k in all_keys))}
     sorted_keys = sorted(
         all_keys,
-        key=lambda k: (treatment_order.get(k[0], 99), _duration_sort_key(k[1])),
+        key=lambda k: (treatment_order.get(str(k[0]), 99), _duration_sort_key(k[1])),
     )
     tidy = pd.DataFrame({
         'intact'        : [int(counts_analysis.get('intact',        pd.Series()).get(k, 0)) for k in sorted_keys],
@@ -2281,13 +2273,29 @@ def plot_thesis_fate_per_trap(mechanics_df: pd.DataFrame,
 # ==========================================================================
 # BATCH 2 — Claim 2 (sensitivity to biological perturbation)
 # ==========================================================================
-# Colours: ASP-only WT-vs-CytD treatment comparisons use the canonical
-# ASP_TREATMENT_COLOUR palette defined in bulk_plotting (WT = #1065ab,
-# CytD = #b31529). Distinct from the pulse-comparison palette (dark navy
-# for No pulse etc.), which is only used when EP conditions appear
-# alongside ASP on the same axes.
-_TREATMENT_COLOR = dict(bp.ASP_TREATMENT_COLOUR)
-_TREATMENT_ORDER = ['WT', 'CytD']
+# Colours: ASP-only treatment comparisons use the treatment palette
+# (bp.ASP_TREATMENT_COLOUR: WT = #1065ab, CytD = #b31529, any other
+# treatment its own colour). Distinct from the pulse-comparison palette
+# (dark navy for No pulse etc.), which is only used when EP conditions
+# appear alongside ASP on the same axes. _TREATMENT_ORDER is the run's
+# treatments in plotting order (utils.set_treatments fills it).
+_TREATMENT_COLOR = bp.ASP_TREATMENT_COLOUR
+_TREATMENT_ORDER = utils.TREATMENT_ORDER
+
+
+def _annotation_anchor(treatment: str) -> float:
+    """Height (axes fraction) of a treatment's statistics line: one line per treatment."""
+    try:
+        i = _TREATMENT_ORDER.index(treatment)
+    except ValueError:
+        i = len(_TREATMENT_ORDER)
+    return 0.95 - 0.07 * i
+
+
+def _mathtext(text: str) -> str:
+    """Any treatment name as roman text inside $...$ (spaces and special characters kept)."""
+    esc = re.sub(r"([_#%&$\\{}^~])", r"\\\1", str(text)).replace(" ", r"\ ")
+    return r"\mathrm{" + esc + "}"
 
 
 def _actin_f0_trace(trap: bfh.TrapData, region: str):
@@ -2542,9 +2550,9 @@ def plot_thesis_asp_actin_vs_mechanics(mechanics_df: pd.DataFrame,
                         p_val = float(p) if hasattr(p, '__float__') else float(np.asarray(p).item())
 
                         if np.isfinite(rho_val):
-                            y_anchor = 0.95 if treatment == 'WT' else 0.88
+                            y_anchor = _annotation_anchor(treatment)
                             ax.text(0.03, y_anchor,
-                                    rf"$\rho_{{{treatment}}}={rho_val:.2f}$ (p={p_val:.2g})",
+                                    rf"$\rho_{{{_mathtext(treatment)}}}={rho_val:.2f}$ (p={p_val:.2g})",
                                     transform=ax.transAxes, fontsize=annotation_size,
                                     color=colour, va='top')
 
@@ -2686,9 +2694,9 @@ def plot_thesis_asp_trap_dependency(mechanics_df: pd.DataFrame,
                     else:
                         p = 0.0
 
-                    y_anchor = 0.95 if treatment == 'WT' else 0.88
+                    y_anchor = _annotation_anchor(treatment)
                     ax.text(0.03, y_anchor,
-                            rf"$\rho_{{{treatment}}}={rho:.2f}$ (p={p:.2g})",
+                            rf"$\rho_{{{_mathtext(treatment)}}}={rho:.2f}$ (p={p:.2g})",
                             transform=ax.transAxes, fontsize=7.5, color=colour,
                             va='top')
 
@@ -2800,9 +2808,9 @@ def plot_thesis_asp_body_volume_vs_E(mechanics_df: pd.DataFrame,
             p_val = float(p) if hasattr(p, '__float__') else float(np.asarray(p).item())
 
             if np.isfinite(rho_val):
-                y_anchor = 0.95 if treatment == 'WT' else 0.88
+                y_anchor = _annotation_anchor(treatment)
                 ax.text(0.03, y_anchor,
-                        rf"$\rho_{{{treatment}}}={rho_val:.2f}$ (p={p_val:.2g})",
+                        rf"$\rho_{{{_mathtext(treatment)}}}={rho_val:.2f}$ (p={p_val:.2g})",
                         transform=ax.transAxes, fontsize=8, color=colour,
                         va='top')
 
@@ -2894,9 +2902,9 @@ def plot_thesis_asp_prot_length_vs_mechanics(mechanics_df: pd.DataFrame,
             if len(sub) >= 5:
                 rho, p = stats.spearmanr(
                     sub['Max_Prot_length_PrePulse_um'], sub[col])
-                y_anchor = 0.95 if treatment == 'WT' else 0.88
+                y_anchor = _annotation_anchor(treatment)
                 ax.text(0.03, y_anchor,
-                        rf"$\rho_{{{treatment}}}={rho:.2f}$ (p={p:.2g})",
+                        rf"$\rho_{{{_mathtext(treatment)}}}={rho:.2f}$ (p={p:.2g})",
                         transform=ax.transAxes, fontsize=7.5, color=colour,
                         va='top')
 
@@ -2959,10 +2967,11 @@ def plot_thesis_asp_actin_f0_boxplot(mechanics_df: pd.DataFrame,
             continue
 
         # Match the box+strip style used elsewhere
-        sns.boxplot(data=sub, x='Treatment', y=col, order=_TREATMENT_ORDER,
+        order = [t for t in _TREATMENT_ORDER if (sub['Treatment'] == t).any()]
+        sns.boxplot(data=sub, x='Treatment', y=col, order=order,
                     ax=ax, showfliers=False, color='lightgray')
         # Colour stripplot points by treatment using our palette
-        for i, treatment in enumerate(_TREATMENT_ORDER):
+        for i, treatment in enumerate(order):
             pts = sub.loc[sub['Treatment'] == treatment, col].to_numpy()
             if len(pts) == 0:
                 continue
@@ -2972,20 +2981,26 @@ def plot_thesis_asp_actin_f0_boxplot(mechanics_df: pd.DataFrame,
                        s=22, color=_TREATMENT_COLOR[treatment],
                        edgecolor=_TREATMENT_COLOR[treatment], linewidths=0.4, alpha=0.75, zorder=3)
 
-        # Significance bracket
-        vals_wt   = sub.loc[sub['Treatment'] == 'WT',   col].dropna().to_numpy()
-        vals_cytd = sub.loc[sub['Treatment'] == 'CytD', col].dropna().to_numpy()
-        stars, label, lw, delta = bp._build_stat_label(vals_cytd, vals_wt)
-        n_wt, n_cytd = len(vals_wt), len(vals_cytd)
-        logger.info(
-            f"  [F0 {title:<10}] CytD vs WT: n=({n_cytd},{n_wt})  "
-            f"stars={stars}  delta={delta:+.3f}"
-        )
-        if label is not None:
-            x1 = _TREATMENT_ORDER.index('CytD')
-            x2 = _TREATMENT_ORDER.index('WT')
-            y_top = float(np.nanmax(np.concatenate([vals_wt, vals_cytd])))
-            bp._add_bracket(ax, x1, x2, y_top, label, lw=lw)
+        ax.set_xticks(range(len(order)))
+        ax.set_xticklabels([utils.tick_label(t) for t in order])
+
+        # Significance brackets: every treatment against the reference (WT)
+        # of its cell type
+        y_next = float(np.nanmax(sub[col].to_numpy(dtype=float)))
+        for other in order:
+            ref = utils.reference_for(other, order)
+            if ref is None or ref == other:
+                continue
+            vals_ref = sub.loc[sub['Treatment'] == ref, col].dropna().to_numpy()
+            vals_other = sub.loc[sub['Treatment'] == other, col].dropna().to_numpy()
+            stars, label, lw, delta = bp._build_stat_label(vals_other, vals_ref)
+            logger.info(
+                f"  [F0 {title:<10}] {other} vs {ref}: n=({len(vals_other)},{len(vals_ref)})  "
+                f"stars={stars}  delta={delta:+.3f}"
+            )
+            if label is not None:
+                y_next = bp._add_bracket(ax, order.index(other), order.index(ref),
+                                         y_next, label, lw=lw) or y_next
 
         if (sub[col] > 0).all():
             ax.set_yscale('log')
@@ -3081,18 +3096,24 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
     if ep_df.empty:
         return
 
+    # With pulsed cells of several treatments, each treatment gets its own
+    # boxes ('LifeAct 5ms_intact'); with one, the labels stay '5ms_intact'.
+    ep_treatments = utils.order_treatments(ep_df['Treatment'].dropna().astype(str).unique())
+    multi = len(ep_treatments) > 1
     ep_df['Bucket']       = ep_df.apply(
-        lambda r: _ep_fate_bucket(r.get('Duration_label'), r.get('Fate_Status')), axis=1
+        lambda r: (f"{r.get('Treatment')} " if multi else "")
+        + _ep_fate_bucket(r.get('Duration_label'), r.get('Fate_Status')), axis=1
     )
     ep_df['Winner_Slope'] = ep_df.apply(_mi_winner_slope, axis=1)
 
     durations = sorted(ep_df['Duration_label'].dropna().unique(), key=_duration_sort_key)
     order = []
-    for d in durations:
-        for fate_short in ('intact', 'ruptured'):
-            b = f"{d}_{fate_short}"
-            if b in ep_df['Bucket'].values:
-                order.append(b)
+    for t in ep_treatments:
+        for d in durations:
+            for fate_short in ('intact', 'ruptured'):
+                b = (f"{t} " if multi else "") + f"{d}_{fate_short}"
+                if b in ep_df['Bucket'].values:
+                    order.append(b)
 
     panels = [
         ('Winner_Slope', r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law', 'Slope (winner-model)', False, False),
@@ -3109,7 +3130,8 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
 
     for i, (col, ylabel, title, log_y, pl_only) in enumerate(panels):
         ax = axes[i]
-        sub = ep_df.loc[ep_df[col].notna(), ['Bucket', col, 'Fate_Status', 'MI_Best_Model', 'Duration_label']].copy()
+        sub = ep_df.loc[ep_df[col].notna(), ['Bucket', col, 'Fate_Status', 'MI_Best_Model', 'Duration_label',
+                                             'Treatment']].copy()
         if pl_only:
             sub = sub[sub['MI_Best_Model'] == 'Power-Law']
         if sub.empty:
@@ -3120,10 +3142,9 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
         for b in order:
             rows = sub[sub['Bucket'] == b]
             if rows.empty: continue
-            dur_label = rows['Duration_label'].iloc[0]
-            protocol  = dur_label if dur_label in ('100us', '5ms') else 'ASP'
+            dur_label = str(rows['Duration_label'].iloc[0])
             fate      = rows['Fate_Status'].iloc[0]
-            edge      = utils.get_style_color('WT', protocol)
+            edge      = utils.get_style_color(str(rows['Treatment'].iloc[0]), dur_label)
             
             box_edge[b] = edge
             if fate == 'ruptured_post':
@@ -3181,10 +3202,14 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
     import matplotlib.patches as mpatches
     import matplotlib.lines as mlines
     handles = []
-    for d in durations:
-        col_wt_dur = utils.get_style_color('WT', d) if d in ('100us', '5ms') else utils.get_style_color('WT', 'ASP')
-        handles.append(mpatches.Patch(facecolor=_tint(col_wt_dur, 0.30), edgecolor=col_wt_dur, label=f'Intact ({d})'))
-        handles.append(mpatches.Patch(facecolor='white', edgecolor=col_wt_dur, hatch=utils.MFA_STYLE_RUPTURED_HATCH, label=f'Ruptured ({d})'))
+    for t in ep_treatments:
+        for d in durations:
+            if not ((ep_df['Treatment'] == t) & (ep_df['Duration_label'] == d)).any():
+                continue
+            col_dur = utils.get_style_color(t, str(d))
+            what = f"{t}, {d}" if multi else f"{d}"
+            handles.append(mpatches.Patch(facecolor=_tint(col_dur, 0.30), edgecolor=col_dur, label=f'Intact ({what})'))
+            handles.append(mpatches.Patch(facecolor='white', edgecolor=col_dur, hatch=utils.MFA_STYLE_RUPTURED_HATCH, label=f'Ruptured ({what})'))
     handles += [
         mlines.Line2D([], [], marker='o', linestyle='', markerfacecolor=_MI_MODEL_UTILS_COLOR['Linear'], markeredgecolor=_MI_MODEL_UTILS_COLOR['Linear'], label='Linear winner'),
         mlines.Line2D([], [], marker='o', linestyle='', markerfacecolor=_MI_MODEL_UTILS_COLOR['Power-Law'], markeredgecolor=_MI_MODEL_UTILS_COLOR['Power-Law'], label='Power-Law winner'),
@@ -3199,12 +3224,10 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
 
 def _fate_box_bucket(row: pd.Series) -> str:
     """
-    Bucket label for the fate boxplots: ASP-WT is a single reference
-    bucket, EP cells are labelled by duration × fate.
+    Bucket label for the fate boxplots: each aspiration-only treatment is a
+    reference bucket ('ASP_WT'), EP cells are labelled by duration × fate.
     """
     if row.get('Condition_Type') == 'ASP':
-        if row.get('Treatment') == 'WT':
-            return 'ASP_WT'
         return f"ASP_{row.get('Treatment', '?')}"
     fate = row.get('Fate_Status')
     fate_short = 'intact' if fate == 'intact' else ('ruptured' if fate == 'ruptured_post' else str(fate))
@@ -3213,8 +3236,9 @@ def _fate_box_bucket(row: pd.Series) -> str:
 
 def _fate_box_order(buckets_present: list, durations: list) -> list:
     """ASP reference first (WT then any others), then per-duration intact/ruptured."""
-    asp_here = sorted(b for b in buckets_present if b.startswith('ASP_'))
-    order = list(asp_here)
+    asp_here = [b for b in buckets_present if b.startswith('ASP_')]
+    by_treat = {b[len('ASP_'):]: b for b in asp_here}
+    order = [by_treat[t] for t in utils.order_treatments(by_treat)]
     for d in durations:
         for fate_short in ('intact', 'ruptured'):
             b = f"{d}_{fate_short}"
@@ -3247,7 +3271,8 @@ def plot_thesis_fate_prepulse_visco_boxplots(mechanics_df: pd.DataFrame, output_
     if df.empty:
         return
 
-    df['Category'] = df.apply(bp._prepulse_new_category_label, axis=1)
+    df['Category'] = df.apply(bp._prepulse_new_category_label, axis=1,
+                              baseline=bp.asp_baseline_treatment(df))
     categories = bp._prepulse_category_order(df)
 
     # Fate-contrast brackets: pair each 'Intact' category with the matching
@@ -3319,7 +3344,7 @@ def plot_thesis_fate_wholetrace_mi_boxplots(
   ].copy()
 
   # Restrict EP condition exclusively to intact fate status
-  keep_asp = (df["Condition_Type"] == "ASP") & (df["Treatment"] == "WT")
+  keep_asp = (df["Condition_Type"] == "ASP") & (df["Treatment"].astype(str) == str(bp.asp_baseline_treatment(df)))
   keep_ep = (df["Condition_Type"] == "EP") & (df["Fate_Status"] == "intact")
   df = df[keep_asp | keep_ep].copy()
   if df.empty:
@@ -3338,7 +3363,8 @@ def plot_thesis_fate_wholetrace_mi_boxplots(
   )
 
   # Category labels follow the same convention as the pre-pulse SuperPlot
-  df["Category"] = df.apply(bp._prepulse_new_category_label, axis=1)
+  df["Category"] = df.apply(bp._prepulse_new_category_label, axis=1,
+                            baseline=bp.asp_baseline_treatment(df))
   categories = bp._prepulse_category_order(df)
 
   panels = [
@@ -3973,7 +3999,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
         # visually dominate the comparison.
         is_baseline = (cohort_key == 'asp')
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
-                                          fate=fate, treatment='WT',
+                                          fate=fate, treatment=bp.base_treatment(mechanics_df),
                                           is_baseline=is_baseline)
         ax.plot(t_masked, m_masked,
                 markevery=bp.markevery_from(t_masked),

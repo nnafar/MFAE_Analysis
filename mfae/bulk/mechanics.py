@@ -787,8 +787,8 @@ def compute_common_ep_post_duration(traps: List[bfh.TrapData],
 
 def _make_condition_label(meta: bfh.ExperimentMetadata) -> str:
     if meta.condition_type == "ASP":
-        return f"{meta.cell_type}_{meta.treatment}_{meta.pressure}Pa_ASP"
-    return (f"{meta.cell_type}_{meta.treatment}_{meta.pressure}Pa_"
+        return f"{bfh.condition_prefix(meta.cell_type, meta.treatment)}_{meta.pressure}Pa_ASP"
+    return (f"{bfh.condition_prefix(meta.cell_type, meta.treatment)}_{meta.pressure}Pa_"
             f"{meta.voltage}V_{meta.duration_label}")
 
 def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,

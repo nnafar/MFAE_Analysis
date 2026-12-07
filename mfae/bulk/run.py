@@ -269,15 +269,19 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
         all_grouped_data.update({group_key: traps})
 
     # --- Output folders for the conditions present --------------------------
-    asp_treatments, pulses = set(), set()
+    asp_treatments, pulses, all_treatments = set(), set(), set()
     for gk, traps in all_grouped_data.items():
         if not traps:
             continue
         m = traps[0].metadata
+        all_treatments.add(m.treatment)
         if m.condition_type == 'ASP':
             asp_treatments.add(m.treatment)
         elif m.condition_type == 'EP':
             pulses.add((m.voltage, m.duration_label))
+    # Colours, markers and order of every treatment of this run (WT first,
+    # CytD next, then the others), the same in every figure.
+    utils.set_treatments(all_treatments)
     out = bl.build(results_dir, asp_treatments, pulses)
     # Phase folders under _staging/; at the end of the run every file is
     # moved to its category (1_Mechanics, 2_Electroporation, 3_Actin,
@@ -289,6 +293,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     at_pulse_combined_dir    = out['at_all']            # at the pulse, conditions compared
     at_pulse_duration_map    = out['at_by_pulse']       # at the pulse, <pulse>
     whole_trace_combined_dir = out['whole_all']         # whole recording, conditions compared
+    logger.info(f"Treatments: {', '.join(utils.order_treatments(all_treatments)) or '-'}")
     logger.info(f"Conditions: aspiration {sorted(asp_treatments) or '-'}; "
                 f"pulses {[bl.pulse_folder(v, d) for v, d in sorted(pulses)] or '-'}")
 

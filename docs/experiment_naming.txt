@@ -22,6 +22,12 @@ Aspiration only (no pulse): use 0V, 0ms and frame0:
 
     260326_MDAMB231_WT_Chip2_Experiment283-1100Pa-0V-0ms-frame0
 
+The bulk analysis groups cells with the same cell type, treatment, pressure,
+voltage and duration. Upper and lower case are ignored (WT = wt, Chip1 = CHIP1);
+the spelling most experiments use is shown. Any treatment works: WT and CytD
+keep their colours, others get their own. With several cell types, groups are
+labelled "<cell type> <treatment>" (e.g. HeLa WT) and kept apart.
+
 Folders that don't match are skipped by Bulk_Analysis. Check a name with:
 
     python run_experiment.py config/my_config.yaml --check

@@ -165,7 +165,7 @@ MFA_COLORS = {
 # grammar and are unaffected.
 
 # ---- Canonical keys -------------------------------------------------------
-STYLE_CELL_TYPES = ('WT', 'CytD')
+STYLE_CELL_TYPES = ('WT', 'CytD')   # with their own colours; other treatments: set_treatments
 STYLE_PROTOCOLS  = ('ASP', '5ms', '100us', '0s')  # Added '0s'
 STYLE_FATES      = ('intact', 'ruptured_post')
 
@@ -212,49 +212,216 @@ MFA_STYLE_MARKER_EDGE_LW = 1.2
 MFA_STYLE_LINE_LW        = 1.8
 
 
+# =============================================================================
+# TREATMENTS: any name, not only WT and CytD
+# =============================================================================
+# The treatment comes from the experiment name, so it can be anything (WT,
+# CytD, LifeAct, Blebb, ...). WT and CytD keep the colours and markers above;
+# every other treatment gets its own colour family and marker, assigned in
+# alphabetical order once the run knows which treatments it has
+# (set_treatments), so the same set of treatments is drawn the same way in
+# every figure and every run. With several cell types the label is
+# "<cell type> <treatment>" (see loader.unify_names); treatment_base() gives
+# the treatment alone.
+REFERENCE_TREATMENT = 'WT'
+EXTRA_TREATMENT_COLORS = ('#1b7837', '#762a83', '#e08214', '#01665e', '#8c510a',
+                          '#c51b7d', '#4d4d4d', '#5e3c99')
+EXTRA_TREATMENT_MARKERS = ('^', 'D', 'v', 'P', 'X', '*', 'h', '<')
+_TREATMENT_BASE_COLOR = {'WT': '#1065AB', 'CytD': '#B31529'}
+_TREATMENT_COLOR: Dict[str, str] = {}
+_TREATMENT_MARKER: Dict[str, str] = {}
+# The treatments of this run in plotting order (filled by set_treatments; the
+# same list object throughout, so modules may keep a reference to it).
+TREATMENT_ORDER: List[str] = ['WT', 'CytD']
+
+
+def treatment_base(label: Any) -> str:
+    """The treatment of a label: 'HeLa WT' -> 'WT', 'LifeAct' -> 'LifeAct'."""
+    return str(label).strip().rsplit(' ', 1)[-1]
+
+
+def is_reference(label: Any) -> bool:
+    """True for the reference treatment (WT), with or without a cell type in front."""
+    return treatment_base(label).lower() == REFERENCE_TREATMENT.lower()
+
+
+def order_treatments(labels) -> List[str]:
+    """
+    Treatments in plotting order: the reference (WT) first, CytD next (the
+    usual comparison), then the others alphabetically. Cell types keep
+    their treatments together in the same order.
+    """
+    def key(label):
+        base = treatment_base(label).lower()
+        rank = 0 if base == REFERENCE_TREATMENT.lower() else 1 if base == 'cytd' else 2
+        cell = str(label)[:-len(treatment_base(label))].strip().lower()
+        return (cell, rank, base)
+    return sorted(dict.fromkeys(str(x) for x in labels if x is not None and str(x) != 'nan'), key=key)
+
+
+def reference_treatment(labels) -> Optional[str]:
+    """The treatment others are compared with: WT if present, else the first in order."""
+    ordered = order_treatments(labels)
+    if not ordered:
+        return None
+    return next((t for t in ordered if is_reference(t)), ordered[0])
+
+
+def cell_of(label: Any) -> str:
+    """The cell type in front of a treatment label ('HeLa WT' -> 'HeLa'; 'WT' -> '')."""
+    s = str(label).strip()
+    return s[:-len(treatment_base(s))].strip()
+
+
+def reference_for(label: Any, labels) -> Optional[str]:
+    """
+    The treatment `label` is compared with: the reference treatment (WT) of
+    the same cell type, else the first treatment of that cell type in order.
+    """
+    same = [x for x in labels if cell_of(x) == cell_of(label)]
+    return reference_treatment(same)
+
+
+def tick_label(label: Any) -> str:
+    """Axis label of a treatment: the cell type on a second line ('HeLa WT' -> 'WT\\nHeLa')."""
+    s = str(label)
+    cell = cell_of(s)
+    return f"{treatment_base(s)}\n{cell}" if cell and s in _TREATMENT_COLOR else s
+
+
+def set_treatments(labels) -> None:
+    """
+    Fix the colour family and marker of every treatment of this run. WT and
+    CytD (alone, as treatment labels) keep theirs; the others, and the
+    labels with a cell type in front, get the next free colour and marker in
+    alphabetical order.
+    """
+    _TREATMENT_COLOR.clear()
+    _TREATMENT_MARKER.clear()
+    ordered = order_treatments(labels)
+    TREATMENT_ORDER[:] = ordered
+    k = 0
+    for label in ordered:
+        if label in _TREATMENT_BASE_COLOR:
+            _TREATMENT_COLOR[label] = _TREATMENT_BASE_COLOR[label]
+            _TREATMENT_MARKER[label] = MFA_STYLE_MARKER[label]
+            continue
+        _TREATMENT_COLOR[label] = EXTRA_TREATMENT_COLORS[k % len(EXTRA_TREATMENT_COLORS)]
+        _TREATMENT_MARKER[label] = EXTRA_TREATMENT_MARKERS[k % len(EXTRA_TREATMENT_MARKERS)]
+        k += 1
+
+
+# condition_prefix lives in the loader (no plotting imports there); re-exported here.
+from mfae.bulk.loader import condition_prefix  # noqa: E402
+
+
+def treatment_from_condition(label: Any) -> str:
+    """
+    The treatment label of a condition label made with condition_prefix
+    ('MDAMB231_CytD_1100Pa_ASP' -> 'CytD'; with several cell types,
+    'HeLa_WT_...' -> 'HeLa WT'). A bare treatment is returned as it is.
+    """
+    s = str(label)
+    if s in _TREATMENT_COLOR:
+        return s
+    parts = s.split('_')
+    if len(parts) < 2:
+        return s
+    both = f"{parts[0]} {parts[1]}"
+    return both if both in _TREATMENT_COLOR else parts[1]
+
+
+def bold_mathtext(text: Any) -> str:
+    """Bold legend text for any treatment name (spaces and special characters kept)."""
+    import re as _re
+    esc = _re.sub(r"([_#%&$\\{}^~])", r"\\\1", str(text)).replace(" ", r"\ ")
+    return r"$\bf{" + esc + "}$"
+
+
+def _hashed(label: str, options):
+    import hashlib
+    return options[int(hashlib.md5(label.encode()).hexdigest(), 16) % len(options)]
+
+
+def treatment_color(label: Any) -> str:
+    """Main colour of a treatment (WT blue, CytD red, others from set_treatments)."""
+    label = str(label)
+    if label in _TREATMENT_COLOR:
+        return _TREATMENT_COLOR[label]
+    if label in _TREATMENT_BASE_COLOR:
+        return _TREATMENT_BASE_COLOR[label]
+    return _hashed(label, EXTRA_TREATMENT_COLORS)
+
+
+def treatment_ramp(label: Any, n: int = 6) -> List[str]:
+    """
+    n shades of a treatment's colour, like the WT ramp: the colour itself,
+    then lighter and lighter, then darker (for experiment days).
+    """
+    import matplotlib.colors as mcolors
+    base = np.array(mcolors.to_rgb(treatment_color(label)))
+    steps = [('mix', 0.0), ('mix', 0.35), ('mix', 0.6), ('mix', 0.8), ('dark', 0.7), ('dark', 0.45)]
+    out = []
+    for i in range(max(n, 1)):
+        kind, f = steps[i % len(steps)]
+        if i >= len(steps):                       # more days than shades: in-between tones
+            f = min(f + 0.1 * (i // len(steps)), 0.9)
+        c = base + (1 - base) * f if kind == 'mix' else base * f
+        out.append(mcolors.to_hex(np.clip(c, 0, 1)))
+    return out
+
+
+def _duration_ms(label: str) -> Optional[float]:
+    import re as _re
+    m = _re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(us|µs|ms|s)\s*", str(label), _re.IGNORECASE)
+    if not m:
+        return None
+    return float(m.group(1)) * {'us': 1e-3, 'µs': 1e-3, 'ms': 1.0, 's': 1000.0}[m.group(2).lower()]
+
+
 def get_protocol_key(meta: Any) -> str:
     """
-    Return the canonical protocol slot for one ExperimentMetadata record.
-
-    'ASP'   if the trap is aspiration-only (no EP pulse applied)
-    '5ms'   if the EP pulse duration_label is '5ms'
-    '100us' if the EP pulse duration_label is '100us'
-
-    Falls back to the raw duration_label if it is something else, and
-    logs a warning so a config typo is visible instead of silent.
+    The protocol slot of one ExperimentMetadata record: 'ASP' for
+    aspiration-only cells, else the pulse duration label ('5ms', '100us',
+    '1ms', ...). Any duration is fine: get_style_color shades it.
     """
     if getattr(meta, 'condition_type', None) == 'ASP':
         return 'ASP'
-    dl = getattr(meta, 'duration_label', None)
-    if dl in ('5ms', '100us'):
-        return dl
-    logger.warning("get_protocol_key: unknown duration_label %r; "
-                   "returning it unchanged.", dl)
-    return str(dl)
+    return str(getattr(meta, 'duration_label', None))
 
 
 def get_style_color(cell_type: str, protocol: str) -> str:
     """
-    Canonical colour for a (cell_type, protocol) pair.
+    Colour for a (treatment, protocol) pair. ('cell_type' is the treatment
+    label here, a name kept from when there were only WT and CytD cells.)
 
-    Unknown pairs return a neutral grey and log a warning, so a mistyped
-    key shows up as a visibly wrong plot rather than a crash mid-figure.
+    WT and CytD with ASP / 5ms / 100us keep the thesis colours. Any other
+    pair is a shade of the treatment's colour: aspiration only darkest, then
+    longer pulses darker than shorter ones.
     """
     key = (cell_type, protocol)
-    if key not in MFA_STYLE_COLOR:
-        logger.warning("get_style_color: unknown (cell_type, protocol) = %s. "
-                       "Falling back to neutral grey.", key)
-        return '#808080'
-    return MFA_STYLE_COLOR[key]
+    if key in MFA_STYLE_COLOR:
+        return MFA_STYLE_COLOR[key]
+    import matplotlib.colors as mcolors
+    base = np.array(mcolors.to_rgb(treatment_color(cell_type)))
+    if protocol in ('ASP', '0s'):
+        return mcolors.to_hex(base * 0.6)
+    ms = _duration_ms(protocol)
+    if ms is None or ms <= 0:
+        return mcolors.to_hex(base)
+    # 10 ms and longer: the treatment colour; 10 us and shorter: much lighter.
+    f = min(max((1.0 - np.log10(ms)) / 3.0, 0.0), 1.0)
+    return mcolors.to_hex(np.clip(base + (1 - base) * 0.65 * f, 0, 1))
 
 
 def get_style_marker(cell_type: str) -> str:
-    """Canonical marker symbol for a cell type."""
-    if cell_type not in MFA_STYLE_MARKER:
-        logger.warning("get_style_marker: unknown cell_type %r; "
-                       "falling back to 'x'.", cell_type)
-        return 'x'
-    return MFA_STYLE_MARKER[cell_type]
+    """Marker symbol for a treatment: WT circle, CytD square, others from set_treatments."""
+    label = str(cell_type)
+    if label in _TREATMENT_MARKER:
+        return _TREATMENT_MARKER[label]
+    if label in MFA_STYLE_MARKER:
+        return MFA_STYLE_MARKER[label]
+    return _hashed(label, EXTRA_TREATMENT_MARKERS)
 
 
 def get_scatter_kwargs(cell_type: str, protocol: str,
