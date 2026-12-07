@@ -663,7 +663,10 @@ def render_visco_parameter_superplot(
     n_plots = len(panels)
     cols = min(n_plots, 3)
     rows = int(np.ceil(n_plots / cols))
-    legend_w = 1.5
+    # The legend goes in the spare grid cell (five panels in a 2 x 3 grid
+    # leave one); only without a spare cell does it go outside on the right.
+    spare = rows * cols > n_plots
+    legend_w = 0.0 if spare else 1.5
     page_w = 16.0 / 2.54
     panel_w = max((page_w - legend_w) / cols,           # fill the text width
                   0.3 * n_cat + 0.7)                    # room for the groups
@@ -763,21 +766,29 @@ def render_visco_parameter_superplot(
             if top is not None:
                 drawn.append((x_lo, x_hi, top))
 
-    # Legend outside, right of the panels (one column)
     chips_present = sorted(df["Chip_ID"].unique())
     handles = _sp_build_legend_handles(
         df, chips_present, date_colours, date_labels, chip_markers
     )
-    fig.legend(
-        handles=handles,
-        loc="outside right center",
-        ncol=1,
-        frameon=False,
-        fontsize=legend_fontsize,
-        handletextpad=0.6,
-        labelspacing=0.5,
-        title_fontsize=legend_fontsize,
-    )
+    legend_kw = dict(handles=handles, frameon=False, fontsize=legend_fontsize,
+                     handletextpad=0.5, labelspacing=0.4, columnspacing=1.0,
+                     title_fontsize=legend_fontsize)
+    if spare:
+        # In the empty cell at the bottom right, in as many columns as fit
+        # the cell's width (so it stays about the height of a panel).
+        legend_ax = axes[-1]
+        legend_ax.set_visible(True)
+        legend_ax.axis("off")
+        longest = max((len(h.get_label()) for h in handles), default=10)
+        col_w = longest * 0.45 * legend_fontsize / 72 + 0.35   # marker + text, in
+        lines_per_col = max(4, int(panel_h * 72 / (legend_fontsize * 1.45)))
+        ncol_leg = max(1, min(int(panel_w // col_w),
+                              int(np.ceil(len(handles) / lines_per_col))))
+        legend_ax.legend(loc="center left", bbox_to_anchor=(0.0, 0.5),
+                         ncol=ncol_leg, borderaxespad=0, **legend_kw)
+    else:
+        # No spare cell: outside, right of the panels (one column)
+        fig.legend(loc="outside right center", ncol=1, **legend_kw)
 
     utils.save_plot_pdf(output_pdf, dpi=SAVE_DPI)
     plt.close(fig)
