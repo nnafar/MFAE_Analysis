@@ -699,7 +699,7 @@ Spyder (IPython console):
 
 It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
 voltage, duration from the experiment names; upper / lower case ignored, any treatment: see
-[Naming experiments](#7-naming-experiments)) and writes one folder per run, named by today's date (`261207`; a second run that day is `261207_2`), with a `README.txt` that lists every file and
+[Naming experiments](#7-naming-experiments)) and writes one folder per run, named by today's date (`261207`; a re-run on the same day replaces it), with a `README.txt` that lists every file and
 what it shows.
 
 - **All bulk results are in `Output/Bulk_Analysis_results/`, one folder per setup.** Every folder

@@ -412,6 +412,9 @@ def test_bulk_run_folder_is_todays_date(tmp_path):
     from datetime import datetime
     from mfae.bulk.run import new_run_dir
     day = datetime(2026, 12, 7, 9, 48)
-    assert new_run_dir(tmp_path, day).name == "261207"
-    assert new_run_dir(tmp_path, day).name == "261207_2"
-    assert new_run_dir(tmp_path, day).name == "261207_3"
+    first = new_run_dir(tmp_path, day)
+    assert first.name == "261207"
+    (first / "old.pdf").write_text("x")
+    again = new_run_dir(tmp_path, day)          # same day: replaced, not kept
+    assert again == first and not (again / "old.pdf").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["261207"]

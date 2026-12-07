@@ -197,9 +197,8 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
     results_root = Path(results_root)
     # experiments directly in Output/ (no setup folder) get a name of their own
     setup = ALL_EXPERIMENTS if output_root_dir.resolve() == results_root.parent.resolve() else output_root_dir.name
-    # One folder per run, named by today's date (YYMMDD); a second run on
-    # the same day gets YYMMDD_2, then _3, ..., so runs never overwrite each
-    # other. The folders inside are made once the conditions present are
+    # One folder per day, named by today's date (YYMMDD); a re-run on the
+    # same day replaces it. The folders inside are made once the conditions present are
     # known (see mfae/bulk/layout.py and the README.txt written at the end).
     results_dir = new_run_dir(results_root / setup)
     # Working caches (pickled trap data); removed when the run ends.
@@ -233,21 +232,16 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
 
 def new_run_dir(setup_dir: Path, today: Optional[datetime] = None) -> Path:
     """
-    Make and return the folder of a new run in `setup_dir`: today's date
-    as YYMMDD (e.g. 261207), or YYMMDD_2, YYMMDD_3, ... when a run of
-    today already exists.
+    Make and return the folder of a new run in `setup_dir`, named by
+    today's date as YYMMDD (e.g. 261207). A run already there from today
+    is removed first, so a re-run replaces that day's results.
     """
-    stamp = (today or datetime.now()).strftime("%y%m%d")
-    setup_dir = Path(setup_dir)
-    setup_dir.mkdir(parents=True, exist_ok=True)
-    n = 1
-    while True:
-        candidate = setup_dir / (stamp if n == 1 else f"{stamp}_{n}")
-        try:
-            candidate.mkdir()
-            return candidate
-        except FileExistsError:
-            n += 1
+    run_dir = Path(setup_dir) / (today or datetime.now()).strftime("%y%m%d")
+    if run_dir.exists():
+        logger.info(f"Replacing today's earlier results in {run_dir}")
+        shutil.rmtree(run_dir)
+    run_dir.mkdir(parents=True)
+    return run_dir
 
 
 def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
