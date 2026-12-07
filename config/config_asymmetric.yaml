@@ -11,7 +11,8 @@
 #   python run_experiment.py config/config_asymmetric.yaml --batch
 # Each listed folder gets its own results folder: Output/Asymmetric_Efield/,
 # Output/Aspiration/. A listed folder holding folders whose names contain
-# symmetric, asymmetric or aspiration fills each of those results folders.
+# symmetric / sym, asymmetric / asym or aspiration fills each of those results
+# folders.
 # Already analysed experiments are skipped when you run it again (--redo
 # analyses them again). Pulsed or aspiration-only (ep / asp) and the pulse
 # frame are read from each experiment's name (0V = aspiration only).

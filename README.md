@@ -204,15 +204,16 @@ after `--batch`: `--batch "E:/Data/MFAE/Aspiration"`. A symmetric `.czi` file pl
 asymmetric setup folder would be pooled with the asymmetric data. Nothing checks this, so keep each
 setup's data in its own folder.
 
-**Or list the folder that holds the setups.** A folder whose name contains `symmetric`,
-`asymmetric` or `aspiration` (upper or lower case, anything else around it) is recognised as that
-setup wherever it sits inside a listed folder. So listing `C:\Data\MFAE`, which holds
-`Symmetric_Efield\` and `Aspiration\` (or `symmetric data\`, `2026 Asymmetric E-field\`,
-`aspiration_controls\`, ...), sends each experiment to `Output/Symmetric_Efield/`,
+**Or list the folder that holds the setups.** A folder whose name contains `symmetric` or `sym`,
+`asymmetric` or `asym`, or `aspiration` (upper or lower case, anything else around it) is recognised
+as that setup wherever it sits inside a listed folder. So listing `C:\Data\MFAE`, which holds
+`Symmetric_Efield\` and `Aspiration\` (or `symmetric data\`, `SYM\`, `2026 Asymmetric E-field\`,
+`Asym_chip\`, `aspiration_controls\`, ...), sends each experiment to `Output/Symmetric_Efield/`,
 `Output/Asymmetric_Efield/` or `Output/Aspiration/`. The results folders always get these standard
 names, so data folders named differently still fill the same setup. The log shows how many
-experiments go to each setup. A folder name with words of two setups (e.g. `symmetric_vs_aspiration`)
-counts as neither. Experiments that are in no such folder go to a results folder named after the
+experiments go to each setup. A folder name with words of two setups (e.g. `symmetric_vs_aspiration`,
+`sym_vs_asym`) counts as neither. Because `sym` is short, any other folder below the listed one
+whose name contains it (e.g. `symposium`) would count as the symmetric setup too: avoid such names. Experiments that are in no such folder go to a results folder named after the
 listed folder (here `Output/MFAE/`), and the run warns about that.
 
 ### Step 3: check everything first

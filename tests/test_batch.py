@@ -393,6 +393,11 @@ def test_setup_folders_are_recognised_by_keyword(tmp_path):
     assert batch.known_setup("aspiration_controls") == "Aspiration"
     assert batch.known_setup("symmetric_and_aspiration") is None          # two setups: none
     assert batch.known_setup("261119") is None
+    assert batch.known_setup("Asym_chip") == "Asymmetric_Efield"
+    assert batch.known_setup("ASYM") == "Asymmetric_Efield"              # not also sym
+    assert batch.known_setup("sym") == "Symmetric_Efield"
+    assert batch.known_setup("2026 SYM E-field") == "Symmetric_Efield"
+    assert batch.known_setup("sym_vs_asym") is None                     # two setups: none
     root = tmp_path / "MFAE"
     assert batch.experiment_setup(root / "Symm. (symmetric) chip" / f"{CZI}.czi", root) == "Symmetric_Efield"
     assert batch.experiment_setup(root / "asymmetric_setup" / "5ms_100V" / f"{PULSED}.czi", root) \

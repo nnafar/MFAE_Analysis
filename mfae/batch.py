@@ -13,8 +13,8 @@ Batch runs: analyse every experiment in the folders you choose, with one config.
   names that follow the experiment-naming rule are taken; the pulse and
   ep / asp (0 V = aspiration only) come from each name.
 * Results go to Output/<setup>/<experiment>/. <setup> is found from the nearest
-  folder, at or below the listed folder, whose name contains "symmetric",
-  "asymmetric" or "aspiration" (case ignored; SETUP_KEYWORDS): Output/
+  folder, at or below the listed folder, whose name contains "symmetric" or
+  "sym", "asymmetric" or "asym", or "aspiration" (case ignored; SETUP_KEYWORDS): Output/
   Symmetric_Efield/, Asymmetric_Efield/ or Aspiration/. So one listed folder
   may hold several setups, named as you like. Else
   it is the listed folder's name or, for a condition folder such as 5ms_100V
@@ -128,13 +128,17 @@ def setup_name(folder: Path) -> str:
 # a listed folder, so one listed folder can hold several setups and each
 # experiment still goes to its own setup. Any folder whose name contains the
 # keyword counts (case ignored): "Symmetric_Efield", "symmetric data",
-# "2026 Asymmetric E-field", "aspiration_controls", ... Results always go to
-# the standard name, so differently named data folders fill the same setup.
-# "asymmetric" is checked before "symmetric", which it contains.
+# "2026 Asymmetric E-field", "Asym_chip", "SYM", "aspiration_controls", ...
+# Results always go to the standard name, so differently named data folders
+# fill the same setup. Longer keywords are checked first, and each match is
+# taken out of the name, so "asymmetric" and "asym" don't also count as
+# "symmetric" or "sym".
 SETUP_KEYWORDS = (("asymmetric", "Asymmetric_Efield"),
+                  ("asym", "Asymmetric_Efield"),
                   ("symmetric", "Symmetric_Efield"),
+                  ("sym", "Symmetric_Efield"),
                   ("aspiration", "Aspiration"))
-KNOWN_SETUPS = tuple(name for _, name in SETUP_KEYWORDS)
+KNOWN_SETUPS = tuple(dict.fromkeys(name for _, name in SETUP_KEYWORDS))
 
 
 def known_setup(folder_name: str) -> Optional[str]:
@@ -148,7 +152,7 @@ def known_setup(folder_name: str) -> Optional[str]:
     for keyword, name in SETUP_KEYWORDS:
         if keyword in low:
             found.add(name)
-            low = low.replace(keyword, " ")      # "asymmetric" doesn't also count as "symmetric"
+            low = low.replace(keyword, " ")      # "asym" doesn't also count as "sym"
     return found.pop() if len(found) == 1 else None
 
 

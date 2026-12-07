@@ -10,8 +10,8 @@
 # (searched at any depth for .czi files):
 #   python run_experiment.py config/config_symmetric.yaml --batch
 # Each listed folder gets its own results folder (Output/Symmetric_Efield/);
-# a listed folder holding folders whose names contain symmetric, asymmetric or
-# aspiration fills Output/Symmetric_Efield/, Asymmetric_Efield/ and Aspiration/.
+# a listed folder holding folders whose names contain symmetric / sym,
+# asymmetric / asym or aspiration fills Output/Symmetric_Efield/, Asymmetric_Efield/ and Aspiration/.
 # Already analysed experiments are skipped when you run it again (--redo
 # analyses them again). Pulsed or aspiration-only (ep / asp) and the pulse
 # frame are read from each experiment's name (0V = aspiration only).
