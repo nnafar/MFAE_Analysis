@@ -699,6 +699,7 @@ Spyder (IPython console):
 | Same, without shared aspiration controls | Terminal: `python run_bulk_analysis.py --controls none`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--controls none" --wdir` |
 | Results stored somewhere other than `Output/` | Terminal: `python run_bulk_analysis.py --output-root D:/MFAE_Output`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--output-root D:/MFAE_Output" --wdir` |
 | Only some parts, e.g. uptake and actin ([details](#rerunning-some-parts)) | Terminal: `python run_bulk_analysis.py --parts uptake actin`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--parts uptake actin" --wdir` |
+| Every figure, not only those for the central questions ([details](#the-central-questions)) | Terminal: `python run_bulk_analysis.py --extras`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--extras" --wdir` |
 
 It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
 voltage, duration from the experiment names; upper / lower case ignored, any treatment: see
@@ -816,6 +817,46 @@ mechanics is `actin`.
 - It combines with the other options, e.g. `--parts prepulse --controls none`.
 - To change a figure without rerunning at all, redraw it from the earlier run's
   `0_Tables/Figure_Data/` (`mfae.bulk.figure_data.load_all(...)`).
+
+### The central questions
+
+A bulk run draws only the figures that answer these five questions. The tables in `0_Tables/` are
+always complete. Add `--extras` for every other figure as well (trap-position controls, fit
+quality, per-condition boxplots, ...); the log says how many figures were left out.
+
+| Question | Figures |
+|---|---|
+| 0. How many cells were analysed? | `Cell_attrition_flow` |
+| 1. Mechanics before the pulse. Aspiration-only and pulsed cells overlap, because no pulse has been applied yet; intact vs ruptured | `Protrusion_length_before_pulse_by_fate`, `Viscoelastic_parameters_before_pulse_by_fate`, `Viscoelastic_parameters_by_treatment`, `Viscoelastic_fit_per_cell` |
+| 2. Dye uptake per region, mono- or bi-exponential, aspiration-only control | `Uptake_over_time_by_condition`, `Uptake_over_time_body_and_protrusion`, `Uptake_over_time_by_region`, `Uptake_fit_parameters_by_region`, `Uptake_fit_per_cell`, `Dye_region_onset_t50` |
+| 3. Mechanics after the pulse: does the pulse change the creep rate? | `Creep_rate_before_vs_after_pulse`, `Protrusion_length_around_pulse`, `Protrusion_length_whole_recording_by_pulse_and_fate`, `Power_law_parameters_whole_recording`, `Model-free_fit_per_cell_whole_recording` |
+| 4. Actin upon the pulse, aspiration-only control | `Actin_around_pulse_by_fate`, `Actin_before_vs_after_pulse_by_fate`, `Actin_over_time_by_treatment`, `Actin_baseline_by_treatment` |
+| 5. Relations between trap number, protrusion length, viscoelastic parameters and cell size | `Parameter_correlation_matrix`, `Uptake_vs_mechanics_correlation_matrix` |
+
+How the new numbers are made:
+
+- **Creep rate (question 3).** A straight line is fitted to the protrusion length in two windows
+  of equal length: one ending at the pulse, one starting 2 s after it, so the jump at the pulse is
+  left out. Each window is 60 s, or shorter when the recording does not allow 60 s on both sides
+  (at least 5 s). Columns `Creep_Rate_Pre_um_s`, `Creep_Rate_Post_um_s`, `Creep_Window_s`. The
+  figure joins each cell's two rates and gives a Wilcoxon signed-rank p value per condition.
+- **Aspiration-only control.** Aspirated cells have no pulse. When their folder name gives no
+  pulse frame (`frame0`), they are cut at the typical pulse time: the median time from the start
+  of aspiration to the pulse over the pulsed cells of the run. This applies to the creep rate, the
+  actin before/after (`Actin_<Body|Prot>_Control<Before|After>_F0Norm`), the region uptake fits
+  and the mean traces.
+- **Power law over the whole recording.** L = a t^b + c is fitted to every cell, and the figure
+  shows b and a for every fit with R² ≥ 0.80, not only the cells where the power law beat the
+  straight line.
+- **Uptake per region (question 2).** The dF/F0 of the protrusion tip, the whole protrusion, the
+  body pole and the whole body (each trap's `Trap_XX_dye_uptake.csv`) is fitted with a mono- and a
+  bi-exponential rise, and AICc picks one. Columns `Uptake_<Tip|Prot|Pole|Body>_dFF0_A`, `_tau`,
+  `_Best_Model`, `_R2`. The volume-normalised body and protrusion fits are kept as before.
+- **Parameter correlation matrix (question 5).** Spearman ρ between trap number, maximum
+  protrusion length before the pulse, the pre-pulse E, E1, η1, η2, τ (fits that passed the R²
+  check), cell body area and solidity and actin F0, pooled over aspiration-only and pulsed cells
+  (all are measured before the pulse). A filled dot is p < 0.05 after Benjamini-Hochberg
+  correction over the whole matrix. The numbers are in `Parameter_correlation_matrix.csv`.
 
 ### Figure style
 
@@ -1137,6 +1178,7 @@ symmetric microscope.
 | `--review` | Watch the tracking movies and tag each trap's cell (all analysed experiments; narrow with `--only TEXT` or `--output-dir`); `--traps N[,N...]` for single traps (see [Tagging the cells](#tagging-the-cells-review)) |
 | `--export-traps N[,N...]\|all` | Developer export for this run: these traps' images to `Run_Info/Trap_images/` (see [For developers](#10-for-developers)) |
 | `--debug` | Show detailed log messages |
+| `--extras` | Bulk analysis: also draw the figures outside the [central questions](#the-central-questions) |
 
 ### 9.3 Configs and settings
 

@@ -114,8 +114,12 @@ def summarise_dye_regions(table: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+ASP_PULSE = 'ASP'   # pulse label of the aspiration-only control in mean_region_traces
+
+
 def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
-                       fate: str = 'intact', step_s: float = TRACE_STEP_S
+                       fate: str = 'intact', step_s: float = TRACE_STEP_S,
+                       control_t: Optional[float] = None,
                        ) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     """
     Mean dF/F0 per region of one treatment and pulse, aligned to the pulse.
@@ -124,22 +128,37 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
     inside its own record, never extrapolated. Returns
     {region: (t, mean, sem, n)}; a grid point is kept where at least
     MIN_TRACES traps contribute.
+
+    pulse == ASP_PULSE gives the aspiration-only cells (any fate), aligned
+    to their pulse frame if the folder gives one, else to control_t seconds
+    after the start of the recording (the typical pulse time).
     """
+    is_ctrl = pulse == ASP_PULSE
     per_region: Dict[str, List[Tuple[np.ndarray, np.ndarray]]] = {R: [] for R in DYE_REGIONS}
     for _key, traps in (grouped_data.items() if grouped_data is not None else []):
         for trap in traps or []:
             meta = trap.metadata
-            if (getattr(meta, 'condition_type', None) != 'EP' or meta.treatment != treatment
-                    or _pulse_label(meta) != pulse or trap.fate_status != fate):
+            ctype = getattr(meta, 'condition_type', None)
+            if meta.treatment != treatment:
+                continue
+            if is_ctrl:
+                if ctype != 'ASP':
+                    continue
+            elif ctype != 'EP' or _pulse_label(meta) != pulse or trap.fate_status != fate:
                 continue
             ud = trap.uptake_data or {}
             if 'Time_s' not in ud:
                 continue
             t = np.asarray(ud['Time_s'], dtype=float)
             pf = getattr(meta, 'pulse_frame', None)
-            if pf is None or not 0 <= int(pf) < t.size:
+            if pf is not None and 0 < int(pf) < t.size:
+                t = t - t[int(pf)]
+            elif is_ctrl and control_t and t.size:
+                t = t - t[0] - control_t
+            elif not is_ctrl and pf is not None and int(pf) == 0 and t.size:
+                t = t - t[0]
+            else:
                 continue
-            t = t - t[int(pf)]
             for R in DYE_REGIONS:
                 col = f'{R}_dF_F0'
                 if col not in ud:

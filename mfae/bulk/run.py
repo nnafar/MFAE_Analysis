@@ -42,6 +42,7 @@ from mfae.bulk.plots.cell_shape import plot_cell_size_and_solidity
 from mfae.bulk.plots.visco_panels import plot_prepulse_visco_fit_panels
 from mfae.bulk.plots import attrition_flow
 from mfae.bulk.plots import paper
+from mfae.bulk.plots import questions
 from mfae.bulk import utils
 from mfae.bulk import parts as bparts
 from mfae.bulk import layout as bl
@@ -655,6 +656,12 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
              all_grouped_data, at_pulse_combined_dir,
              bp.treatments_with_pulse(mechanics_df))
 
+        for _t in bp.treatments_with_pulse(mechanics_df):
+            _try(f"Uptake per region ({_t})", questions.plot_uptake_by_region,
+                 all_grouped_data, at_pulse_combined_dir, _t)
+            _try(f"Uptake fit parameters per region ({_t})", questions.plot_uptake_fit_parameters,
+                 mechanics_df, at_pulse_combined_dir, _t)
+
         _try("Uptake plots (mean trace, per-trap A, correlations)",
              register_uptake_plots,
              all_grouped_data, mechanics_df, whole_trace_combined_dir,
@@ -670,6 +677,18 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
              tp.run_thesis_mi_wholetrace_plots,
              mi_whole_filtered_grouped_data, mechanics_df,
              whole_trace_combined_dir, global_whole_dur)
+
+    # Central questions 3 and 5: creep rate before vs after the pulse (with
+    # the aspiration-only control), power law over the whole recording, and
+    # the correlations between the pre-pulse parameters.
+    if bparts.enabled('wholetrace'):
+        _try("Creep rate before vs after the pulse",
+             questions.plot_creep_rate_before_after, mechanics_df, whole_trace_combined_dir)
+        _try("Power law over the whole recording",
+             questions.plot_power_law_whole, mechanics_df, whole_trace_combined_dir)
+    if bparts.enabled('prepulse'):
+        _try("Parameter correlation matrix",
+             questions.plot_parameter_correlation_matrix, mechanics_df, prepulse_combined_dir)
 
     logger.info("\n=== THESIS ANALYSIS COMPLETE ===")
 

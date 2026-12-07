@@ -21,6 +21,19 @@ CHANNEL_HEIGHT_UM = 5.0
 HALFSPACE_C       = 1.0   
 
 EP_BEHAVIOR_SLOPE_THRESHOLD: float = 0.02
+
+# Creep rate before vs after the pulse (question 3). A straight line is fitted
+# to the protrusion length in two windows of equal length: one ending at the
+# pulse and one starting CREEP_SKIP_S after it, so the jump at the pulse is
+# left out. The window is CREEP_WINDOW_MAX_S long, or shorter when the
+# recording does not allow it on both sides, but never under CREEP_WINDOW_MIN_S.
+# Aspirated cells get the same windows around their nominal pulse frame, as a
+# control for the creep slowing down with time on its own.
+CREEP_WINDOW_MAX_S: float = 60.0
+# Dye regions fitted in dF/F0 (columns <Region>_dF_F0 of each trap's dye CSV).
+REGION_FIT_COLUMNS = ('Tip', 'Prot', 'Pole', 'Body')
+CREEP_WINDOW_MIN_S: float = 5.0
+CREEP_SKIP_S: float = 2.0
 BOUND_PROXIMITY_FRAC: float = 0.02
 IDENTIFIABILITY_NOISE_UM: float = 0.3    
 IDENTIFIABILITY_LATE_FRAC: float = 0.33  
@@ -31,6 +44,35 @@ IDENTIFIABILITY_PLATEAU_RATIO: float = 0.5
 # integer works; the point is that it never changes, so two runs on the same
 # data produce the same fits. See _multi_start_fit for why this matters.
 MULTISTART_SEED: int = 20250807
+
+def creep_rates(t_aligned, length) -> dict:
+    """Linear creep rate (um/s) in equal windows before and after the pulse.
+
+    t_aligned is time relative to the pulse (s). Returns Creep_Rate_Pre_um_s,
+    Creep_Rate_Post_um_s and Creep_Window_s, or an empty dict when the
+    recording is too short on either side.
+    """
+    t = np.asarray(t_aligned, dtype=float)
+    y = np.asarray(length, dtype=float)
+    ok = np.isfinite(t) & np.isfinite(y) & (y > 0)
+    t, y = t[ok], y[ok]
+    if t.size < 10:
+        return {}
+    pre_avail = -t.min() if t.min() < 0 else 0.0
+    post_avail = t.max() - CREEP_SKIP_S
+    win = min(CREEP_WINDOW_MAX_S, pre_avail, post_avail)
+    if win < CREEP_WINDOW_MIN_S:
+        return {}
+    pre = (t >= -win) & (t < 0)
+    post = (t >= CREEP_SKIP_S) & (t <= CREEP_SKIP_S + win)
+    if pre.sum() < 5 or post.sum() < 5:
+        return {}
+    return {
+        'Creep_Rate_Pre_um_s': float(np.polyfit(t[pre], y[pre], 1)[0]),
+        'Creep_Rate_Post_um_s': float(np.polyfit(t[post], y[post], 1)[0]),
+        'Creep_Window_s': float(win),
+    }
+
 
 def _fstar(width: float, height: float) -> float:
     dim_min = min(width, height)
@@ -797,7 +839,8 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
                         mi_r2_floor_ep: float = 0.80,
                         global_asp_dur: Optional[float] = None,
                         global_pre_dur: Optional[float] = None,
-                        global_whole_dur: Optional[float] = None) -> Dict:
+                        global_whole_dur: Optional[float] = None,
+                        control_pulse_time_s: Optional[float] = None) -> Dict:
     meta    = trap.metadata
     pd_data = trap.protrusion_data
     ud_data = trap.uptake_data
@@ -860,6 +903,9 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'MI_Whole_Window_Duration_s'  : None,
         'MI_Whole_N_Points'           : None,
         'Pre_Pulse_Slope'       : None,
+        'Creep_Rate_Pre_um_s'   : None,
+        'Creep_Rate_Post_um_s'  : None,
+        'Creep_Window_s'        : None,
         'Post_Pulse_Slope'      : None,
         'EP_Post_Pulse_Behavior': None,
         # Uptake fit columns.  Naming convention (per region):
@@ -1152,6 +1198,12 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         row['MI_Whole_Window_Duration_s'] = mi_whole_fit.get('window_duration_s')
         row['MI_Whole_N_Points']          = mi_whole_fit.get('n_fit_points')
 
+    if pf_valid:
+        row.update(creep_rates(time_raw - time_raw[pf], length_raw))
+    elif is_asp and control_pulse_time_s:
+        # No pulse frame: use the typical pulse time of the pulsed cells.
+        row.update(creep_rates(time_raw - time_raw[0] - control_pulse_time_s, length_raw))
+
     if is_ep_standard and pf_valid:
         t_aligned = time_raw - time_raw[pf]
         pre_mask  = (t_aligned >= -5.0) & (t_aligned < 0) & (length_raw > 0)
@@ -1214,6 +1266,26 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
                 row[f'{col_base}_Mono_AICc']  = fit['mono_aicc']
                 row[f'{col_base}_Bi_AICc']    = fit['bi_aicc']
 
+        # dF/F0 of the four dye regions (tip, protrusion, body pole, body),
+        # all in the same unit so the regions compare directly. Aspirated
+        # cells are fitted from the typical pulse time as a control.
+        t_from = pulse_time_s
+        if not pf_valid and is_asp and control_pulse_time_s and len(t_up):
+            t_from = float(t_up[0]) + control_pulse_time_s
+        for region in REGION_FIT_COLUMNS:
+            col = f'{region}_dF_F0'
+            if col not in ud_data:
+                continue
+            n = min(len(t_up), len(ud_data[col]))
+            fit = fit_exponential_uptake(np.asarray(t_up[:n], float),
+                                         np.asarray(ud_data[col][:n], float),
+                                         pulse_time_s=t_from)
+            base = f'Uptake_{region}_dFF0'
+            for key, name in (('best_model', 'Best_Model'), ('A', 'A'), ('tau', 'tau'),
+                              ('r2', 'R2'), ('flag', 'R2_Flag'), ('A1', 'A1'), ('tau1', 'tau1'),
+                              ('A2', 'A2'), ('tau2', 'tau2')):
+                row[f'{base}_{name}'] = fit.get(key)
+
     # ---------- Actin pre/post-pulse means ----------------------------
     # For ASP cells: pre = whole-trace mean, post = NaN.
     # For EP cells:  split at pulse_frame.  Known limitation: pulse_frame
@@ -1223,14 +1295,26 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
     # of actin data straddles the boundary.  The paired within-cell
     # numbers should not be quoted in the thesis until this is resolved;
     # unpaired between-condition means are unaffected.
-    _apply_actin_summaries(row, getattr(trap, 'actin_data', {}), meta)
+    _apply_actin_summaries(row, getattr(trap, 'actin_data', {}), meta, control_pulse_time_s)
 
     return row
 
 
+def actin_control_split(actin_data, meta, control_pulse_time_s, n) -> Optional[int]:
+    """Frame splitting an aspirated cell's actin trace into 'before' and 'after'."""
+    if 0 < meta.pulse_frame < n:
+        return int(meta.pulse_frame)
+    t = np.asarray(actin_data.get('Time_s', []), dtype=float)
+    if not control_pulse_time_s or t.size != n or n == 0:
+        return None
+    idx = int(np.searchsorted(t - t[0], control_pulse_time_s))
+    return idx if 0 < idx < n else None
+
+
 def _apply_actin_summaries(row: dict,
                            actin_data: Dict[str, np.ndarray],
-                           meta: 'bfh.ExperimentMetadata') -> None:
+                           meta: 'bfh.ExperimentMetadata',
+                           control_pulse_time_s: Optional[float] = None) -> None:
     """
     Populate Actin_{Body,Prot}_{Pre,Post}Pulse_F0Norm on `row` in place.
 
@@ -1291,6 +1375,14 @@ def _apply_actin_summaries(row: dict,
     if meta.condition_type == 'ASP':
         row['Actin_Body_PrePulse_F0Norm']  = _mean_norm(body, slice(0, n), f0_body)
         row['Actin_Prot_PrePulse_F0Norm']  = _mean_norm(prot, slice(0, n), f0_prot)
+        # Control for the pulse: the same before/after split at the pulse
+        # frame (if the folder gives one) or at the typical pulse time.
+        split = actin_control_split(actin_data, meta, control_pulse_time_s, n)
+        if split is not None:
+            row['Actin_Body_ControlBefore_F0Norm'] = _mean_norm(body, slice(0, split), f0_body)
+            row['Actin_Body_ControlAfter_F0Norm']  = _mean_norm(body, slice(split, n), f0_body)
+            row['Actin_Prot_ControlBefore_F0Norm'] = _mean_norm(prot, slice(0, split), f0_prot)
+            row['Actin_Prot_ControlAfter_F0Norm']  = _mean_norm(prot, slice(split, n), f0_prot)
         return
 
     # EP: split at pulse_frame.  Guard against out-of-range values.
@@ -1304,6 +1396,22 @@ def _apply_actin_summaries(row: dict,
     row['Actin_Body_PostPulse_F0Norm'] = _mean_norm(body, slice(pf, n),  f0_body)
     row['Actin_Prot_PrePulse_F0Norm']  = _mean_norm(prot, slice(0, pf),  f0_prot)
     row['Actin_Prot_PostPulse_F0Norm'] = _mean_norm(prot, slice(pf, n),  f0_prot)
+
+def typical_pulse_time(grouped_data: Dict) -> Optional[float]:
+    """Median time of the pulse after the start of aspiration, over pulsed cells.
+
+    Aspirated cells without a pulse frame get their creep-rate windows around
+    this time, so they serve as a control for the pulse.
+    """
+    times = []
+    for traps in grouped_data.values():
+        for trap in traps:
+            meta = trap.metadata
+            t = np.asarray(trap.protrusion_data.get('Time_s', []), dtype=float)
+            if meta.condition_type == 'EP' and 0 < meta.pulse_frame < len(t):
+                times.append(float(t[meta.pulse_frame] - t[0]))
+    return float(np.median(times)) if times else None
+
 
 def run_all_mechanics(grouped_data: Dict,
                       r_eff: float = DEFAULT_R_EFF,
@@ -1321,6 +1429,8 @@ def run_all_mechanics(grouped_data: Dict,
         f"(r_eff = {r_eff:.3f} um, C = {C}, R² floor = {r2_floor}) ..."
     )
 
+    control_pulse_time_s = typical_pulse_time(grouped_data)
+
     for key, traps in grouped_data.items():
         for trap in traps:
             try:
@@ -1330,7 +1440,8 @@ def run_all_mechanics(grouped_data: Dict,
                     mi_r2_floor_ep=mi_r2_floor_ep,
                     global_asp_dur=global_asp_dur,
                     global_pre_dur=global_pre_dur,
-                    global_whole_dur=global_whole_dur
+                    global_whole_dur=global_whole_dur,
+                    control_pulse_time_s=control_pulse_time_s,
                 )
                 rows.append(row)
             except Exception as e:

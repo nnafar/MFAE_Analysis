@@ -85,6 +85,9 @@ def _duration_sort_key(label: str) -> float:
 # the reference cohort and ruptured columns sit to their right.
 # =============================================================================
 _FATE_ORDER: Tuple[str, str] = ('intact', 'ruptured_post')
+# Pseudo fate / duration of the aspiration-only control block.
+_ASP_FATE = 'aspiration'
+_ASP_DUR = 'Aspiration only'
 _FATE_TICK_LABEL: Dict[str, str] = {
     'intact':        'intact',
     'ruptured_post': 'ruptured',
@@ -145,13 +148,34 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
             "Paired actin (by fate) plot skipped: no EP cells pass filter.")
         return
 
+    # Aspiration-only control: the same cells' actin before and after the
+    # typical pulse time (mechanics.actin_control_split), shown first.
+    asp = mechanics_df.loc[mechanics_df['Condition_Type'] == 'ASP'].copy()
+    for region in ('Body', 'Prot'):
+        for a, b in (('PrePulse', 'ControlBefore'), ('PostPulse', 'ControlAfter')):
+            src = f'Actin_{region}_{b}_F0Norm'
+            asp[f'Actin_{region}_{a}_F0Norm'] = asp[src] if src in asp.columns else np.nan
+    asp['Fate_Status'] = _ASP_FATE
+    asp['Duration_label'] = _ASP_DUR
+    asp = asp.dropna(subset=['Actin_Body_PostPulse_F0Norm', 'Actin_Prot_PostPulse_F0Norm'], how='all')
+    if not asp.empty:
+        df = pd.concat([asp, df], ignore_index=True)
+
     durations_present = sorted(
-        df['Duration_label'].dropna().astype(str).unique(),
+        (d for d in df['Duration_label'].dropna().astype(str).unique() if d != _ASP_DUR),
         key=_duration_sort_key)
     if not durations_present:
         logger.warning(
             "Paired actin (by fate) plot skipped: no pulse durations in EP cohort.")
         return
+
+    def _blocks(treatment):
+        """(fate, duration) blocks of one treatment: control first, then fate x pulse."""
+        out = []
+        if ((df['Treatment'] == treatment) & (df['Fate_Status'] == _ASP_FATE)).any():
+            out.append((_ASP_FATE, _ASP_DUR))
+        out += [(f, d) for f in _FATE_ORDER for d in durations_present]
+        return out
 
     treatments_present = [
         t for t in _TREATMENT_ORDER if (df['Treatment'] == t).any()
@@ -174,17 +198,23 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
     xticklabels: list = []
     cursor = 0.0
     for treatment in treatments_present:
-        for fate in _FATE_ORDER:
-            for dur in durations_present:
-                p_pre, p_post = cursor, cursor + 1.0
-                positions[(treatment, fate, dur)] = (p_pre, p_post)
-                xticks.extend([p_pre, p_post])
-                # Compact two-line label so ticks don't collide.
+        last_fate = None
+        for fate, dur in _blocks(treatment):
+            if last_fate is not None and fate != last_fate:
+                cursor += 1.6  # extra gap between fates within a treatment
+            last_fate = fate
+            p_pre, p_post = cursor, cursor + 1.0
+            positions[(treatment, fate, dur)] = (p_pre, p_post)
+            xticks.extend([p_pre, p_post])
+            # Compact two-line label so ticks don't collide.
+            if fate == _ASP_FATE:
+                block = "No\npulse"
+                xticklabels.extend([f"{block}\nbefore", f"{block}\nafter"])
+            else:
                 block = f"{_FATE_TICK_LABEL[fate]}\n{dur}"
                 xticklabels.extend([f"{block}\npre", f"{block}\npost"])
-                cursor += 2.6  # duration-block width
-            cursor += 1.6  # extra gap between fates within a treatment
-        cursor += 2.4  # extra gap between treatments
+            cursor += 2.6  # duration-block width
+        cursor += 1.6 + 2.4  # extra gap between treatments
 
     # Figure size scales with the number of columns.
     n_cols = len(xticks)
@@ -207,8 +237,8 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
         post_by_group: Dict[Tuple[str, str, str], np.ndarray] = {}
 
         for treatment in treatments_present:
-            for fate in _FATE_ORDER:
-                for dur in durations_present:
+            for fate, dur in _blocks(treatment):
+                if True:
                     pts = df.loc[
                         (df['Duration_label'] == dur)
                         & (df['Treatment'] == treatment)
@@ -221,14 +251,17 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
 
                     # Grammar routing: colour follows (treatment, dur);
                     # fate encoded via linestyle / marker fill.
+                    proto = 'ASP' if fate == _ASP_FATE else dur
                     lkw = utils.get_line_kwargs(
-                        treatment, dur, fate=fate, size=utils.SYMBOL_SIZE,
+                        treatment, proto,
+                        fate='intact' if fate == _ASP_FATE else fate,
+                        size=utils.SYMBOL_SIZE,
                     )
                     colour = lkw['color']
                     linestyle = lkw['linestyle']
                     # Pulse durations share a colour family; the marker
                     # tells them apart without colour.
-                    marker = utils.protocol_marker(dur)
+                    marker = utils.protocol_marker(proto)
 
                     pre_vals  = pts[pre_col].to_numpy()
                     post_vals = pts[post_col].to_numpy()
@@ -541,26 +574,33 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
 
     traces: Dict[Tuple[str, str, str, str], list] = {}
     durations_seen: set = set()
+    from mfae.bulk import mechanics as bm
+    control_t = bm.typical_pulse_time(grouped_data)
 
     for gk, traps in grouped_data.items():
         if not traps:
             continue
         cond_type = traps[0].metadata.condition_type
 
-        if cond_type != 'EP':
+        if cond_type not in ('EP', 'ASP'):
             continue
 
         for trap in traps:
             meta = trap.metadata
             key = (meta.full_path.name, trap.trap_id)
-            fate = fate_map.get(key)
+            if cond_type == 'ASP':
+                # Aspiration-only control, drawn in every pulse panel.
+                fate, duration = _ASP_FATE, _ASP_DUR
+            else:
+                fate = fate_map.get(key)
+                duration = meta.duration_label
             if fate is None:
                 continue
             treatment = meta.treatment
-            duration = meta.duration_label
             if treatment not in _TREATMENT_ORDER:
                 continue
-            durations_seen.add(duration)
+            if cond_type == 'EP':
+                durations_seen.add(duration)
 
             ad = getattr(trap, 'actin_data', {}) or {}
             if 'Time_s' not in ad:
@@ -569,9 +609,12 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
             if len(t_raw) == 0:
                 continue
             pf = meta.pulse_frame
-            if not (0 < pf < len(t_raw)):
+            if 0 < pf < len(t_raw):
+                t_pulse_zero = t_raw - t_raw[pf]
+            elif cond_type == 'ASP' and control_t:
+                t_pulse_zero = t_raw - t_raw[0] - control_t
+            else:
                 continue
-            t_pulse_zero = t_raw - t_raw[pf]
 
             for region in ('Body', 'Prot'):
                 mean_key = f'Actin_{region}_Mean'
@@ -645,18 +688,26 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
             ax.axhline(1.0, color='0.7', lw=0.6, ls=':', zorder=0)
 
             for treatment in _TREATMENT_ORDER:
-                for fate in _FATE_ORDER:
+                for fate in (_ASP_FATE,) + tuple(_FATE_ORDER):
+                    d_key = _ASP_DUR if fate == _ASP_FATE else dur
                     mu, sd, n = _agg(
-                        traces.get((treatment, fate, dur, region), [])
+                        traces.get((treatment, fate, d_key, region), [])
                     )
                     if mu is None:
                         continue
-                    any_data_this_dur = True
-                    lkw = utils.get_line_kwargs(
-                        treatment, dur, fate=fate, size=utils.SYMBOL_SIZE,
-                    )
+                    if fate == _ASP_FATE:
+                        lkw = utils.get_line_kwargs(
+                            treatment, 'ASP', size=utils.SYMBOL_SIZE)
+                        lkw['color'] = '0.45'
+                        lkw['markerfacecolor'] = '0.45'
+                        label = f"{treatment} aspiration only (n={n})"
+                    else:
+                        any_data_this_dur = True
+                        lkw = utils.get_line_kwargs(
+                            treatment, dur, fate=fate, size=utils.SYMBOL_SIZE,
+                        )
+                        label = f"{treatment} {_FATE_TICK_LABEL[fate]} (n={n})"
                     colour = lkw['color']
-                    label = f"{treatment} {_FATE_TICK_LABEL[fate]} (n={n})"
                     ax.plot(
                         common_t, mu,
                         markevery=max(1, len(common_t) // 10),
