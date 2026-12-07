@@ -5,7 +5,16 @@ The analysis reads the pulse (voltage, duration, pulse frame) from this name,
 and the bulk analysis groups experiments by it. The rule is defined once in
 mfae/config/naming.py.
 
-Name each experiment's data folder (and its experiment_id in the config) as:
+Where the name goes:
+  * TIFF: the FOLDER holding the images carries the name. The images inside are
+    named [Channel Identifier]_tXXXX.tif or XXXX_[Channel Identifier]_tXXXX.tif,
+    where [Channel Identifier] is C1, C2, EGFP, mCherry, ... (set it in the
+    config: membrane_channel_pattern, dye_channel_pattern, actin channel_pattern)
+    and XXXX after _t is the time point.
+  * CZI: the .czi FILE itself carries the name (its folder is not part of the
+    name; it only decides the setup, see README Step 2).
+
+Name each experiment (TIFF folder or .czi file, and its experiment_id in the config) as:
 
     YYMMDD_CellType_Treatment_Chip_Experiment-<Pressure>Pa-<Voltage>V-<Duration><unit>-frame<PulseFrame>
 
@@ -23,8 +32,10 @@ Aspiration only (no pulse): use 0V, 0ms and frame0:
     260326_MDAMB231_WT_Chip2_Experiment283-1100Pa-0V-0ms-frame0
 
 The bulk analysis groups cells with the same cell type, treatment, pressure,
-voltage and duration. Upper and lower case are ignored (WT = wt, Chip1 = CHIP1);
-the spelling most experiments use is shown. Any treatment works: WT and CytD
+voltage and duration. Upper / lower case, spaces, dots and leading zeros are
+ignored (WT = wt, Chip1 = Chip01 = CHIP 1), and WT = Wildtype, CytD =
+CytochalasinD (TREATMENT_ALIASES in mfae/bulk/loader.py); otherwise the
+spelling most experiments use is shown. Any treatment works: WT and CytD
 keep their colours, others get their own. With several cell types, groups are
 labelled "<cell type> <treatment>" (e.g. HeLa WT) and kept apart.
 

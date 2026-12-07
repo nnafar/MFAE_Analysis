@@ -169,9 +169,11 @@ MFAE/
 
 The rules:
 
-- **The setup folder's name is only a label**: it becomes the results folder
-  (`Output/Asymmetric_Efield/`). Call it what you like. The pipeline doesn't read "symmetric" or
-  "asymmetric" from it, and nothing in the analysis depends on it.
+- **The setup folder's name decides the results folder.** A name containing `symmetric` / `sym`,
+  `asymmetric` / `asym` or `aspiration` (any case) goes to `Output/Symmetric_Efield/`,
+  `Output/Asymmetric_Efield/` or `Output/Aspiration/` (see *Or list the folder that holds the
+  setups* below). Any other name is used as it is (`Output/<name>/`). Nothing else in the
+  analysis depends on it.
 - **`Aspiration` is the one name with a meaning.** The bulk analysis adds the 0 V experiments in
   `Output/Aspiration/` as controls to every setup. If your controls are in a folder with another
   name, tell the bulk analysis with `--controls <name>` (see
@@ -869,8 +871,8 @@ The bulk analysis also reads older result layouts (`Protrusion Length Detection/
 ## 7. Naming experiments
 
 The pulse settings of a run and the condition groups of the bulk analysis are both read from the
-experiment name (the folder name, or the `.czi` file name), so every experiment must follow this
-pattern (details in [`docs/experiment_naming.txt`](docs/experiment_naming.txt)):
+experiment name, so every experiment must follow this pattern (details in
+[`docs/experiment_naming.txt`](docs/experiment_naming.txt)):
 
 ```
 YYMMDD_CellType_Treatment_Chip_Experiment-<P>Pa-<V>V-<D><ms|us|s>-frame<N>
@@ -881,16 +883,52 @@ YYMMDD_CellType_Treatment_Chip_Experiment-<P>Pa-<V>V-<D><ms|us|s>-frame<N>
 `…-100V-1ms-frame10` means a 100 V, 1 ms pulse at file number 10. Any voltage or duration works;
 you never type them into the config. `0V` means aspiration only.
 
+**Where the name goes depends on the image format:**
+
+| Format | What carries the experiment name | The images |
+|---|---|---|
+| TIFF (`image_format: tiff`) | The **folder** holding the images: `YYMMDD_Cell_Treatment_Chip_Experiment-<P>Pa-<V>V-<D>ms-frame<N>/` | One `.tif` per channel and time point, named `[Channel Identifier]_tXXXX.tif` or `XXXX_[Channel Identifier]_tXXXX.tif` |
+| CZI (`image_format: czi`) | The **`.czi` file itself**: `YYMMDD_Cell_Treatment_Chip_Experiment-<P>Pa-<V>V-<D>ms-frame<N>.czi` | All channels and frames are inside the file; the folder holding it is not part of the experiment name (it only decides the setup, see [Step 2](#step-2-organise-your-data-folders-and-list-them)) |
+
+```
+TIFF                                                          CZI
+260114_MDAMB231_WT_Chip1_Experiment3-1100Pa-100V-5ms-frame10/   261119_MDAMB231_LifeAct_Chip1_Experiment2-1100Pa-100V-1ms-frame304.czi
+├── C1_t0001.tif          membrane, time point 1
+├── C1_t0002.tif
+├── C2_t0001.tif          dye
+└── ...
+(or e.g. Exp3_EGFP_t0001.tif, Exp3_mCherry_t0001.tif)
+```
+
+For TIFF images:
+
+- **`[Channel Identifier]`** is whatever names the channel in your export: `C1`, `C2`, `EGFP`,
+  `mCherry`, ... Tell the config which is which: `membrane_channel_pattern`,
+  `dye_channel_pattern` and `actin_parameters.channel_pattern` (e.g. `'C1'` / `'C2'`, or
+  `'EGFP'`). A file belongs to a channel when its name contains that text, so the identifier must
+  not also appear in the rest of the name (with `C1`, avoid a prefix such as `C1Exp_`).
+- **`_tXXXX`** is the time point; files are put in order by this number (`_t2` before `_t10`;
+  leading zeros are optional). `XXXX_` in front is optional and can be anything without the
+  channel identifier in it.
+- The folder name is what the analysis reads; the image names never carry the experiment name.
+
+For CZI files, the channels are chosen by number in the config, not by name (see
+[.czi files](#94-czi-files)).
+
 **How the bulk analysis uses the name.** Every field is read, so any cell type and any treatment
 work, not only `WT` and `CytD`:
 
 - **Grouping.** Cells are pooled into one group when their cell type, treatment, pressure,
   voltage and duration are the same. The date and chip are kept for each cell (they set the
   experiment colours and chip markers in the SuperPlots, and a replicate is one date and chip).
-- **Upper or lower case doesn't matter.** `WT`, `wt` and `Wt` are one treatment; `Chip1` and
-  `CHIP1` are one chip; `LifeAct` and `lifeact` are one treatment. The spelling used by most
-  experiments is the one shown in figures and tables, and the log lists what was merged. Other
-  differences still count: `Chip1` and `Chip01` are two chips, `WT` and `Wildtype` two treatments.
+- **Small spelling differences don't matter.** Upper / lower case, spaces, dots and leading zeros
+  are ignored in every field: `WT` = `wt`; `Chip1` = `Chip01` = `CHIP 1`; `Experiment3` =
+  `Experiment03`; `LifeAct` = `lifeact`. Treatments with the same meaning are also one:
+  `WT` = `Wildtype` = `Wild Type`, and `CytD` = `CytochalasinD` (shown as `WT` and `CytD`; the list
+  is `TREATMENT_ALIASES` in `mfae/bulk/loader.py`, add your own there). Otherwise the spelling used
+  by most experiments is shown, and the log lists every merge. Different numbers stay different
+  (`Chip1` and `Chip10`), and so do different words (`Blebb` and `Blebbistatin`, unless you add
+  them to the list).
 - **Any treatment.** WT stays blue (circles) and CytD red (squares); every other treatment gets
   its own colour family and marker. Figures list WT first, then CytD, then the others
   alphabetically. Statistics compare each treatment with WT (with no WT: the first treatment in

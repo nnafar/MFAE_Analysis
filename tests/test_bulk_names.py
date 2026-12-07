@@ -42,6 +42,20 @@ def test_name_fields_differing_only_in_case_are_one():
     assert all(m.treatment_name == m.treatment for m in metas)    # one cell type: no prefix
 
 
+def test_number_style_and_treatment_aliases_are_one():
+    metas = [_meta("260110_MDAMB231_WT_Chip1_Experiment1-1100Pa-100V-5ms-frame10"),
+             _meta("260111_MDAMB231_Wildtype_Chip01_Experiment01-1100Pa-100V-5ms-frame10"),
+             _meta("260112_MDAMB231_wild type_CHIP 1_Experiment2-1100Pa-100V-5ms-frame10"),
+             _meta("260113_MDAMB231_CytochalasinD_Chip002_Experiment3-1100Pa-0V-0ms-frame0"),
+             _meta("260114_MDAMB231_Blebb_Chip2_Experiment4-1100Pa-0V-0ms-frame0")]
+    loader.unify_names(metas)
+    assert [m.treatment for m in metas] == ["WT", "WT", "WT", "CytD", "Blebb"]
+    assert [m.chip for m in metas] == ["Chip1", "Chip1", "Chip1", "Chip2", "Chip2"]
+    assert metas[0].experiment_number == metas[1].experiment_number
+    assert loader.name_key("Chip01") == loader.name_key("chip 1") == "chip1"
+    assert loader.name_key("Chip10") != loader.name_key("Chip1")
+
+
 def test_ties_take_the_first_spelling_alphabetically():
     metas = [_meta("260110_MDAMB231_LifeAct_Chip1_Experiment1-1100Pa-100V-5ms-frame10"),
              _meta("260111_MDAMB231_lifeact_Chip1_Experiment2-1100Pa-100V-5ms-frame10")]

@@ -243,33 +243,67 @@ _condition_prefix = condition_prefix
 NAME_FIELDS = ('cell_type', 'treatment', 'chip', 'experiment_number')
 
 
+# Treatment names that mean the same thing, by their name key (name_key):
+# each group is shown under the first name. Extend as needed.
+TREATMENT_ALIASES: Dict[str, Tuple[str, ...]] = {
+    'WT':   ('wt', 'wildtype'),
+    'CytD': ('cytd', 'cytochalasind'),
+}
+_ALIAS_OF = {key: name for name, keys in TREATMENT_ALIASES.items() for key in keys}
+
+
+def name_key(value: str) -> str:
+    """
+    What a name field is compared by: upper / lower case, spaces, dots and
+    leading zeros of numbers ignored. 'Chip01', 'chip 1' and 'CHIP1' ->
+    'chip1'; 'Experiment003' -> 'experiment3'; 'Wild Type' -> 'wildtype'.
+    """
+    v = re.sub(r"[\s.]+", "", str(value).lower())
+    return re.sub(r"\d+", lambda m: str(int(m.group())), v)
+
+
+def _spelling_rank(item) -> tuple:
+    """Which spelling a group shows: the most used; ties: no spaces, no leading zeros, not all capitals."""
+    spelling, count = item
+    return (-count, ' ' in spelling, bool(re.search(r"(?<!\d)0\d", spelling)),
+            spelling.isupper() and len(spelling) > 3, spelling)
+
+
 def unify_names(metas: List[ExperimentMetadata]) -> None:
     """
     Make the name fields of the loaded experiments consistent, in place:
 
-    * Values that differ only in upper / lower case are the same (WT = wt,
-      Chip1 = CHIP1, LifeAct = lifeact): each takes the spelling used by most
-      experiments (ties: the first in alphabetical order), so they are grouped,
-      coloured and labelled together.
+    * Values with the same name_key are the same: upper / lower case, spaces,
+      dots and leading zeros don't count (WT = wt, Chip1 = Chip01 = CHIP1,
+      Experiment3 = Experiment03). Each group takes the spelling used by most
+      experiments (ties: _spelling_rank, e.g. Chip1 over Chip01 and CHIP 1).
+    * Treatment names with the same meaning are one treatment
+      (TREATMENT_ALIASES): WT = Wildtype = Wild Type, CytD = CytochalasinD,
+      shown as 'WT' and 'CytD'.
     * When more than one cell type is loaded, the cell type is put in front of
       the treatment ("HeLa WT", "MDAMB231 WT"), so every figure and table that
       groups by treatment keeps the cell types apart. `treatment_name` keeps
       the treatment alone.
+    The log lists every merge.
     """
     for attr in NAME_FIELDS:
+        def key(v, attr=attr):
+            k = name_key(v)
+            return _ALIAS_OF.get(k, k) if attr == 'treatment' else k
         spellings: Dict[str, Dict[str, int]] = {}
         for m in metas:
             v = getattr(m, attr)
-            spellings.setdefault(v.lower(), {}).setdefault(v, 0)
-            spellings[v.lower()][v] += 1
-        chosen = {low: sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-                  for low, c in spellings.items()}
-        for low, c in spellings.items():
-            if len(c) > 1:
-                logger.info(f"Name field {attr}: {', '.join(sorted(c))} are taken as one: "
-                            f"'{chosen[low]}'")
+            spellings.setdefault(key(v), {}).setdefault(v, 0)
+            spellings[key(v)][v] += 1
+        chosen = {k: (k if attr == 'treatment' and k in TREATMENT_ALIASES
+                      else sorted(c.items(), key=_spelling_rank)[0][0])
+                  for k, c in spellings.items()}
+        for k, c in spellings.items():
+            if len(c) > 1 or chosen[k] not in c:
+                logger.info(f"Name field {attr}: {', '.join(sorted(c))} taken as one: "
+                            f"'{chosen[k]}'")
         for m in metas:
-            setattr(m, attr, chosen[getattr(m, attr).lower()])
+            setattr(m, attr, chosen[key(getattr(m, attr))])
     for m in metas:
         m.treatment_name = m.treatment
     cell_types = sorted({m.cell_type for m in metas})
