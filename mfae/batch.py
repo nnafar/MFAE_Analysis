@@ -12,9 +12,11 @@ Batch runs: analyse every experiment in the folders you choose, with one config.
   for a CZI config, each folder holding .tif files for a TIFF config. Only
   names that follow the experiment-naming rule are taken; the pulse and
   ep / asp (0 V = aspiration only) come from each name.
-* Results go to Output/<setup>/<experiment>/. <setup> is the folder's name
-  (Symmetric_Efield, Aspiration) or, for a condition folder such as 5ms_100V
-  (or 100V_5ms), the setup folder holding it (Asymmetric_Efield); --setup NAME sets it. So
+* Results go to Output/<setup>/<experiment>/. <setup> is the nearest folder
+  named Symmetric_Efield, Asymmetric_Efield or Aspiration (KNOWN_SETUPS) at or
+  below the listed folder, so one listed folder may hold several setups. Else
+  it is the listed folder's name or, for a condition folder such as 5ms_100V
+  (or 100V_5ms), the setup folder holding it; --setup NAME sets it. So
   different setups are never mixed, and configs for parts of one setup
   still fill the same setup folder.
 * Pass 1 does the interactive setup of every experiment, one after another
@@ -120,6 +122,33 @@ def setup_name(folder: Path) -> str:
     return folder.name
 
 
+# Setup folders recognised by name wherever they sit below a listed folder, so
+# one listed folder can hold several setups (MFAE/Symmetric_Efield,
+# MFAE/Aspiration, ...) and each experiment still goes to its own setup.
+KNOWN_SETUPS = ("Symmetric_Efield", "Asymmetric_Efield", "Aspiration")
+_KNOWN = {s.lower(): s for s in KNOWN_SETUPS}
+
+
+def experiment_setup(experiment: Path, root: Path) -> str:
+    """
+    Setup (results sub-folder) of one experiment found under the listed folder
+    `root`: the nearest folder named like a known setup (KNOWN_SETUPS) between
+    the experiment and `root`, both included; else setup_name(root). So a
+    listed folder holding Symmetric_Efield/ and Aspiration/ sends each
+    experiment to Output/Symmetric_Efield/ or Output/Aspiration/, and a listed
+    setup or condition folder works as before.
+    """
+    experiment, root = Path(experiment), Path(root)
+    try:
+        rel = experiment.parent.relative_to(root).parts
+    except ValueError:
+        rel = ()
+    for name in reversed((root.name,) + rel):
+        if name.lower() in _KNOWN:
+            return _KNOWN[name.lower()]
+    return setup_name(root)
+
+
 def setup_for_experiment(experiment: Path, folders: List[Path]) -> str:
     """
     Setup (results sub-folder) of one experiment run on its own with a config
@@ -130,8 +159,8 @@ def setup_for_experiment(experiment: Path, folders: List[Path]) -> str:
     for folder in folders:
         f = os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/")
         if exp == f or exp.startswith(f + os.sep):
-            return setup_name(Path(folder))
-    return setup_name(Path(experiment).parent)
+            return experiment_setup(Path(experiment), Path(folder))
+    return experiment_setup(Path(experiment), Path(experiment).parent)
 
 
 def batch_folders_and_format(config_path: Path, folders: Optional[List[str]]) -> Tuple[List[Path], str]:
@@ -173,8 +202,21 @@ def run_batch(args) -> int:
         except (FileNotFoundError, OSError) as e:
             logger.error(str(e))
             return 1
-        setup = args.setup or setup_name(root)
-        logger.info(f"{root}: {len(found.experiments)} experiment(s) ({what}) -> Output/{setup}/")
+        setups = {e: args.setup or experiment_setup(e, root) for e in found.experiments}
+        counts: Dict[str, int] = {}
+        for s in setups.values():
+            counts[s] = counts.get(s, 0) + 1
+        logger.info(f"{root}: {len(found.experiments)} experiment(s) ({what})"
+                    + "".join(f"\n    {n} -> Output/{s}/" for s, n in sorted(counts.items())))
+        unsorted = [e for e in found.experiments if not args.setup and e.parent != root
+                    and setups[e] == root.name and root.name.lower() not in _KNOWN
+                    and not CONDITION_FOLDER.match(root.name)]
+        if unsorted:
+            logger.warning(
+                f"{len(unsorted)} experiment(s) in sub-folders of '{root}' are in no folder named "
+                f"like a setup ({', '.join(KNOWN_SETUPS)}), so they go to Output/{root.name}/. "
+                f"If '{root.name}' holds several setups, name its sub-folders like that, list "
+                f"each setup folder instead, or give --setup NAME.")
         for p in found.badly_named:
             logger.warning(f"Skipped (name doesn't follow the naming rule): {p}")
         if found.other_format:
@@ -182,7 +224,7 @@ def run_batch(args) -> int:
             logger.warning(f"Also found {len(found.other_format)} {other} in {root}; they need a "
                            f"config with image_format: {'tiff' if image_format == 'czi' else 'czi'} "
                            f"and are not analysed in this batch.")
-        selected += [(e, out_base / setup) for e in found.experiments]
+        selected += [(e, out_base / setups[e]) for e in found.experiments]
     if not selected:
         logger.error(f"No {what} with a valid experiment name in: " + ", ".join(map(str, roots)))
         return 1

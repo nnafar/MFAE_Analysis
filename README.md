@@ -204,6 +204,14 @@ after `--batch`: `--batch "E:/Data/MFAE/Aspiration"`. A symmetric `.czi` file pl
 asymmetric setup folder would be pooled with the asymmetric data. Nothing checks this, so keep each
 setup's data in its own folder.
 
+**Or list the folder that holds the setups.** Folders named `Symmetric_Efield`,
+`Asymmetric_Efield` or `Aspiration` are recognised wherever they sit inside a listed folder, so
+listing `C:\Data\MFAE` (which holds `Symmetric_Efield\` and `Aspiration\`) sends each experiment to
+`Output/Symmetric_Efield/` or `Output/Aspiration/`. The log shows how many experiments go to each
+setup. Experiments that are in none of these folders go to a results folder named after the listed
+folder (here `Output/MFAE/`), and the run warns about that. Setup folders with other names only
+work if you list them on their own.
+
 ### Step 3: check everything first
 
 Terminal (Windows, macOS, Linux; built-in terminal of VS Code, PyCharm, ...):

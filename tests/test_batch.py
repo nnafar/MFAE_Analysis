@@ -365,3 +365,21 @@ def test_bulk_says_when_there_are_no_shared_controls(tmp_path, monkeypatch, capl
     seen.clear()
     assert bulk_run.main(["--output-root", str(out), "--controls", "Controls"]) == 0
     assert ("Symmetric_Efield", ["Controls"]) in seen
+
+
+def test_one_listed_folder_with_several_setups_sorts_each_experiment(tmp_path):
+    """data_folder: MFAE, holding Symmetric_Efield/, Aspiration/ and Asymmetric_Efield/5ms_100V/."""
+    root = tmp_path / "MFAE"
+    sym = root / "Symmetric_Efield" / "261119" / f"{CZI}.czi"
+    asp = root / "Aspiration" / f"{ASP}.czi"
+    asym = root / "Asymmetric_Efield" / "5ms_100V" / f"{PULSED}.czi"
+    other = root / "Misc" / f"{PULSED}.czi"
+    assert batch.experiment_setup(sym, root) == "Symmetric_Efield"
+    assert batch.experiment_setup(asp, root) == "Aspiration"
+    assert batch.experiment_setup(asym, root) == "Asymmetric_Efield"
+    assert batch.experiment_setup(other, root) == "MFAE"               # no setup folder: as before
+    # Listed setup or condition folders work as before
+    assert batch.experiment_setup(asym, root / "Asymmetric_Efield" / "5ms_100V") == "Asymmetric_Efield"
+    assert batch.experiment_setup(sym, root / "Symmetric_Efield") == "Symmetric_Efield"
+    # A single run with a config listing MFAE goes to the same place
+    assert batch.setup_for_experiment(asp, [root]) == "Aspiration"
