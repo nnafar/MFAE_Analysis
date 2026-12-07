@@ -14,8 +14,9 @@ Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/ with a README.txt
     2_Electroporation/        fate, dye uptake, dye timing per region
     3_Actin/                  actin traces
     4_Combined/               model-free fits and cross-category figures
-each with one folder per cohort (Aspiration_<Treatment>/, Aspiration/, <pulse>/,
-All_conditions/). The plot code below writes into phase folders under _staging/
+each split into Tables/ (.csv, .tex) and Figures/Conditions_compared/ (cohorts
+compared) or Figures/Single_condition/<cohort>/ (one cohort: fit of every cell,
+value per trap). The plot code below writes into phase folders under _staging/
 (the folder names in the comments); bl.sort_into_categories moves each file to
 its category at the end of the run.
 """

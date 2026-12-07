@@ -704,18 +704,33 @@ Output/Bulk_Analysis_results/
                            above: mechanics by fate, uptake vs mechanics, actin vs mechanics, protrusion
                            length around the pulse and over the whole recording, trap position
 
-Inside each category, one folder per cohort:
-    Aspiration_<Treatment>/   aspiration-only cells of one treatment (e.g. Aspiration_WT/)
-    Aspiration/               aspiration-only cells pooled, as a cohort of the before-pulse comparisons
-    <pulse>/                  one pulse condition (e.g. 100V_5ms/)
-    All_conditions/           treatments or cohorts compared
+Inside each category (example: 1_Mechanics):
+1_Mechanics/
+├── Tables/                         every .csv and .tex of the category
+│                                   (Cell_size_and_solidity_summary.csv/.tex, ...)
+└── Figures/
+    ├── Conditions_compared/        cohorts pooled and compared: SuperPlots of fitted parameters,
+    │                               mean traces, correlations (Viscoelastic_parameters_before_pulse_
+    │                               by_condition.pdf, Cell_body_area_by_condition.pdf, ...)
+    └── Single_condition/           one cohort per folder: the fit of every cell, a value per trap
+        ├── Aspiration_WT/          aspiration-only cells of one treatment
+        ├── Aspiration_pooled/      all aspiration-only cells, as a cohort of the before-pulse comparisons
+        └── 100V_5ms/               one pulse condition
 ```
+
+**Single condition vs compared.** A figure in `Single_condition/<cohort>/` shows one cohort cell by
+cell or trap by trap: `Viscoelastic_fit_per_cell_...`, `Model-free_fit_per_cell_...`,
+`Uptake_fit_per_cell_...` (the fit of every cell, to check the fits), `..._per_trap_...`, `Fate_pie_...`.
+A figure in `Conditions_compared/` pools the cells of each cohort and compares cohorts (SuperPlots
+of the fitted parameters, mean traces, correlations). A table written for one cohort gets the cohort
+at the end of its name.
 
 A figure goes to the category of what it shows; a figure that relates two categories (e.g. uptake
 against stiffness, or pre-pulse mechanics split by fate) goes to `4_Combined/`. The phase is in the
 file name (`..._before_pulse_...`, `..._around_pulse_...`, `..._whole_recording_...`). The plot code
 first writes into phase folders under `_staging/`; at the end of the run each file is renamed and
-sorted into its category (`CATEGORY_RULES` in `mfae/bulk/layout.py`; a name not in the table goes by
+sorted into its category, then into `Tables/` or `Figures/` (`destination()` in `mfae/bulk/layout.py`;
+a single-condition figure the plot code wrote among the comparisons is placed by the pulse in its name) (`CATEGORY_RULES` in `mfae/bulk/layout.py`; a name not in the table goes by
 keyword, otherwise to `4_Combined/`). A `_staging/` folder left in a run means it was interrupted.
 
 The treatment and pulse folders are made for the conditions in your data; folders a run writes
@@ -728,7 +743,8 @@ The bulk analysis pools the per-region dye timing of each experiment (see the dy
 [Checking the results](#4-checking-the-results)): the onset after the pulse, the time to half rise
 (t50) and the onset delays of the tip, the whole protrusion, the body pole and the whole body, read
 from each experiment's `0_Overview/trap_summary.csv`, and the `Tip/Prot/Pole/Body_dF_F0` traces from
-`Trap_XX_dye_uptake.csv`. Only pulsed cells with dye data are used. In `2_Electroporation/All_conditions/`:
+`Trap_XX_dye_uptake.csv`. Only pulsed cells with dye data are used. Tables in `2_Electroporation/Tables/`,
+figures in `2_Electroporation/Figures/Conditions_compared/`:
 
 | File | Shows |
 |---|---|
@@ -752,13 +768,10 @@ pipeline now takes per-trap dye values (`F0_*`, `Onset_Threshold_*`, `Noise_*`, 
 
 `1_Mechanics/` holds two sets of viscoelastic fits (Kelvin-Voigt / Jeffreys / Burgers, best by AICc):
 
-- **Aspiration-only cells**, over the whole aspiration: `Aspiration_<treatment>/Viscoelastic_fit_per_cell_<treatment>.pdf`
-  (one panel per cell) and `All_conditions/Viscoelastic_parameters_by_treatment.pdf` (SuperPlot).
-- **Before the pulse**, for pulsed and aspiration-only cells on the same window (the last part
-  before the pulse; aspiration-only cells: the same length from entry):
-  `<pulse>/` or `Aspiration/Viscoelastic_fit_per_cell_before_pulse_<cohort>.pdf` (one panel per cell,
-  R² below 0.85 in red; these cells are left out of the SuperPlot) and
-  `All_conditions/Viscoelastic_parameters_before_pulse_by_condition.pdf` (SuperPlot of E, E1, η1, η2, τ).
+| Fits | Every cell (`Figures/Single_condition/<cohort>/`) | Parameters compared (`Figures/Conditions_compared/`) |
+|---|---|---|
+| Aspiration-only cells, whole aspiration | `Aspiration_<treatment>/Viscoelastic_fit_per_cell_<treatment>.pdf` | `Viscoelastic_parameters_by_treatment.pdf` |
+| Before the pulse, pulsed and aspiration-only cells on the same window (the last part before the pulse; aspiration-only cells: the same length from entry) | `<pulse>/` or `Aspiration_pooled/Viscoelastic_fit_per_cell_before_pulse_<cohort>.pdf` (R² below 0.85 in red; these cells are left out of the SuperPlot) | `Viscoelastic_parameters_before_pulse_by_condition.pdf` (E, E1, η1, η2, τ) |
 
 A fit needs at least 15 frames. Pulsed cells with fewer frames before the pulse (e.g. a pulse at
 frame 10) get no pre-pulse fit, and a setup without aspiration-only experiments gets no
@@ -772,7 +785,7 @@ Cohorts in the SuperPlots are labelled `No pulse`, then each pulse with voltage,
 ### Cell size and solidity
 
 Body area, protrusion area and body solidity (body area / convex hull area, 1 = convex) per cohort,
-in `1_Mechanics/All_conditions/`. Each value is the trap's median over the 10 frames before the
+figures in `1_Mechanics/Figures/Conditions_compared/`, tables in `1_Mechanics/Tables/`. Each value is the trap's median over the 10 frames before the
 pulse (aspiration-only cells: the last 10 frames), so pulsed and aspiration-only cells are compared
 before anything happened to them.
 
@@ -789,7 +802,8 @@ The columns (`Cell_Body_Area_um2`, `Cell_Prot_Area_um2`, `Cell_Body_Solidity`) a
 **File names say what a figure shows, then how it is grouped, then the cohort**, e.g.
 `Viscoelastic_parameters_before_pulse_by_fate.pdf`, `Protrusion_length_whole_recording_by_condition.pdf`,
 `Max_protrusion_length_per_trap_100V_1ms_intact.pdf`, `Fate_pie_LifeAct_1ms.pdf`. The category folder gives
-what kind of result it is and the cohort folder the condition. Words used:
+what kind of result it is, `Tables/` or `Figures/` the file type, and
+`Single_condition/<cohort>/` or `Conditions_compared/` whether one cohort or several are shown. Words used:
 
 | Word | Means |
 |---|---|

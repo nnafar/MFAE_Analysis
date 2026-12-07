@@ -84,7 +84,8 @@ def test_bulk_results_go_to_one_folder_with_a_folder_per_setup(tmp_path, monkeyp
     rel = sorted(p.relative_to(out).parts[:2] for p in made)
     assert rel == [("Bulk_Analysis_results", "Asymmetric_Efield"), ("Bulk_Analysis_results", "Symmetric_Efield")]
     for r in made:
-        assert (r / "1_Mechanics" / "All_conditions" / "Protrusion_length_before_pulse_by_condition.pdf").exists()
+        assert (r / "1_Mechanics" / "Figures" / "Conditions_compared"
+                / "Protrusion_length_before_pulse_by_condition.pdf").exists()
         assert not (r / "_staging").exists()
         assert "Protrusion_length_before_pulse_by_condition.pdf" in (r / "README.txt").read_text()
     # a second run does not treat Bulk_Analysis_results as a setup
@@ -142,27 +143,51 @@ def test_categories(name, cat):
     assert bl.category_of(name) == cat
 
 
-def test_sort_into_categories_keeps_the_cohort_folder(tmp_path):
-    out = bl.build(tmp_path, treatments=["WT", "CytD"], pulses=[(100, "5ms")])
+def test_sort_into_categories_splits_tables_and_figures(tmp_path):
+    out = bl.build(tmp_path, treatments=["WT", "CytD"], pulses=[(100, "5ms"), (100, "100us")])
     assert out['tables'] == tmp_path / "0_Tables" and "_staging" in out['asp'].parts
+    F, S, C, T = "Figures", "Figures/Single_condition", "Figures/Conditions_compared", "Tables"
     files = {
-        out['asp_by_treatment']['WT'] / "Thesis_ASP_Visco_Parameter_Boxplots.pdf": "1_Mechanics/Aspiration_WT",
-        out['asp_all'] / "Thesis_ASP_Actin_Baselines.pdf": "3_Actin/All_conditions",
-        out['pre_by_pulse']['ASP'] / "Thesis_MI_Boxplot_ASP.pdf": "1_Mechanics/Aspiration",
-        out['at_by_pulse']['5ms'] / "Thesis_Fate_Pie_WT_5ms.pdf": "2_Electroporation/100V_5ms",
-        out['whole_all'] / "Thesis_MI_WholeTrace_Parameter_Boxplots.pdf": "4_Combined/All_conditions",
-        out['at_all'] / "Dye_region_timing_summary.csv": "2_Electroporation/All_conditions",
+        out['asp_by_treatment']['WT'] / "Thesis_ASP_BestFit_Panel_WT.pdf":
+            f"1_Mechanics/{S}/Aspiration_WT/Viscoelastic_fit_per_cell_WT.pdf",
+        out['asp_all'] / "Thesis_ASP_Visco_Parameter_Boxplots.pdf":
+            f"1_Mechanics/{C}/Viscoelastic_parameters_by_treatment.pdf",
+        out['asp_all'] / "Thesis_ASP_Actin_Baselines.pdf": f"3_Actin/{C}/Actin_baseline_by_treatment.pdf",
+        out['pre_by_pulse']['ASP'] / "Thesis_MI_Boxplot_ASP.pdf":
+            f"1_Mechanics/{S}/Aspiration_pooled/Max_protrusion_length_per_trap_aspiration.pdf",
+        out['at_by_pulse']['5ms'] / "Thesis_Fate_Pie_WT_5ms.pdf": f"2_Electroporation/{S}/100V_5ms/Fate_pie_WT_5ms.pdf",
+        # single-condition figures the plot code puts in All_conditions: cohort from the name
+        out['whole_all'] / "Thesis_Uptake_BestFit_Panel_WT_5ms.pdf":
+            f"2_Electroporation/{S}/100V_5ms/Uptake_fit_per_cell_WT_5ms.pdf",
+        out['whole_all'] / "MI_WholeTrace_Fits_Panel_EP-whole_100V_100us_(intact).png":
+            f"4_Combined/{S}/100V_100us/Model-free_fit_per_cell_whole_recording_100V_100us_intact.png",
+        out['whole_all'] / "Thesis_MI_WholeTrace_Parameter_Boxplots.pdf":
+            f"4_Combined/{C}/Model-free_parameters_whole_recording_by_condition.pdf",
+        out['at_all'] / "Dye_region_timing_summary.csv": f"2_Electroporation/{T}/Dye_region_timing_summary.csv",
+        out['whole_all'] / "Thesis_Uptake_Kinetics_WT_tau_only_intact.tex":
+            f"2_Electroporation/{T}/Uptake_kinetics_table_WT_intact.tex",
+        out['at_by_pulse']['5ms'] / "Counts.csv": f"4_Combined/{T}/Counts_100V_5ms.csv",
     }
     for f in files:
         f.write_text("x")
     (out['tables'] / "mechanics_results_all_traps.csv").write_text("x")
     bl.rename_outputs(tmp_path)
     moved = bl.sort_into_categories(tmp_path)
-    assert len(moved) == len(files)
-    targets = sorted(Path(v).parent.as_posix() for v in moved.values())
-    assert targets == sorted(files.values())
+    assert sorted(moved.values()) == sorted(files.values())
     assert (out['tables'] / "mechanics_results_all_traps.csv").exists()
     assert not (tmp_path / "_staging").exists()
     readme = bl.write_readme(tmp_path).read_text()
-    for name, _ in bl.CATEGORIES.values():
+    assert "Conditions_compared" in readme and "Single_condition" in readme
+    for name in ("1_Mechanics", "2_Electroporation", "3_Actin", "4_Combined"):
         assert f"{name}/" in readme
+
+
+def test_pulses_of_one_duration_get_their_own_folder():
+    """The plot code shares one staging folder between 50 V and 100 V, 1 ms; a file naming its
+    exact pulse goes to that pulse's folder, one that does not keeps the shared folder."""
+    known = {'50V_100V_1ms'}
+    d = bl.destination(('_staging', '2_Before_Pulse', '50V_100V_1ms',
+                        'Max_protrusion_length_per_trap_50V_1ms_intact.pdf'), known)
+    assert d == ('1_Mechanics', 'Figures', 'Single_condition', '50V_1ms', d[-1])
+    d = bl.destination(('_staging', '3_At_Pulse', '50V_100V_1ms', 'Fate_pie_LifeAct_1ms.pdf'), known)
+    assert d[3] == '50V_100V_1ms'
