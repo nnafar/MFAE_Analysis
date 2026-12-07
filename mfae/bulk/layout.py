@@ -281,7 +281,7 @@ PLOT_NOTES = [
     ("Mechanics_by_trap_position",        "fitted parameters against trap position (control)"),
     ("Body_volume_vs_stiffness_E",        "cell body volume against stiffness E (control)"),
     ("Max_protrusion_length_vs_viscoelastic", "maximum protrusion length against fitted parameters"),
-    ("Actin_vs_viscoelastic",             "actin intensity against fitted parameters"),
+    ("Actin_vs_viscoelastic",             "actin baseline F0 (ADU) against the viscoelastic parameters, aspiration-only cells"),
     ("Actin_baseline_by_treatment",       "actin baseline (F0) per treatment"),
     ("Actin_over_time_by_treatment",      "actin intensity over time per treatment"),
     ("Actin_around_pulse",                "actin intensity aligned to the pulse"),

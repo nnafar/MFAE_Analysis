@@ -2547,152 +2547,110 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
 
 def plot_thesis_asp_actin_vs_mechanics(mechanics_df: pd.DataFrame,
                                         output_dir: Path,
-                                        title_size: int = 14,
-                                        axis_label_size: int = 14,
-                                        tick_label_size: int = 14,
-                                        annotation_size: int = 14,
-                                        legend_size: int = 14,
-                                        ) -> None:
+                                        **_old_font_kwargs) -> None:
     """
-    Scatter: pre-pulse actin (F0-normalised) vs elastic modulus E, per cell.
-    Two panels: body and protrusion. Spearman ρ annotated per treatment.
+    Actin baseline against the viscoelastic parameters, per aspiration-only
+    cell: rows = region (body, protrusion), columns = E, eta1, tau. x is the
+    actin baseline F0 (ADU), the amount of actin before aspiration; the
+    F0-normalised mean (I/F0) is about 1 in every cell by construction and
+    would put all cells on one vertical line. Spearman rho and p per
+    treatment in each panel, dashed least-squares line (on log y).
 
-    Filters to ASP intact cells with a valid viscoelastic fit.
+    Sized for the A4 text width (16 cm), 8/9 pt text; one legend above.
     """
     from scipy import stats
-    import numpy as np
-    import pandas as pd
-    import matplotlib.pyplot as plt
+    from matplotlib.ticker import MaxNLocator, LogLocator, FuncFormatter, NullFormatter
 
     if mechanics_df is None or mechanics_df.empty:
         return
-
     df = mechanics_df.loc[
         (mechanics_df['Condition_Type'] == 'ASP')
         & (mechanics_df['Fate_Status'] == 'intact')
         & mechanics_df['E_Pa'].notna()
         & (mechanics_df['Visco_R2_Flag'] == True)
     ].copy()
-
     if df.empty:
         logger.warning("Actin-vs-E plot skipped: no ASP intact cells with valid E.")
         return
 
+    regions = [('Body', 'F0_Body', 'body'), ('Prot', 'F0_Prot', 'protrusion')]
+    regions = [r for r in regions if r[1] in df.columns
+               and pd.to_numeric(df[r[1]], errors='coerce').notna().any()]
+    if not regions:
+        logger.warning("Actin-vs-E plot skipped: no actin baseline (F0) values.")
+        return
     mech_panels = [
-        ('E_Pa',       r"$E$ (Pa)",                   True),
-        ('eta1_Pa_s', r"$\eta_1$ (Pa$\cdot$s)",           True),
-        ('Tau_s',     r"$\tau$ (s, Kelvin-Voigt only)",   True),
+        ('E_Pa',      r"$E$ (Pa)"),
+        ('eta1_Pa_s', r"$\eta_1$ (Pa$\cdot$s)"),
+        ('Tau_s',     r"$\tau$ (s)"),
     ]
-    fig, axes = plt.subplots(2, 3, figsize=(10.5, 6.4), sharey=False)
-    
-    for row_idx, region in enumerate(('Body', 'Prot')):
-        actin_col = f'Actin_{region}_PrePulse_F0Norm'
-        for col_idx, (mech_col, mech_label, use_log) in enumerate(mech_panels):
-            ax = axes[row_idx, col_idx]
+    treatments = [t for t in utils.order_treatments(set(df['Treatment'].astype(str)))]
 
-            ax.tick_params(axis='both', which='both', labelsize=tick_label_size)
-
-            # --- Set scale FIRST so line drawing & dashing calculate correctly ---
-            if use_log:
-                ax.set_yscale('log')
-
-            if actin_col not in df.columns or mech_col not in df.columns:
-                ax.set_visible(False)
-                continue
-
-            for treatment in _TREATMENT_ORDER:
-                sub = df.loc[df['Treatment'] == treatment, [actin_col, mech_col]].copy()
-                
-                # Convert columns explicitly to float
-                x_series = pd.to_numeric(sub[actin_col], errors='coerce')
-                y_series = pd.to_numeric(sub[mech_col], errors='coerce')
-                
-                # Safe finite mask on numeric Series
-                mask = np.isfinite(x_series) & np.isfinite(y_series)
-                if use_log:
-                    mask &= (y_series > 0)
-
-                sub = sub[mask].copy()
-                sub[actin_col] = x_series[mask]
-                sub[mech_col] = y_series[mask]
-
-                if sub.empty:
+    fig, axes = plt.subplots(len(regions), 3, figsize=(6.3, 2.0 * len(regions) + 0.5),
+                             sharey='col', squeeze=False, layout='constrained')
+    n_text_rows = [0, 0, 0]
+    for r_i, (region, xcol, region_name) in enumerate(regions):
+        for c_i, (ycol, ylabel) in enumerate(mech_panels):
+            ax = axes[r_i, c_i]
+            ax.set_yscale('log')
+            lines = []
+            for treatment in treatments:
+                sub = df.loc[df['Treatment'].astype(str) == treatment]
+                x = pd.to_numeric(sub[xcol], errors='coerce').to_numpy(dtype=float)
+                y = pd.to_numeric(sub.get(ycol), errors='coerce').to_numpy(dtype=float)
+                ok = np.isfinite(x) & np.isfinite(y) & (y > 0)
+                x, y = x[ok], y[ok]
+                if len(x) == 0:
                     continue
-                
                 colour = _TREATMENT_COLOR[treatment]
-                ax.scatter(sub[actin_col], sub[mech_col], s=utils.SYMBOL_AREA,
-                           color=colour, marker=utils.get_style_marker(treatment),
-                           edgecolor=colour, linewidths=0.4,
-                           alpha=0.75, label=f"{treatment} (n={len(sub)})")
-
-                # SAFE CHECK: Needs at least 5 points AND non-zero variance
-                x_vals = sub[actin_col].values
-                y_vals = sub[mech_col].values
-                
-                if len(sub) >= 5 and np.std(x_vals) > 0 and np.std(y_vals) > 0:
-                    try:
-                        # --- 1. Compute Spearman correlation ---
-                        res = stats.spearmanr(x_vals, y_vals)
-                        rho = getattr(res, 'statistic', res[0] if isinstance(res, (tuple, list, np.ndarray)) else res)
-                        p = getattr(res, 'pvalue', res[1] if isinstance(res, (tuple, list, np.ndarray)) else np.nan)
-                        
-                        rho_val = float(rho) if hasattr(rho, '__float__') else float(np.asarray(rho).item())
-                        p_val = float(p) if hasattr(p, '__float__') else float(np.asarray(p).item())
-
-                        if np.isfinite(rho_val):
-                            y_anchor = _annotation_anchor(treatment)
-                            ax.text(0.03, y_anchor,
-                                    rf"$\rho_{{{_mathtext(treatment)}}}={rho_val:.2f}$ (p={p_val:.2g})",
-                                    transform=ax.transAxes, fontsize=annotation_size,
-                                    color=colour, va='top')
-
-                        # --- 2. Fit and plot trendline ---
-                        # Only 2 points needed for a straight line; avoids overlapping dash artifacts
-                        x_line = np.array([x_vals.min(), x_vals.max()])
-                        
-                        if use_log:
-                            slope, intercept = np.polyfit(x_vals, np.log10(y_vals), 1)
-                            y_line = 10 ** (slope * x_line + intercept)
-                        else:
-                            slope, intercept = np.polyfit(x_vals, y_vals, 1)
-                            y_line = slope * x_line + intercept
-
-                        # Clean dashed line with explicit dash/gap spacing (5pt dash, 5pt space)
-                        ax.plot(
-                            x_line, 
-                            y_line, 
-                            color=colour, 
-                            linestyle='--', 
-                            dashes=(5, 5),
-                            linewidth=1.2, 
-                            alpha=0.5,
-                            zorder=1
-                        )
-
-                    except Exception as err:
-                        logger.debug(f"Spearman or trendline computation skipped for {treatment} ({region}/{mech_col}): {err}")
-
-            if use_log:
-                ax.set_yscale('log')
-            if row_idx == 1:
-                ax.set_xlabel(rf"Actin $I/F_0$ ({region.lower()}, pre-pulse)", fontsize=axis_label_size)
-            if col_idx == 0:
-                ax.set_ylabel(f"{region}\n{mech_label}", fontsize=axis_label_size)
-            else:
-                ax.set_ylabel(mech_label, fontsize=axis_label_size)
+                ax.scatter(x, y, s=28, color=colour, marker=utils.get_style_marker(treatment),
+                           edgecolor='white', linewidths=0.4, alpha=0.85, zorder=3,
+                           label=f"{treatment} (n={len(x)})" if (r_i, c_i) == (0, 0) else None)
+                if len(x) >= 5 and np.std(x) > 0 and np.std(y) > 0:
+                    res = stats.spearmanr(x, y)
+                    rho, p = float(res[0]), float(res[1])
+                    if np.isfinite(rho):
+                        lines.append((f"ρ = {rho:.2f}, p = {p:.2g}", colour))
+                    slope, icpt = np.polyfit(x, np.log10(y), 1)
+                    xl = np.array([x.min(), x.max()])
+                    ax.plot(xl, 10 ** (slope * xl + icpt), color=colour, ls='--',
+                            lw=1.0, alpha=0.6, zorder=2)
+            for k, (text, colour) in enumerate(lines):
+                ax.text(0.03, 0.98 - 0.085 * k, text, transform=ax.transAxes,
+                        fontsize=7, color=colour, va='top', ha='left')
+            n_text = max(n_text_rows[c_i], len(lines))
+            n_text_rows[c_i] = n_text
+            ax.xaxis.set_major_locator(MaxNLocator(4))
+            # plain numbers on the log axis (100, 200, 500, ...), no minor labels
+            ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+            ax.yaxis.set_minor_formatter(NullFormatter())
+            ax.tick_params(labelsize=8)
             ax.spines['top'].set_visible(False)
             ax.spines['right'].set_visible(False)
-            plt.setp(ax.get_xticklabels(), rotation=30, ha='right')
+            if c_i == 0:
+                ax.set_ylabel(f"{region_name.capitalize()}\n{ylabel}", fontsize=9)
+            else:
+                ax.set_ylabel(ylabel, fontsize=9)
+            ax.set_xlabel(rf"Actin $F_0$, {region_name} (ADU)", fontsize=9)
 
-    # Add legend safely if artists exist on axes[0, 0]
+    # headroom above the points for the statistics lines (log axis: in decades)
+    for c_i in range(3):
+        if not n_text_rows[c_i]:
+            continue
+        lo, hi = axes[0, c_i].get_ylim()
+        span = np.log10(hi) - np.log10(lo)
+        frac = min(0.085 * n_text_rows[c_i] + 0.03, 0.45)
+        axes[0, c_i].set_ylim(lo, 10 ** (np.log10(lo) + span / (1 - frac)))
+
     handles, labels = axes[0, 0].get_legend_handles_labels()
     if handles:
-        axes[0, 0].legend(handles, labels, frameon=False, fontsize=legend_size, loc='lower right')
-
-    plt.tight_layout()
+        fig.legend(handles, labels, loc='outside upper center', ncol=min(len(handles), 4),
+                   frameon=False, fontsize=8)
     utils.save_plot_pdf(output_dir / "Thesis_ASP_Actin_vs_E.pdf")
-    plt.close()
+    plt.close(fig)
     logger.info("Actin-vs-E scatter written.")
+
 
 def plot_thesis_asp_trap_dependency(mechanics_df: pd.DataFrame,
                                      output_dir: Path) -> None:
