@@ -43,9 +43,11 @@ def test_correlation_table_finds_planted_relation():
 def test_new_figures_are_core():
     for name in ("Creep_rate_before_vs_after_pulse.pdf", "Power_law_parameters_whole_recording.pdf",
                  "Parameter_correlation_matrix.pdf", "Uptake_over_time_by_region_WT.pdf",
-                 "Uptake_fit_parameters_by_region_WT.pdf"):
+                 "Uptake_fit_parameters_by_region_WT.pdf", "Uptake_over_time_tip_and_pole_WT.pdf"):
         assert layout.is_core(name), name
     assert not layout.is_core("Trap_position_heatmap_WT.pdf")
+    # overlaps with the other uptake-over-time figures: extras only
+    assert not layout.is_core("Uptake_over_time_by_condition_WT.pdf")
 
 
 def test_extras_gate_only_in_bulk_run(tmp_path):

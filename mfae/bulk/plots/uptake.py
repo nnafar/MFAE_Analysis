@@ -3329,15 +3329,19 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
     col_keys = [(m, a) for m in metrics for a in arms]
 
     n_rows, n_cols = len(row_keys), len(col_keys)
-    gap = 0.6                                     # space between metric groups
+    gap = 0.8                                     # space between metric groups
     x_of = {k: i + gap * metrics.index(k[0]) for i, k in enumerate(col_keys)}
-    width = 1.9 + 0.42 * n_cols + gap * (len(metrics) - 1) * 0.42 + 1.5
-    height = 1.0 + 0.30 * n_rows
+    col_w = 0.5                                   # inches per column: room for the dots
+    width = 2.4 + col_w * (n_cols + gap * (len(metrics) - 1)) + 1.4
+    height = 1.6 + 0.32 * n_rows
     fig, ax = plt.subplots(figsize=(width, height))
     neg, pos = utils.BLUE_TO_RED[0], utils.BLUE_TO_RED[-1]
 
     for (m, a), x in x_of.items():
         ax.axvline(x, color='0.9', lw=0.6, zorder=0)
+    for i in range(1, len(metrics)):              # separate the metric groups
+        left = max(x for k, x in x_of.items() if k[0] == metrics[i - 1])
+        ax.axvline(left + (1 + gap) / 2, color='0.6', lw=0.8, zorder=0)
     for y in range(n_rows):
         ax.axhline(y, color='0.9', lw=0.6, zorder=0)
 
@@ -3359,9 +3363,10 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
                         for p, r in row_keys], fontsize=8)
     ax.set_ylim(n_rows - 0.5, -0.5)               # first row on top
     ax.set_xticks([x_of[k] for k in col_keys])
-    ax.set_xticklabels(['Pooled' if a == 'pooled' else _pretty_duration(a)
-                        for _, a in col_keys], fontsize=8)
-    ax.xaxis.tick_top()
+    # condition labels below, slanted so long ones ('50 V, 1 ms, 1100 Pa') never overlap
+    ax.set_xticklabels(['All pulses' if a == 'pooled' else _pretty_duration(a)
+                        for _, a in col_keys], fontsize=8, rotation=40, ha='right',
+                       rotation_mode='anchor')
     ax.tick_params(length=0)
     lo = min(x_of.values()) - 0.6
     hi = max(x_of.values()) + 0.6
@@ -3373,8 +3378,8 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
         xs = [x_of[k] for k in col_keys if k[0] == mtr]
         ax.annotate(_MATRIX_METRIC_LABEL.get(mtr, mtr),
                     xy=((np.mean(xs) - lo) / (hi - lo), 1.0), xycoords='axes fraction',
-                    xytext=(0, 16), textcoords='offset points',
-                    ha='center', va='bottom', fontsize=9)
+                    xytext=(0, 6), textcoords='offset points',
+                    ha='center', va='bottom', fontsize=9, fontweight='bold')
 
     def _dot(face, edge, area, label):
         return mlines.Line2D([], [], ls='', marker='o', markersize=np.sqrt(area),

@@ -829,10 +829,22 @@ quality, per-condition boxplots, ...); the log says how many figures were left o
 |---|---|
 | 0. How many cells were analysed? | `Cell_attrition_flow` |
 | 1. Mechanics before the pulse. Aspiration-only and pulsed cells overlap, because no pulse has been applied yet; intact vs ruptured | `Protrusion_length_before_pulse_by_fate`, `Viscoelastic_parameters_before_pulse_by_fate`, `Viscoelastic_parameters_by_treatment`, `Viscoelastic_fit_per_cell` |
-| 2. Dye uptake per region, mono- or bi-exponential, aspiration-only control | `Uptake_over_time_by_condition`, `Uptake_over_time_body_and_protrusion`, `Uptake_over_time_by_region`, `Uptake_fit_parameters_by_region`, `Uptake_fit_per_cell`, `Dye_region_onset_t50` |
+| 2. Dye uptake per region, mono- or bi-exponential, aspiration-only control | `Uptake_over_time_body_and_protrusion`, `Uptake_over_time_tip_and_pole`, `Uptake_over_time_by_region`, `Uptake_fit_parameters_by_region`, `Uptake_fit_per_cell`, `Dye_region_onset_t50` |
 | 3. Mechanics after the pulse: does the pulse change the creep rate? | `Creep_rate_before_vs_after_pulse` (fit of every cell: `Creep_rate_fits_per_cell_<condition>`), `Protrusion_length_around_pulse`, `Protrusion_length_whole_recording_by_pulse_and_fate`, `Power_law_parameters_whole_recording`, `Model-free_fit_per_cell_whole_recording` |
 | 4. Actin upon the pulse, aspiration-only control | `Actin_around_pulse_by_fate`, `Actin_before_vs_after_pulse_by_fate`, `Actin_over_time_by_condition`, `Actin_baseline_by_condition` |
 | 5. Relations between trap number, protrusion length, viscoelastic parameters and cell size | `Parameter_correlation_matrix`, `Uptake_vs_mechanics_correlation_matrix` (scatter behind every dot: `Parameter_correlation_scatter`, `Uptake_vs_mechanics_scatter_<metric>`) |
+
+The uptake-over-time figures:
+
+| Figure | Quantity | Cells | Aligned to | Layout |
+|---|---|---|---|---|
+| `Uptake_over_time_body_and_protrusion` | volume-normalised uptake (I(t) − F0)/V(t), median and IQR | pulsed, intact, uptake fit R² ≥ 0.85, no runaway fits | the pulse | one panel per compartment, conditions overlaid |
+| `Uptake_over_time_tip_and_pole` | dye ΔF/F0 from the kymograph, mean ± SEM | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one panel each for the protrusion tip and the body pole, conditions overlaid |
+| `Uptake_over_time_by_region` | dye ΔF/F0, mean ± SEM | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one column per condition; protrusion (tip, whole) above, body (pole, whole) below |
+
+`Uptake_over_time_by_condition` (volume-normalised, every accepted cell, aligned to the start of
+aspiration, with the whole cell as a third panel) overlaps with these and is made only with
+`--extras`.
 
 Every figure keeps the pulse conditions apart: voltage and pulse length (and pressure when the
 pulsed experiments use more than one), so 50, 100 and 150 V at 1 ms are three groups, never one

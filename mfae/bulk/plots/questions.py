@@ -301,7 +301,7 @@ def plot_parameter_correlation_matrix(mechanics_df: pd.DataFrame, output_dir: Pa
 # Q2: dye uptake per region (tip, protrusion, body pole, body)
 # --------------------------------------------------------------------------
 def _pulse_panels(grouped_data) -> List[tuple]:
-    """(label, pulse key) of the pulses present, shortest and lowest voltage first."""
+    """(label, pulse key, style key) of the pulses present, shortest and lowest voltage first."""
     from mfae.bulk.plots import dye_regions as dr
     metas = {}
     for traps in grouped_data.values():
@@ -313,55 +313,138 @@ def _pulse_panels(grouped_data) -> List[tuple]:
     return [(bp.format_condition_label(condition_type='EP', voltage_v=metas[k].voltage,
                                        duration_label=metas[k].duration_label,
                                        pressure_pa=getattr(metas[k], 'pressure', None),
-                                       include_voltage=True), k) for k in keys]
+                                       include_voltage=True), k,
+             utils.condition_key(metas[k].voltage, metas[k].duration_label,
+                                 getattr(metas[k], 'pressure', None)))
+            for k in keys]
 
 
-def plot_uptake_by_region(grouped_data, output_dir: Path, treatment: str) -> Optional[Path]:
-    """Mean ± SEM dF/F0 per region, one panel per condition, intact cells.
+def _region_groups(grouped_data, treatment: str) -> List[dict]:
+    """Mean dF/F0 per region of every condition of one treatment, aligned to the pulse.
 
-    The first panel holds the aspiration-only cells of the same treatment,
-    aligned to the typical pulse time, as the control.
+    The aspiration-only controls come first (one per pressure when they are
+    split), aligned to the typical pulse time at their pressure; then the
+    pulses, intact cells. Each entry: label, key (asp or condition key) and
+    data ({region: (t, mean, sem, n)}); conditions without traces are left out.
     """
     from mfae.bulk import mechanics as bm
     from mfae.bulk.plots import dye_regions as dr
-    # one control panel per aspiration pressure (one in all when not split)
     asp_keys = sorted({utils.asp_key(getattr(trap.metadata, 'pressure', None))
                        for traps in grouped_data.values() for trap in traps or []
                        if trap.metadata.condition_type == 'ASP'
                        and trap.metadata.treatment == treatment}, key=utils.asp_rank)
-    panels = [(utils.asp_label(a), a) for a in asp_keys] + _pulse_panels(grouped_data)
-    data = [(lab, dr.mean_region_traces(
-                grouped_data, treatment, key,
-                control_t=bm.typical_pulse_time(grouped_data, utils.asp_pressure(key))
-                if utils.is_asp_key(key) else None))
-            for lab, key in panels]
-    data = [(lab, k, d) for (lab, d), (_l, k) in zip(data, panels) if d]
-    if not data or all(utils.is_asp_key(k) for _l, k, _d in data):
+    out = []
+    for a in asp_keys:
+        d = dr.mean_region_traces(grouped_data, treatment, a,
+                                  control_t=bm.typical_pulse_time(grouped_data, utils.asp_pressure(a)))
+        if d:
+            out.append(dict(label=utils.asp_label(a), key=a, data=d))
+    for lab, pulse, style in _pulse_panels(grouped_data):
+        d = dr.mean_region_traces(grouped_data, treatment, pulse)
+        if d:
+            out.append(dict(label=lab, key=style, data=d))
+    return out
+
+
+def _mean_line(ax, t, m, se, colour, marker, label, ls='-'):
+    ax.plot(t, m, color=colour, lw=1.4, ls=ls, marker=marker, markersize=utils.SYMBOL_SIZE * 0.8,
+            markevery=max(1, len(t) // 8), markeredgecolor='white', markeredgewidth=0.4,
+            label=label)
+    ax.fill_between(t, m - se, m + se, color=colour, alpha=0.18, lw=0)
+
+
+def _n_cells(d, regions) -> int:
+    return max([int(d[R][3].max()) for R in regions if R in d] or [0])
+
+
+def plot_uptake_by_region(grouped_data, output_dir: Path, treatment: str,
+                          max_cols: int = 4) -> Optional[Path]:
+    """Mean ± SEM dF/F0 per region: one column per condition, intact cells.
+
+    Top row the protrusion (tip and whole protrusion), bottom row the body
+    (pole and whole body), so the lines of one compartment are compared on
+    their own. The aspiration-only control(s) come first, aligned to the
+    typical pulse time. More conditions than max_cols wrap onto further
+    row pairs. The legend sits to the right.
+    """
+    from mfae.bulk.plots import dye_regions as dr
+    groups = _region_groups(grouped_data, treatment)
+    if not any(not utils.is_asp_key(g['key']) for g in groups):
         logger.warning(f"Uptake by region skipped for {treatment}: no pulsed cells with dye traces.")
         return None
-    rows, cols = _grid(len(data), 3)
-    fig, axes = plt.subplots(rows, cols, figsize=(3.0 * cols, 2.5 * rows),
+    compartments = (('Protrusion', ('Tip', 'Prot')), ('Body', ('Pole', 'Body')))
+    cols = min(len(groups), max_cols)
+    blocks = int(np.ceil(len(groups) / cols))
+    fig, axes = plt.subplots(2 * blocks, cols, figsize=(2.7 * cols + 1.6, 2.1 * 2 * blocks),
                              sharex=True, sharey=True, squeeze=False)
-    for ax, (lab, _k, d) in zip(axes.flat, data):
-        for R in dr.DYE_REGIONS:
-            if R not in d:
-                continue
-            t, m, se, n = d[R]
-            ax.plot(t, m, color=dr.REGION_COLORS[R], lw=1.4, label=dr.REGION_LABELS[R])
-            ax.fill_between(t, m - se, m + se, color=dr.REGION_COLORS[R], alpha=0.18, lw=0)
-        ax.axvline(0, color='0.5', lw=0.8, ls='--')
-        n_cells = max(int(v[3].max()) for v in d.values())
-        ax.text(0.03, 0.97, f"{lab}\n(n = {n_cells})", transform=ax.transAxes,
-                ha='left', va='top', fontsize=8)
-    axes.flat[len(data) - 1].legend(frameon=False, fontsize=7, loc='lower right')
-    for ax in axes.flat[len(data):]:
-        ax.set_visible(False)
-    for r in range(rows):
-        axes[r, 0].set_ylabel(r'Dye $\Delta F/F_0$')
+    for i, g in enumerate(groups):
+        b, c = divmod(i, cols)
+        for r, (name, regions) in enumerate(compartments):
+            ax = axes[2 * b + r, c]
+            for R in regions:
+                if R in g['data']:
+                    t, m, se, _n = g['data'][R]
+                    _mean_line(ax, t, m, se, dr.REGION_COLORS[R], utils.region_marker(R),
+                               dr.REGION_LABELS[R])
+            ax.axvline(0, color='0.5', lw=0.8, ls='--')
+            if r == 0:
+                ax.set_title(f"{g['label']} (n = {_n_cells(g['data'], dr.DYE_REGIONS)})", fontsize=9)
+            if c == 0:
+                ax.set_ylabel(f"{name}\n" + r'dye $\Delta F/F_0$')
+    for j in range(len(groups), blocks * cols):
+        b, c = divmod(j, cols)
+        axes[2 * b, c].set_visible(False)
+        axes[2 * b + 1, c].set_visible(False)
     for c in range(cols):
         axes[-1, c].set_xlabel('Time from pulse (s)')
-    fig.tight_layout()
+        axes[-1, c].xaxis.set_tick_params(labelbottom=True)
+    handles = [mlines.Line2D([], [], color=dr.REGION_COLORS[R], marker=utils.region_marker(R),
+                             markersize=utils.SYMBOL_SIZE * 0.8, lw=1.4, label=dr.REGION_LABELS[R])
+               for R in dr.DYE_REGIONS]
+    fig.tight_layout(rect=(0, 0, (2.7 * cols) / (2.7 * cols + 1.6), 1))
+    fig.legend(handles=handles, loc='center left', bbox_to_anchor=((2.7 * cols) / (2.7 * cols + 1.6), 0.5),
+               frameon=False, fontsize=8)
     out = Path(output_dir) / f"Uptake_over_time_by_region_{treatment}.pdf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    logger.info(f"  Saved: {out.name}")
+    return out
+
+
+def plot_uptake_tip_and_pole(grouped_data, output_dir: Path, treatment: str) -> Optional[Path]:
+    """Mean ± SEM dF/F0 of the protrusion tip and the body pole, conditions overlaid.
+
+    Like Uptake_over_time_body_and_protrusion, but for the two ends of the
+    cell (from the kymograph): one panel per region, one line per condition
+    (aspiration-only control(s) dashed, then each pulse in its shade and
+    marker), intact cells, aligned to the pulse.
+    """
+    groups = _region_groups(grouped_data, treatment)
+    if not any(not utils.is_asp_key(g['key']) for g in groups):
+        logger.warning(f"Uptake tip and pole skipped for {treatment}: no pulsed cells with dye traces.")
+        return None
+    fig, axes = plt.subplots(1, 2, figsize=(10.0, 3.3), sharey=True)
+    for ax, (R, title) in zip(axes, (('Tip', 'Protrusion tip'), ('Pole', 'Body pole'))):
+        for g in groups:
+            if R not in g['data']:
+                continue
+            t, m, se, n = g['data'][R]
+            asp = utils.is_asp_key(g['key'])
+            _mean_line(ax, t, m, se, utils.get_style_color(treatment, g['key']),
+                       utils.protocol_marker(g['key']), f"{g['label']} (n = {int(n.max())})",
+                       ls='--' if asp else '-')
+        ax.axvline(0, color='0.5', lw=0.8, ls='--')
+        ax.set_title(title, fontsize=10)
+        ax.set_xlabel('Time from pulse (s)')
+        ax.spines[['top', 'right']].set_visible(False)
+    axes[0].set_ylabel(r'Dye $\Delta F/F_0$')
+    # one legend, right of the panels (n differs per region, so the tip's n is given)
+    handles, labels = axes[0].get_legend_handles_labels() or axes[1].get_legend_handles_labels()
+    fig.tight_layout(rect=(0, 0, 0.74, 1))
+    fig.legend(handles, labels, loc='center left', bbox_to_anchor=(0.74, 0.5), frameon=False,
+               fontsize=8)
+    out = Path(output_dir) / f"Uptake_over_time_tip_and_pole_{treatment}.pdf"
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, bbox_inches='tight')
     plt.close(fig)

@@ -714,6 +714,8 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
         for _t in bp.treatments_with_pulse(mechanics_df):
             _try(f"Uptake per region ({_t})", questions.plot_uptake_by_region,
                  all_grouped_data, at_pulse_combined_dir, _t)
+            _try(f"Uptake tip and pole ({_t})", questions.plot_uptake_tip_and_pole,
+                 all_grouped_data, at_pulse_combined_dir, _t)
             _try(f"Uptake fit parameters per region ({_t})", questions.plot_uptake_fit_parameters,
                  mechanics_df, at_pulse_combined_dir, _t)
 
