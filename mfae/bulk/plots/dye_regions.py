@@ -10,7 +10,7 @@ writes for each pulsed trap:
   * the time to half of each region's own final rise (t50, same file);
   * the per-frame dF/F0 trace of each region (Trap_XX_dye_uptake.csv).
 
-Outputs, one set per treatment (end up in 2_Electroporation/All_conditions/):
+Outputs, one set per treatment (end up in 2_Electroporation/Tables/ and Figures/Conditions_compared/):
 
   Dye_region_timing_per_trap.csv   one row per pulsed trap with dye data
   Dye_region_timing_summary.csv    n / median / IQR per pulse, fate, quantity;

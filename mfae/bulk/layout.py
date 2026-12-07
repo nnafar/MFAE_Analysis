@@ -11,11 +11,14 @@ Output/Bulk_Analysis_results/<setup>/<YYMMDD_HHMM>/   (setup e.g. Asymmetric_Efi
     4_Combined/                   model-free fits and everything relating two of the above
                                   (mechanics vs fate or uptake, actin vs mechanics, trap position)
 
-Inside each category, one folder per cohort:
-    Aspiration_<Treatment>/       aspiration-only cells of one treatment (e.g. Aspiration_WT/)
-    Aspiration/                   aspiration-only cells pooled (pre-pulse window comparisons)
-    <pulse>/                      one pulse condition (e.g. 100V_5ms/)
-    All_conditions/               treatments or cohorts compared
+Inside each category:
+    Tables/                                  every .csv and .tex of the category
+    Figures/Conditions_compared/             cohorts pooled and compared (SuperPlots, mean traces,
+                                             correlations)
+    Figures/Single_condition/<cohort>/       one cohort only (fit of every cell, value per trap, fate)
+Cohorts: Aspiration_<Treatment> (aspiration-only cells of one treatment),
+Aspiration_pooled (all aspiration-only cells, as a cohort of the before-pulse
+comparisons), <pulse> (e.g. 100V_5ms).
 
 The plot code writes into phase folders (aspiration / before the pulse / at
 the pulse / whole recording) under _staging/; at the end of the run
@@ -26,7 +29,7 @@ file name (..._before_pulse_..., ..._whole_recording_...).
 
 import re
 from pathlib import Path
-from typing import Dict, Iterable, Tuple, Union
+from typing import Dict, Iterable, Optional, Tuple, Union
 
 ALL_TREATMENTS = "All_treatments"
 ALL_CONDITIONS = "All_conditions"
@@ -409,44 +412,115 @@ def remove_empty_folders(root: Union[str, Path]) -> None:
             d.rmdir()
 
 
-def _cohort_folder(parts: Tuple[str, ...]) -> Tuple[str, ...]:
+FIGURES_DIR = "Figures"
+TABLES_DIR = "Tables"
+COMPARED = "Conditions_compared"      # figures pooling and comparing cohorts
+SINGLE = "Single_condition"           # figures of one cohort (per-cell fits, per-trap values)
+ASPIRATION_POOLED = f"{ASPIRATION}_pooled"
+TABLE_SUFFIXES = {".csv", ".tex"}
+
+# Figures about one cohort only (fit of every cell, a value per trap, fate of one
+# pulse, trap-position maps of one cohort). When the plot code wrote one into the
+# All_conditions folder, its cohort is read from the file name.
+SINGLE_CONDITION_PREFIXES = (
+    "Viscoelastic_fit_per_cell", "Model-free_fit_per_cell", "Uptake_fit_per_cell",
+    "Max_protrusion_length_per_trap", "Model-free_parameters_per_trap", "Uptake_plateau_per_trap",
+    "Fate_pie", "Fate_per_trap", "Cell_size_by_trap_position", "Trap_position_heatmap",
+    "Trend_along_the_trap_row",
+)
+_PULSE_RX = re.compile(r"(?:^|_)((?:\d+V_)?\d+(?:\.\d+)?(?:us|ms))(?=_|$)", re.IGNORECASE)
+
+
+def _staged_cohort(parts: Tuple[str, ...]) -> Optional[str]:
     """
-    Cohort folder (plus any deeper folders) of a staged file, from its path
-    below _staging/ without the file name: (phase folder, cohort, ...).
+    Cohort folder of a staged file from its path below _staging/ (without the
+    file name), or None for an All_conditions / All_treatments folder.
     """
     if len(parts) < 2:
-        return (ALL_CONDITIONS,)
-    phase, cohort, rest = parts[0], parts[1], tuple(parts[2:])
+        return None
+    phase, cohort = parts[0], parts[1]
+    if cohort in (ALL_CONDITIONS, ALL_TREATMENTS):
+        return None
     if phase == FOLDERS['asp']:
-        cohort = ALL_CONDITIONS if cohort == ALL_TREATMENTS else f"{ASPIRATION}_{cohort}"
-    return (cohort,) + rest
+        return f"{ASPIRATION}_{cohort}"
+    if cohort == ASPIRATION:
+        return ASPIRATION_POOLED
+    return cohort
+
+
+def _cohort_from_name(stem: str, known: Iterable[str]) -> Optional[str]:
+    """Cohort folder named in a file name: '..._100V_5ms_...' -> '100V_5ms', '..._aspiration' -> Aspiration_pooled."""
+    m = _PULSE_RX.search(stem)
+    if m:
+        token = m.group(1)
+        if "V_" in token:
+            return token
+        hits = [k for k in known if k.lower().endswith("_" + token.lower())]
+        return hits[0] if len(hits) == 1 else token
+    if re.search(r"(?:^|_)aspiration(?:_|$)", stem, re.IGNORECASE):
+        return ASPIRATION_POOLED
+    return None
+
+
+def destination(rel_parts: Tuple[str, ...], known_cohorts: Iterable[str] = ()) -> Tuple[str, ...]:
+    """
+    Folders (below the run folder) and file name an output file is moved to,
+    from its path relative to the run folder:
+
+        <category>/Tables/<file>                                 .csv, .tex
+        <category>/Figures/Single_condition/<cohort>/<file>      one cohort
+        <category>/Figures/Conditions_compared/<file>            cohorts pooled / compared
+
+    A table written for one cohort gets the cohort appended to its name.
+    """
+    name = rel_parts[-1]
+    stem, suffix = Path(name).stem, Path(name).suffix
+    cat = CATEGORIES[category_of(name)][0]
+    staged = rel_parts[0] == STAGING
+    cohort = _staged_cohort(tuple(rel_parts[1:-1])) if staged else None
+    if suffix.lower() in TABLE_SUFFIXES:
+        if cohort and cohort.lower() not in stem.lower():
+            name = f"{stem}_{cohort}{suffix}"
+        return (cat, TABLES_DIR, name)
+    single = stem.lower().startswith(tuple(p.lower() for p in SINGLE_CONDITION_PREFIXES))
+    m = _PULSE_RX.search(stem)
+    if m and "V_" in m.group(1) and (single or cohort is not None) and cohort != m.group(1):
+        cohort = m.group(1)          # the exact pulse (a staged folder may hold 50 V and 100 V of one duration)
+    elif cohort is None and single:
+        cohort = _cohort_from_name(stem, known_cohorts)
+    if cohort:
+        return (cat, FIGURES_DIR, SINGLE, cohort, name)
+    return (cat, FIGURES_DIR, COMPARED, name)
 
 
 def sort_into_categories(root: Union[str, Path]) -> Dict[str, str]:
     """
-    Move every output file of a run into its category folder (CATEGORIES),
-    keeping its cohort folder. Run after rename_outputs(). Returns
-    {old relative path: new relative path}. 0_Tables/ and README.txt stay.
+    Move every output file of a run into its category (CATEGORIES), split into
+    Tables/ and Figures/ (Single_condition/<cohort>/ or Conditions_compared/),
+    see destination(). Run after rename_outputs(). Returns {old relative path:
+    new relative path}. 0_Tables/ and README.txt stay where they are.
     """
     root = Path(root)
     tables = root / TABLES_FOLDER[0]
     cat_dirs = {root / name for name, _ in CATEGORIES.values()}
-    moved: Dict[str, str] = {}
+    files = []
     for f in sorted(p for p in root.rglob("*") if p.is_file()):
         if f.name == "README.txt" and f.parent == root:
             continue
         if tables in f.parents or any(d in f.parents for d in cat_dirs):
             continue
+        files.append(f)
+    known = {c for f in files for c in [_staged_cohort(f.relative_to(root).parts[1:-1])]
+             if f.relative_to(root).parts[0] == STAGING and c}
+    moved: Dict[str, str] = {}
+    for f in files:
         rel = f.relative_to(root)
-        if rel.parts[0] == STAGING:
-            sub = _cohort_folder(rel.parts[1:-1])
-        else:
-            sub = (ALL_CONDITIONS,)
-        target_dir = root.joinpath(CATEGORIES[category_of(f.name)][0], *sub)
+        dest = destination(rel.parts, known)
+        target_dir = root.joinpath(*dest[:-1])
         target_dir.mkdir(parents=True, exist_ok=True)
-        target, k = target_dir / f.name, 2
-        while target.exists():                           # same name from two phases: keep both
-            target = target_dir / f"{f.stem}_{k}{f.suffix}"
+        target, k = target_dir / dest[-1], 2
+        while target.exists():                           # same name from two places: keep both
+            target = target_dir / f"{Path(dest[-1]).stem}_{k}{f.suffix}"
             k += 1
         f.rename(target)
         moved[rel.as_posix()] = target.relative_to(root).as_posix()
@@ -474,9 +548,11 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         "Model-free = fits of the protrusion length L(t) without a material model (linear, power law);",
         "viscoelastic = Kelvin-Voigt / Jeffreys / Burgers fits. Uptake plateau = fitted amplitude A;",
         "uptake at 100 s = measured 100 s after the pulse.",
-        "Each category has one folder per cohort (Aspiration_<treatment>, Aspiration, <pulse>) and",
-        "All_conditions/ with the comparisons. File names say the phase (before the pulse, around it,",
-        "whole recording).",
+        "Each category has Tables/ (every .csv and .tex) and Figures/, split into",
+        "Figures/Conditions_compared/ (cohorts pooled and compared: SuperPlots, mean traces, correlations)",
+        "and Figures/Single_condition/<cohort>/ (one cohort: fit of every cell, a value per trap, fate pie).",
+        "Cohorts: Aspiration_<treatment>, Aspiration_pooled (all aspiration-only cells), <pulse> (e.g. 100V_5ms).",
+        "File names say the phase (before the pulse, around it, whole recording).",
         "",
     ]
     for name, desc in [TABLES_FOLDER] + list(CATEGORIES.values()) + [(STAGING, "files not sorted (run interrupted)")]:

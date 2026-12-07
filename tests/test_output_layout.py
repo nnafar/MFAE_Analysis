@@ -134,7 +134,8 @@ def test_bulk_layout_and_readme(tmp_path):
     text = bl.write_readme(out['root']).read_text()
     assert 'mechanics_results_all_traps.csv' in text
     assert '100V_1ms/Fate_pie_WT_1ms.pdf' in text and 'intact vs ruptured' in text
-    assert (tmp_path / 'run' / '2_Electroporation' / '100V_1ms' / 'Fate_pie_WT_1ms.pdf').exists()
+    assert (tmp_path / 'run' / '2_Electroporation' / 'Figures' / 'Single_condition' / '100V_1ms'
+            / 'Fate_pie_WT_1ms.pdf').exists()
     # folders nothing was written to are removed and not listed
     assert '4_Combined' not in text and not (tmp_path / 'run' / '4_Combined').exists()
     assert not st.exists()
