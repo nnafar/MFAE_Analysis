@@ -1164,7 +1164,7 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
                             color=color, alpha=0.20, linewidth=0)
             # Marker per condition, so the lines read without colour.
             ax.plot(t_plot, med[keep], color=color, linewidth=1.8,
-                    marker=utils.protocol_marker(cond_key), markersize=5,
+                    marker=utils.protocol_marker(cond_key), markersize=utils.SYMBOL_SIZE,
                     markevery=max(1, len(t_plot) // 8),
                     markeredgecolor='white', markeredgewidth=0.5,
                     label=f"{CONDITION_LABEL[cond_key]} (n={len(trace_list)})")
@@ -1586,7 +1586,7 @@ def plot_thesis_uptake_amplitude_per_trap(mechanics_df: pd.DataFrame,
                 x = pts['Trap_ID'].to_numpy(dtype=float)
                 x = x + rng.uniform(-0.25, 0.25, size=len(x))
                 y = pts[a_col].to_numpy(dtype=float)
-                ax.scatter(x, y, s=40, alpha=0.75,
+                ax.scatter(x, y, s=utils.SYMBOL_AREA, alpha=0.75,
                            label=f"{CONDITION_LABEL[cond_key]} ({fate})",
                            **marker_kwargs)
 
@@ -1760,12 +1760,12 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
                 intact = pts[pts['Fate_Status'] == 'intact']
                 rupt   = pts[pts['Fate_Status'] == 'ruptured_post']
                 if not intact.empty:
-                    ax.scatter(intact[ycol], intact[mcol], s=28,
+                    ax.scatter(intact[ycol], intact[mcol], s=utils.SYMBOL_AREA,
                                marker=utils.protocol_marker(cond_key),
                                facecolor=color, edgecolor='white',
                                linewidths=0.4, alpha=0.75)
                 if not rupt.empty:
-                    ax.scatter(rupt[ycol], rupt[mcol], s=28,
+                    ax.scatter(rupt[ycol], rupt[mcol], s=utils.SYMBOL_AREA,
                                marker=utils.protocol_marker(cond_key),
                                facecolor='none', edgecolor=color,
                                linewidths=1.3, alpha=0.85)
@@ -1979,12 +1979,12 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
                 intact = pts[pts['Fate_Status'] == 'intact']
                 rupt   = pts[pts['Fate_Status'] == 'ruptured_post']
                 if not intact.empty:
-                    ax.scatter(intact[ycol], intact[mcol], s=28,
+                    ax.scatter(intact[ycol], intact[mcol], s=utils.SYMBOL_AREA,
                                marker=utils.protocol_marker(cond_key),
                                facecolor=color, edgecolor='white',
                                linewidths=0.4, alpha=0.75)
                 if not rupt.empty:
-                    ax.scatter(rupt[ycol], rupt[mcol], s=28,
+                    ax.scatter(rupt[ycol], rupt[mcol], s=utils.SYMBOL_AREA,
                                marker=utils.protocol_marker(cond_key),
                                facecolor='none', edgecolor=color,
                                linewidths=1.3, alpha=0.85)
@@ -2180,7 +2180,7 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
                     continue
                 x = pts[a_col].to_numpy(dtype=float)
                 y = pts[prot_len_col].to_numpy(dtype=float)
-                ax.scatter(x, y, s=40, alpha=0.75,
+                ax.scatter(x, y, s=utils.SYMBOL_AREA, alpha=0.75,
                            marker=utils.protocol_marker(cond_key),
                            label=f"{CONDITION_LABEL[cond_key]} ({fate})",
                            **marker_kwargs)
@@ -2433,11 +2433,13 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
         # Shared legend at the top.
         handles = [
             mlines.Line2D([], [], color=region_style['Body']['color'],
-                          marker='o', lw=0, ms=4, alpha=0.6, label='Body data'),
+                          marker=utils.region_marker('Body'), lw=0,
+                          ms=utils.SYMBOL_SIZE, alpha=0.6, label='Body data'),
             mlines.Line2D([], [], color=region_style['Body']['color'],
                           lw=2, alpha=0.9, label='Body fit'),
             mlines.Line2D([], [], color=region_style['Prot']['color'],
-                          marker='o', lw=0, ms=4, alpha=0.6, label='Protrusion data'),
+                          marker=utils.region_marker('Prot'), lw=0,
+                          ms=utils.SYMBOL_SIZE, alpha=0.6, label='Protrusion data'),
             mlines.Line2D([], [], color=region_style['Prot']['color'],
                           lw=2, alpha=0.9, label='Protrusion fit'),
         ]
@@ -2491,7 +2493,7 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
                 if m.sum() >= 3:
                     ax.plot(t_aligned[m], y_full[m],
                             utils.region_marker(region_name), linestyle='none',
-                            color=style['color'], ms=2.5, alpha=0.5)
+                            color=style['color'], ms=4, alpha=0.5)
 
                 # Fit overlay (uses stored parameters — no re-fitting).
                 model = row.get(style['model_col'])
@@ -3064,24 +3066,30 @@ def build_uptake_correlation_sweep_table(
                 'Whole-trace slope m', 'MI_Whole_Linear_Slope',
                 y_cols[region], region, arm, sub))
 
-    # --- Trap ID, protrusion, shortest pulse only -----------------------
-    short_arm = PULSE_ORDER[0] if len(PULSE_ORDER) else None
-    sub = _uptake_cohort('Protrusion', arm=short_arm)
-    rows.append(_spearman_row('Trap ID', 'Trap_ID',
-                              y_cols['Protrusion'], 'Protrusion',
-                              short_arm, sub))
+    # --- Trap ID (protrusion) and pre-pulse viscoelastic parameters
+    # (body), for every pulse present.  (These were once quoted for
+    # 100 us only, because 5 ms had too few cells; an arm with too few
+    # cells now simply gets rho = p = NaN and its n.) ----------------------
+    ep_here = df[(df['Treatment'] == treatment) & (df['Condition_Type'] == 'EP')]
+    arms_present = [a for a in PULSE_ORDER
+                    if (ep_here['Duration_label'] == a).any()]
+    for arm in arms_present:
+        sub = _uptake_cohort('Protrusion', arm=arm)
+        rows.append(_spearman_row('Trap ID', 'Trap_ID',
+                                  y_cols['Protrusion'], 'Protrusion',
+                                  arm, sub))
 
-    # --- Pre-pulse viscoelastic parameters, body, shortest pulse only ---
-    for pcol, plabel in (('PrePulse_E_Pa', 'Pre-pulse E'),
-                         ('PrePulse_E1_Pa', 'Pre-pulse E1'),
-                         ('PrePulse_eta1_Pa_s', 'Pre-pulse eta1'),
-                         ('PrePulse_eta2_Pa_s', 'Pre-pulse eta2'),
-                         ('PrePulse_Tau_s', 'Pre-pulse tau')):
-        sub = _uptake_cohort('Body', arm=short_arm)
-        sub = sub[sub['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)]
-        if pcol in sub.columns:
-            rows.append(_spearman_row(plabel, pcol, y_cols['Body'],
-                                      'Body', short_arm, sub))
+    for arm in arms_present:
+        body = _uptake_cohort('Body', arm=arm)
+        body = body[body['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)]
+        for pcol, plabel in (('PrePulse_E_Pa', 'Pre-pulse E'),
+                             ('PrePulse_E1_Pa', 'Pre-pulse E1'),
+                             ('PrePulse_eta1_Pa_s', 'Pre-pulse eta1'),
+                             ('PrePulse_eta2_Pa_s', 'Pre-pulse eta2'),
+                             ('PrePulse_Tau_s', 'Pre-pulse tau')):
+            if pcol in body.columns:
+                rows.append(_spearman_row(plabel, pcol, y_cols['Body'],
+                                          'Body', arm, body))
 
     # --- Dilution check: is the whole-trace-slope correlation real, or
     # an artifact of dividing by a volume that grows over the same

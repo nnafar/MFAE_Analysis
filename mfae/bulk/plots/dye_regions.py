@@ -266,7 +266,7 @@ def plot_dye_region_mean_traces(grouped_data: Dict, table: pd.DataFrame, treatme
                 continue
             t, m, s, n = traces[pulse][R]
             ax.plot(t, m, color=REGION_COLORS[R], lw=1.4,
-                    marker=utils.region_marker(R), ms=4, markevery=max(1, len(t) // 8),
+                    marker=utils.region_marker(R), ms=utils.SYMBOL_SIZE, markevery=max(1, len(t) // 8),
                     label=f"{REGION_LABELS[R]} (n≤{int(n.max())})")
             ax.fill_between(t, m - s, m + s, color=REGION_COLORS[R], alpha=0.2, lw=0)
         ax.axvline(0, color='0.4', lw=0.8, ls=':')

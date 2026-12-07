@@ -1817,7 +1817,7 @@ def plot_thesis_mechanics_vs_uptake_mi(mechanics_df: pd.DataFrame, output_dir: P
                 if pts.empty:
                     continue
                 ax_bl.scatter(pts['Winner_Slope'], pts['_y'],
-                              s=30, alpha=0.75, color=colour,
+                              s=utils.SYMBOL_AREA, alpha=0.75, color=colour,
                               marker=utils.model_marker(model_name),
                               edgecolor=colour, linewidths=0.5,
                               label=f"{model_name} (n={len(pts)})")
@@ -2440,7 +2440,7 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
             mk = utils.get_group_marker(t_idx)
             ax.plot(common_t, mu, color=colour, lw=1.8, ls=ls,
                     marker=mk, markevery=max(1, len(common_t)//10),
-                    markersize=5, label=f"{treatment} (n={n})")
+                    markersize=utils.SYMBOL_SIZE, label=f"{treatment} (n={n})")
             ax.fill_between(common_t, mu - sd, mu + sd,
                             color=colour, alpha=0.18, linewidth=0)
 
@@ -2534,7 +2534,7 @@ def plot_thesis_asp_actin_vs_mechanics(mechanics_df: pd.DataFrame,
                     continue
                 
                 colour = _TREATMENT_COLOR[treatment]
-                ax.scatter(sub[actin_col], sub[mech_col], s=22,
+                ax.scatter(sub[actin_col], sub[mech_col], s=utils.SYMBOL_AREA,
                            color=colour, marker=utils.get_style_marker(treatment),
                            edgecolor=colour, linewidths=0.4,
                            alpha=0.75, label=f"{treatment} (n={len(sub)})")
@@ -2679,7 +2679,7 @@ def plot_thesis_asp_trap_dependency(mechanics_df: pd.DataFrame,
                 continue
 
             colour = _TREATMENT_COLOR[treatment]
-            ax.scatter(sub['Trap_ID'], sub[col], s=20,
+            ax.scatter(sub['Trap_ID'], sub[col], s=utils.SYMBOL_AREA,
                        color=colour, marker=utils.get_style_marker(treatment),
                        edgecolor=colour, linewidths=0.4,
                        alpha=0.75, label=f"{treatment} (n={len(sub)})")
@@ -2797,7 +2797,7 @@ def plot_thesis_asp_body_volume_vs_E(mechanics_df: pd.DataFrame,
 
         colour = _TREATMENT_COLOR[treatment]
         ax.scatter(sub['Cell_Body_Volume_PrePulse_um3'], sub['E_Pa'],
-                   s=22, color=colour, marker=utils.get_style_marker(treatment),
+                   s=utils.SYMBOL_AREA, color=colour, marker=utils.get_style_marker(treatment),
                    edgecolor=colour, linewidths=0.4,
                    alpha=0.75, label=f"{treatment} (n={len(sub)})")
 
@@ -2902,7 +2902,7 @@ def plot_thesis_asp_prot_length_vs_mechanics(mechanics_df: pd.DataFrame,
                 continue
             colour = _TREATMENT_COLOR[treatment]
             ax.scatter(sub['Max_Prot_length_PrePulse_um'], sub[col],
-                       s=22, color=colour, marker=utils.get_style_marker(treatment),
+                       s=utils.SYMBOL_AREA, color=colour, marker=utils.get_style_marker(treatment),
                        edgecolor=colour, linewidths=0.4,
                        alpha=0.75, label=f"{treatment} (n={len(sub)})")
 
@@ -2985,7 +2985,7 @@ def plot_thesis_asp_actin_f0_boxplot(mechanics_df: pd.DataFrame,
             rng = np.random.default_rng(42 + i)
             jitter = rng.uniform(-0.15, 0.15, size=len(pts))
             ax.scatter(np.full(len(pts), i) + jitter, pts,
-                       s=22, color=_TREATMENT_COLOR[treatment],
+                       s=utils.SYMBOL_AREA, color=_TREATMENT_COLOR[treatment],
                        marker=utils.get_style_marker(treatment),
                        edgecolor=_TREATMENT_COLOR[treatment], linewidths=0.4, alpha=0.75, zorder=3)
 
@@ -3199,7 +3199,7 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
             for model_name, grp in rows.groupby(rows['MI_Best_Model'].fillna('?')):
                 colour = _MI_MODEL_UTILS_COLOR.get(model_name, 'gray')
                 idx = rows.index.get_indexer(grp.index)
-                ax.scatter(x_pos[idx], grp[col], s=22, color=colour,
+                ax.scatter(x_pos[idx], grp[col], s=utils.SYMBOL_AREA, color=colour,
                            marker=utils.model_marker(model_name),
                            edgecolor=colour, linewidths=0.4, alpha=0.85, zorder=3)
 
@@ -4191,7 +4191,7 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired(mechanics_df: pd.DataFrame,
                     vals = pts[col_].to_numpy()
                     jitter = rng.uniform(-0.12, 0.12, size=len(vals))
                     ax.scatter(np.full(len(vals), x_) + jitter, vals,
-                               s=18, color=colour, marker=marker,
+                               s=utils.SYMBOL_AREA, color=colour, marker=marker,
                                edgecolor=colour, linewidths=0.4,
                                alpha=0.75, zorder=3)
 
@@ -4372,7 +4372,7 @@ def plot_thesis_actin_around_pulse_trace(grouped_data: Dict,
                 # the colour comes from (treatment, dur). Fate isn't split
                 # here (treatments are the axis), so use fate='intact'.
                 lkw = utils.get_line_kwargs(treatment, dur,
-                                            fate='intact', size=5)
+                                            fate='intact', size=utils.SYMBOL_SIZE)
                 colour = lkw['color']
                 ax.plot(common_t, mu, markevery=max(1, len(common_t)//10),
                         label=f"{treatment} (n={n})", **lkw)
@@ -4556,7 +4556,7 @@ def plot_thesis_protrusion_around_pulse(grouped_data: Dict,
 
             ax.plot(common_t, mu, color=colour, lw=lw_line, ls=ls,
                     marker=mk, markevery=max(1, len(common_t)//10),
-                    markersize=5, alpha=alpha_line, label=f"n = {n}")
+                    markersize=utils.SYMBOL_SIZE, alpha=alpha_line, label=f"n = {n}")
             ax.fill_between(common_t, mu - sd, mu + sd,
                             color=colour, alpha=0.18, linewidth=0)
 
@@ -4772,7 +4772,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
             ax.plot(t_plot, mean_y,
                     color=cond_edge[cond_key], lw=1.8, ls=ls,
                     marker=mk, markevery=max(1, len(t_plot)//10),
-                    markersize=5,
+                    markersize=utils.SYMBOL_SIZE,
                     label=f"{cond_label[cond_key]} (n={n_start})")
             ax.fill_between(t_plot, mean_y - sd_y, mean_y + sd_y,
                             color=cond_colour[cond_key], alpha=0.20,

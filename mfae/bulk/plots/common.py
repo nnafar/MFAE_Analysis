@@ -47,7 +47,8 @@ def stripplot_with_markers(ax, data, x, y, hue, palette, marker_for,
     levels = [lvl for lvl in pd.unique(data[hue].dropna())]
     known = [lvl for lvl in palette if lvl in levels]
     levels = known + [lvl for lvl in levels if lvl not in palette]
-    size = kwargs.get('size', 5)
+    # Never smaller than the shared symbol size, so shapes stay readable.
+    kwargs['size'] = size = max(kwargs.get('size', 5), utils.SYMBOL_SIZE)
     for lvl in levels:
         sub = data[data[hue] == lvl]
         colour = palette.get(lvl, 'gray')
@@ -227,7 +228,7 @@ ASP_TREATMENT_COLOUR: Dict[str, str] = _TreatmentColours({
 # marker frequency, and fill translucency are visually identical
 # figure-to-figure.
 TRACE_LINEWIDTH        = utils.PLOT_STYLE["trace_linewidth"]
-TRACE_MARKERSIZE       = utils.PLOT_STYLE["marker_size"]
+TRACE_MARKERSIZE       = utils.SYMBOL_SIZE
 TRACE_MARKEREDGE_WIDTH = utils.PLOT_STYLE["marker_edge_width"]
 TRACE_MARKEVERY_FRAC   = 0.10   # one marker every 10% of the common grid
 TRACE_BAND_ALPHA       = 0.18
@@ -1211,11 +1212,11 @@ def plot_uptake_dynamics(grouped_data, output_dir: Path):
             d = processed_trap_data.get(tid)
             
             if d is not None:
-                ax.plot(d['time'], d['total_mean'], color=PALETTE_REGION['Total'], lw=1.5, marker=utils.region_marker('Total'), ms=3, markevery=max(1, len(d['time']) // 8), alpha=0.8)
+                ax.plot(d['time'], d['total_mean'], color=PALETTE_REGION['Total'], lw=1.5, marker=utils.region_marker('Total'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(d['time']) // 8), alpha=0.8)
                 ax.fill_between(d['time'], d['total_mean'] - d['total_std'], d['total_mean'] + d['total_std'], color=PALETTE_REGION['Total'], alpha=0.15, edgecolor=None)
-                ax.plot(d['time'], d['body_mean'], color=PALETTE_REGION['Body'], lw=1.5, marker=utils.region_marker('Body'), ms=3, markevery=max(1, len(d['time']) // 8))
+                ax.plot(d['time'], d['body_mean'], color=PALETTE_REGION['Body'], lw=1.5, marker=utils.region_marker('Body'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(d['time']) // 8))
                 ax.fill_between(d['time'], d['body_mean'] - d['body_std'], d['body_mean'] + d['body_std'], color=PALETTE_REGION['Body'], alpha=0.2, edgecolor=None)
-                ax.plot(d['time'], d['prot_mean'], color=PALETTE_REGION['Protrusion'], lw=1.5, marker=utils.region_marker('Protrusion'), ms=3, markevery=max(1, len(d['time']) // 8))
+                ax.plot(d['time'], d['prot_mean'], color=PALETTE_REGION['Protrusion'], lw=1.5, marker=utils.region_marker('Protrusion'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(d['time']) // 8))
                 ax.fill_between(d['time'], d['prot_mean'] - d['prot_std'], d['prot_mean'] + d['prot_std'], color=PALETTE_REGION['Protrusion'], alpha=0.2, edgecolor=None)
             else:
                 ax.text(0.5, 0.5, "No Data", ha='center', va='center', fontsize=8, color='gray')
@@ -1537,11 +1538,11 @@ def plot_uptake_traces_multipanel(grouped_data, output_dir: Path):
                 at = align_time_to_pulse(ud['Time_s'], pulse_time_s, trap.metadata.condition_type)
                 
                 if 'Body_VolNorm' in ud:
-                    ax.plot(at, ud['Body_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Body'], lw=1.5, marker=utils.region_marker('Body'), ms=3, markevery=max(1, len(at) // 8), alpha=0.7)
+                    ax.plot(at, ud['Body_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Body'], lw=1.5, marker=utils.region_marker('Body'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(at) // 8), alpha=0.7)
                 if 'Protrusion_VolNorm' in ud:
-                    ax.plot(at, ud['Protrusion_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Protrusion'], lw=1.5, marker=utils.region_marker('Protrusion'), ms=3, markevery=max(1, len(at) // 8), alpha=0.7)
+                    ax.plot(at, ud['Protrusion_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Protrusion'], lw=1.5, marker=utils.region_marker('Protrusion'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(at) // 8), alpha=0.7)
                 if 'Total_VolNorm' in ud:
-                    ax.plot(at, ud['Total_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Total'], lw=1.5, marker=utils.region_marker('Total'), ms=3, markevery=max(1, len(at) // 8), alpha=0.7)
+                    ax.plot(at, ud['Total_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Total'], lw=1.5, marker=utils.region_marker('Total'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(at) // 8), alpha=0.7)
                     
             ax.axvline(0, color='black', ls=':', lw=0.8)
             
@@ -2649,7 +2650,7 @@ def plot_uptake_asp_vs_ep(grouped_data: Dict, output_dir: Path) -> None:
 
                 n = len(trap_list)
                 ax.plot(common_t, mean, color=color, lw=2, label=f"{ctype} (n={n})",
-                        marker='o' if ctype == 'ASP' else 's', ms=4,
+                        marker='o' if ctype == 'ASP' else 's', ms=utils.SYMBOL_SIZE,
                         markevery=max(1, len(common_t) // 8))
                 ax.fill_between(common_t, mean - sd, mean + sd, color=color, alpha=0.15, edgecolor=None)
 

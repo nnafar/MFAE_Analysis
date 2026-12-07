@@ -253,3 +253,25 @@ def test_combined_whole_trace_draws_any_pulses(tmp_path, restore_durations):
         grouped[('X', 'WT', 1100, volt, dur)] = traps
     tp.plot_thesis_combined_wholetrace_trace_by_fate(grouped, pd.DataFrame(rows), tmp_path)
     assert (tmp_path / "Thesis_Combined_WholeTrace_Trace_by_Fate.pdf").exists()
+
+
+def test_correlation_rows_for_every_pulse_present(restore_durations):
+    from mfae.bulk.plots import uptake as up
+    utils.set_durations(['5ms', '1ms', '100us'])
+    df = _uptake_df(['5ms', '100us'])                 # 1 ms registered, but no cells
+    df['PrePulse_Visco_R2_Flag'] = True
+    df['PrePulse_E_Pa'] = np.arange(len(df), dtype=float)
+    df['MI_Whole_R2_Flag'] = True
+    df['MI_Whole_Linear_Slope'] = 0.1
+    df['Cell_Body_Volume_PrePulse_um3'] = 1000.0 + df.index
+    df['Max_Prot_length_PrePulse_um'] = 5.0 + df.index
+    sweep = up.build_uptake_correlation_sweep_table(df)
+    for predictor in ('Trap ID', 'Pre-pulse E'):
+        arms = set(sweep.loc[sweep['Predictor'] == predictor, 'Duration_label'])
+        assert arms == {'5ms', '100us'}
+
+
+def test_symbols_are_large_enough():
+    assert utils.SYMBOL_SIZE >= 7
+    assert utils.get_line_kwargs('WT', '5ms', size=3)['markersize'] >= utils.SYMBOL_SIZE
+    assert utils.get_scatter_kwargs('WT', '5ms', size=10)['s'] >= utils.SYMBOL_AREA

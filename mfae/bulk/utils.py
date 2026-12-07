@@ -521,9 +521,17 @@ def model_linestyle(model: Any) -> str:
     return MODEL_LINESTYLES.get(str(model), ':')
 
 
+# Size of the symbols that tell groups apart (condition, treatment, region,
+# model). Large enough that a circle and a square are easy to tell apart:
+# SYMBOL_SIZE is a marker diameter in points (ax.plot markersize, legend),
+# SYMBOL_AREA the same for ax.scatter (s, in points^2).
+SYMBOL_SIZE = 7.0
+SYMBOL_AREA = SYMBOL_SIZE ** 2
+
+
 def get_scatter_kwargs(cell_type: str, protocol: str,
                        fate: str = 'intact',
-                       size: float = 36.0,
+                       size: float = SYMBOL_AREA,
                        is_baseline: bool = False) -> Dict[str, Any]:
     """
     Kwargs bundle for ax.scatter that encodes (cell_type, protocol, fate).
@@ -532,7 +540,8 @@ def get_scatter_kwargs(cell_type: str, protocol: str,
         ruptured_post  -> open marker (facecolors='none'), coloured edge
 
     `size` is passed straight through as matplotlib's `s` (marker area in
-    points^2, NOT diameter). Default 36 = 6 pt visual diameter.
+    points^2, NOT diameter); never below SYMBOL_AREA, so shapes stay
+    readable.
 
     `is_baseline=True` dims the marker to MFA_STYLE_BASELINE_ALPHA for use
     when an ASP cohort appears alongside EP cohorts as background context.
@@ -540,6 +549,7 @@ def get_scatter_kwargs(cell_type: str, protocol: str,
     color  = get_style_color(cell_type, protocol)
     marker = get_style_marker(cell_type)
     alpha  = MFA_STYLE_BASELINE_ALPHA if is_baseline else 1.0
+    size   = max(float(size), SYMBOL_AREA)
     if fate == 'ruptured_post':
         return dict(marker=marker, s=size,
                     facecolors='none', edgecolors=color,
@@ -552,7 +562,7 @@ def get_scatter_kwargs(cell_type: str, protocol: str,
 
 def get_line_kwargs(cell_type: str, protocol: str,
                     fate: str = 'intact',
-                    size: float = 6.0,
+                    size: float = SYMBOL_SIZE,
                     is_baseline: bool = False) -> Dict[str, Any]:
     """
     Kwargs bundle for ax.plot that encodes (cell_type, protocol, fate).
@@ -564,10 +574,12 @@ def get_line_kwargs(cell_type: str, protocol: str,
     be built with the same colour argument.
 
     `is_baseline=True` dims the line to MFA_STYLE_BASELINE_ALPHA.
+    The marker is never smaller than SYMBOL_SIZE.
     """
     color  = get_style_color(cell_type, protocol)
     marker = get_style_marker(cell_type)
     alpha  = MFA_STYLE_BASELINE_ALPHA if is_baseline else 1.0
+    size   = max(float(size), SYMBOL_SIZE)
     if fate == 'ruptured_post':
         return dict(color=color, linestyle='--', lw=MFA_STYLE_LINE_LW,
                     marker=marker, markerfacecolor='none',

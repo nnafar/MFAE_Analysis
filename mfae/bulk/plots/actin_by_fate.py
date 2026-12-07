@@ -222,7 +222,7 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
                     # Grammar routing: colour follows (treatment, dur);
                     # fate encoded via linestyle / marker fill.
                     lkw = utils.get_line_kwargs(
-                        treatment, dur, fate=fate, size=5,
+                        treatment, dur, fate=fate, size=utils.SYMBOL_SIZE,
                     )
                     colour = lkw['color']
                     linestyle = lkw['linestyle']
@@ -271,7 +271,7 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
                         jitter = rng.uniform(-0.12, 0.12, size=len(vals))
                         ax.scatter(
                             np.full(len(vals), x_) + jitter, vals,
-                            s=18, marker=marker,
+                            s=utils.SYMBOL_AREA, marker=marker,
                             facecolors=face, edgecolors=edge,
                             linewidths=lw_pt, alpha=0.85, zorder=3,
                         )
@@ -653,7 +653,7 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
                         continue
                     any_data_this_dur = True
                     lkw = utils.get_line_kwargs(
-                        treatment, dur, fate=fate, size=5,
+                        treatment, dur, fate=fate, size=utils.SYMBOL_SIZE,
                     )
                     colour = lkw['color']
                     label = f"{treatment} {_FATE_TICK_LABEL[fate]} (n={n})"

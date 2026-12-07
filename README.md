@@ -791,7 +791,8 @@ kinetics table (`Uptake_kinetics_table_...csv/.tex`) has one column per duration
 durations it compares the shorter with the longer as before (`p_MannWhitney`, `Cliffs_delta`).
 With more, it compares each duration with the shortest one (`p_100us_vs_1ms`,
 `delta_100us_vs_1ms`, ...; `p_MannWhitney` and `Cliffs_delta` hold the first of these pairs). The
-correlations quoted for one pulse only (trap ID, pre-pulse mechanics) use the shortest pulse.
+correlation table (trap ID, pre-pulse mechanics, whole-trace slope against uptake) has a row for
+every pulse present; a pulse with fewer than three cells gets its `n` and no ρ or p.
 
 ### Dye timing per region
 
