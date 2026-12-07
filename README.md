@@ -204,13 +204,16 @@ after `--batch`: `--batch "E:/Data/MFAE/Aspiration"`. A symmetric `.czi` file pl
 asymmetric setup folder would be pooled with the asymmetric data. Nothing checks this, so keep each
 setup's data in its own folder.
 
-**Or list the folder that holds the setups.** Folders named `Symmetric_Efield`,
-`Asymmetric_Efield` or `Aspiration` are recognised wherever they sit inside a listed folder, so
-listing `C:\Data\MFAE` (which holds `Symmetric_Efield\` and `Aspiration\`) sends each experiment to
-`Output/Symmetric_Efield/` or `Output/Aspiration/`. The log shows how many experiments go to each
-setup. Experiments that are in none of these folders go to a results folder named after the listed
-folder (here `Output/MFAE/`), and the run warns about that. Setup folders with other names only
-work if you list them on their own.
+**Or list the folder that holds the setups.** A folder whose name contains `symmetric`,
+`asymmetric` or `aspiration` (upper or lower case, anything else around it) is recognised as that
+setup wherever it sits inside a listed folder. So listing `C:\Data\MFAE`, which holds
+`Symmetric_Efield\` and `Aspiration\` (or `symmetric data\`, `2026 Asymmetric E-field\`,
+`aspiration_controls\`, ...), sends each experiment to `Output/Symmetric_Efield/`,
+`Output/Asymmetric_Efield/` or `Output/Aspiration/`. The results folders always get these standard
+names, so data folders named differently still fill the same setup. The log shows how many
+experiments go to each setup. A folder name with words of two setups (e.g. `symmetric_vs_aspiration`)
+counts as neither. Experiments that are in no such folder go to a results folder named after the
+listed folder (here `Output/MFAE/`), and the run warns about that.
 
 ### Step 3: check everything first
 

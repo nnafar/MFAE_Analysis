@@ -383,3 +383,21 @@ def test_one_listed_folder_with_several_setups_sorts_each_experiment(tmp_path):
     assert batch.experiment_setup(sym, root / "Symmetric_Efield") == "Symmetric_Efield"
     # A single run with a config listing MFAE goes to the same place
     assert batch.setup_for_experiment(asp, [root]) == "Aspiration"
+
+
+def test_setup_folders_are_recognised_by_keyword(tmp_path):
+    """Folders named differently still fill the standard setup folders."""
+    assert batch.known_setup("symmetric data") == "Symmetric_Efield"
+    assert batch.known_setup("2026_Asymmetric E-field") == "Asymmetric_Efield"
+    assert batch.known_setup("ASYM_asymmetric") == "Asymmetric_Efield"     # not also symmetric
+    assert batch.known_setup("aspiration_controls") == "Aspiration"
+    assert batch.known_setup("symmetric_and_aspiration") is None          # two setups: none
+    assert batch.known_setup("261119") is None
+    root = tmp_path / "MFAE"
+    assert batch.experiment_setup(root / "Symm. (symmetric) chip" / f"{CZI}.czi", root) == "Symmetric_Efield"
+    assert batch.experiment_setup(root / "asymmetric_setup" / "5ms_100V" / f"{PULSED}.czi", root) \
+        == "Asymmetric_Efield"
+    assert batch.experiment_setup(root / "Aspiration only" / f"{ASP}.czi", root) == "Aspiration"
+    # A listed condition folder inside a differently named setup folder
+    cond = tmp_path / "asymmetric efield" / "5ms_100V"
+    assert batch.experiment_setup(cond / f"{PULSED}.czi", cond) == "Asymmetric_Efield"

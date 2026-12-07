@@ -12,9 +12,11 @@ Batch runs: analyse every experiment in the folders you choose, with one config.
   for a CZI config, each folder holding .tif files for a TIFF config. Only
   names that follow the experiment-naming rule are taken; the pulse and
   ep / asp (0 V = aspiration only) come from each name.
-* Results go to Output/<setup>/<experiment>/. <setup> is the nearest folder
-  named Symmetric_Efield, Asymmetric_Efield or Aspiration (KNOWN_SETUPS) at or
-  below the listed folder, so one listed folder may hold several setups. Else
+* Results go to Output/<setup>/<experiment>/. <setup> is found from the nearest
+  folder, at or below the listed folder, whose name contains "symmetric",
+  "asymmetric" or "aspiration" (case ignored; SETUP_KEYWORDS): Output/
+  Symmetric_Efield/, Asymmetric_Efield/ or Aspiration/. So one listed folder
+  may hold several setups, named as you like. Else
   it is the listed folder's name or, for a condition folder such as 5ms_100V
   (or 100V_5ms), the setup folder holding it; --setup NAME sets it. So
   different setups are never mixed, and configs for parts of one setup
@@ -122,21 +124,43 @@ def setup_name(folder: Path) -> str:
     return folder.name
 
 
-# Setup folders recognised by name wherever they sit below a listed folder, so
-# one listed folder can hold several setups (MFAE/Symmetric_Efield,
-# MFAE/Aspiration, ...) and each experiment still goes to its own setup.
-KNOWN_SETUPS = ("Symmetric_Efield", "Asymmetric_Efield", "Aspiration")
-_KNOWN = {s.lower(): s for s in KNOWN_SETUPS}
+# Setup folders recognised by a keyword in their name, wherever they sit below
+# a listed folder, so one listed folder can hold several setups and each
+# experiment still goes to its own setup. Any folder whose name contains the
+# keyword counts (case ignored): "Symmetric_Efield", "symmetric data",
+# "2026 Asymmetric E-field", "aspiration_controls", ... Results always go to
+# the standard name, so differently named data folders fill the same setup.
+# "asymmetric" is checked before "symmetric", which it contains.
+SETUP_KEYWORDS = (("asymmetric", "Asymmetric_Efield"),
+                  ("symmetric", "Symmetric_Efield"),
+                  ("aspiration", "Aspiration"))
+KNOWN_SETUPS = tuple(name for _, name in SETUP_KEYWORDS)
+
+
+def known_setup(folder_name: str) -> Optional[str]:
+    """
+    Standard setup name for a folder name holding one setup keyword (see
+    SETUP_KEYWORDS), else None. A name with keywords of two setups (e.g.
+    "symmetric_and_aspiration") names no setup.
+    """
+    low = folder_name.lower()
+    found = set()
+    for keyword, name in SETUP_KEYWORDS:
+        if keyword in low:
+            found.add(name)
+            low = low.replace(keyword, " ")      # "asymmetric" doesn't also count as "symmetric"
+    return found.pop() if len(found) == 1 else None
 
 
 def experiment_setup(experiment: Path, root: Path) -> str:
     """
     Setup (results sub-folder) of one experiment found under the listed folder
-    `root`: the nearest folder named like a known setup (KNOWN_SETUPS) between
-    the experiment and `root`, both included; else setup_name(root). So a
-    listed folder holding Symmetric_Efield/ and Aspiration/ sends each
-    experiment to Output/Symmetric_Efield/ or Output/Aspiration/, and a listed
-    setup or condition folder works as before.
+    `root`: the nearest folder between the experiment and `root` (both
+    included) whose name holds a setup keyword (known_setup); else
+    setup_name(root), in its standard form if that holds a keyword. So a listed
+    folder holding symmetric/ and aspiration/ folders sends each experiment to
+    Output/Symmetric_Efield/ or Output/Aspiration/, and a listed setup or
+    condition folder works as before.
     """
     experiment, root = Path(experiment), Path(root)
     try:
@@ -144,9 +168,11 @@ def experiment_setup(experiment: Path, root: Path) -> str:
     except ValueError:
         rel = ()
     for name in reversed((root.name,) + rel):
-        if name.lower() in _KNOWN:
-            return _KNOWN[name.lower()]
-    return setup_name(root)
+        setup = known_setup(name)
+        if setup:
+            return setup
+    fallback = setup_name(root)
+    return known_setup(fallback) or fallback
 
 
 def setup_for_experiment(experiment: Path, folders: List[Path]) -> str:
@@ -209,13 +235,14 @@ def run_batch(args) -> int:
         logger.info(f"{root}: {len(found.experiments)} experiment(s) ({what})"
                     + "".join(f"\n    {n} -> Output/{s}/" for s, n in sorted(counts.items())))
         unsorted = [e for e in found.experiments if not args.setup and e.parent != root
-                    and setups[e] == root.name and root.name.lower() not in _KNOWN
+                    and setups[e] == root.name and not known_setup(root.name)
                     and not CONDITION_FOLDER.match(root.name)]
         if unsorted:
             logger.warning(
-                f"{len(unsorted)} experiment(s) in sub-folders of '{root}' are in no folder named "
-                f"like a setup ({', '.join(KNOWN_SETUPS)}), so they go to Output/{root.name}/. "
-                f"If '{root.name}' holds several setups, name its sub-folders like that, list "
+                f"{len(unsorted)} experiment(s) in sub-folders of '{root}' are in no folder whose "
+                f"name says the setup ({', '.join(k for k, _ in SETUP_KEYWORDS)}), so they go to "
+                f"Output/{root.name}/. If '{root.name}' holds several setups, put one of those "
+                f"words in each sub-folder's name, list "
                 f"each setup folder instead, or give --setup NAME.")
         for p in found.badly_named:
             logger.warning(f"Skipped (name doesn't follow the naming rule): {p}")
