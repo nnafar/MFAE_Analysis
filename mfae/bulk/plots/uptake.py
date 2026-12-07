@@ -3006,7 +3006,8 @@ def build_uptake_correlation_sweep_table(
         rule: str = DEFAULT_RUNAWAY_RULE,
         fate_states: Tuple[str, ...] = ANALYSIS_FATE_STATES,
         reference_time_s: float = REFERENCE_TIME_S,
-        include_dilution_check: bool = False) -> pd.DataFrame:
+        include_dilution_check: bool = False,
+        points_out: Optional[list] = None) -> pd.DataFrame:
     """
     Spearman correlations for every predictor-vs-uptake pair currently
     quoted in §3.9 / Discussion and the two SI correlation tables, for
@@ -3030,6 +3031,11 @@ def build_uptake_correlation_sweep_table(
         `attach_uptake_dilution_check_columns` for the full argument).
         Requires `grouped_data` if the dilution-check columns are not
         already attached to `mechanics_df`.
+
+    points_out : list, optional
+        When given, one entry per row is appended: (row dict, x column,
+        y column, DataFrame of the points with columns x, y, Arm), for
+        the scatter plots behind the matrix (plot_uptake_correlation_scatter).
 
     Returns
     -------
@@ -3113,11 +3119,16 @@ def build_uptake_correlation_sweep_table(
             rho, p = stats.spearmanr(pair[xcol], pair[ycol])
         else:
             rho, p = float('nan'), float('nan')
-        return {'Predictor': predictor, 'Region': region,
+        rec = {'Predictor': predictor, 'Region': region,
                'Duration_label': duration_label if duration_label
                                   else 'pooled',
                'rho': rho, 'p': p, 'n': len(pair),
                'Uptake_Metric': uptake_metric}
+        if points_out is not None:
+            pts = pd.DataFrame({'x': pair[xcol].to_numpy(), 'y': pair[ycol].to_numpy(),
+                                'Arm': _arm_series(sub.loc[pair.index]).to_numpy()})
+            points_out.append((rec, xcol, ycol, pts))
+        return rec
 
     rows = []
 
@@ -3376,6 +3387,50 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
 # ===================================================================== #
 # Runner                                                                #
 # ===================================================================== #
+_SCATTER_X_LABEL = {
+    'Cell_Body_Volume_PrePulse_um3': r'Body volume before pulse (µm$^3$)',
+    'Max_Prot_length_PrePulse_um': 'Max. protrusion length before pulse (µm)',
+    'MI_Whole_Linear_Slope': 'Whole-trace slope m (µm/s)',
+    'Trap_ID': 'Trap number',
+    'PrePulse_E_Pa': r'$E$ before pulse (Pa)', 'PrePulse_E1_Pa': r'$E_1$ before pulse (Pa)',
+    'PrePulse_eta1_Pa_s': r'$\eta_1$ before pulse (Pa·s)',
+    'PrePulse_eta2_Pa_s': r'$\eta_2$ before pulse (Pa·s)',
+    'PrePulse_Tau_s': r'$\tau$ before pulse (s)',
+}
+_LOG_X = ('PrePulse_E_Pa', 'PrePulse_E1_Pa', 'PrePulse_eta1_Pa_s', 'PrePulse_eta2_Pa_s', 'PrePulse_Tau_s')
+
+
+def plot_uptake_correlation_scatter(points: list, output_dir: Path, treatment: str,
+                                    metric: str = 'A') -> Optional[Path]:
+    """
+    Supplementary figure: the scatter behind every dot of the uptake
+    correlation matrix (one panel per predictor, region and pulse, as in
+    the sweep table), with Spearman rho, p and n. Points coloured and
+    shaped by pulse condition.
+    """
+    from mfae.bulk.plots import questions
+    panels = []
+    for rec, xcol, ycol, pts in points:
+        if pts.empty:
+            continue
+        arm = rec['Duration_label']
+        title = (f"{_MATRIX_PREDICTOR_LABEL.get(rec['Predictor'], rec['Predictor'])} "
+                 f"({str(rec['Region']).lower()}), "
+                 + ('pooled' if arm == 'pooled' else _pretty_duration(arm)))
+        panels.append(dict(df=pts, x='x', y='y', title=title,
+                           xlabel=_SCATTER_X_LABEL.get(xcol, xcol),
+                           ylabel=('Uptake plateau A' if metric == 'A' else 'Uptake at 100 s')
+                                  + f" ({str(rec['Region']).lower()})",
+                           logx=xcol in _LOG_X, rho=rec['rho'], p=rec['p'],
+                           colour_of=lambda a, t=treatment: _condition_color(a, t),
+                           marker_of=utils.protocol_marker,
+                           label_of=lambda a: CONDITION_LABEL[a]))
+    name = "Uptake_plateau" if metric == 'A' else "Uptake_at_100s"
+    return questions.scatter_grid(
+        panels, Path(output_dir) / f"Uptake_vs_mechanics_scatter_{name}_{treatment}.pdf",
+        note="Spearman ρ, p (uncorrected, as in the matrix) and n per panel.")
+
+
 @_registers_arms
 def register_uptake_plots(grouped_data: Dict,
                             mechanics_df: pd.DataFrame,
@@ -3502,13 +3557,19 @@ def register_uptake_plots(grouped_data: Dict,
 
         # --- The sweep as one dot matrix ---------------------------------
         def _matrix():
+            points = {'A': [], 'U100': []}
             tables = {
                 'A': build_uptake_correlation_sweep_table(
-                    mechanics_df, treatment=treatment, uptake_metric='A'),
+                    mechanics_df, treatment=treatment, uptake_metric='A',
+                    points_out=points['A']),
                 'U100': build_uptake_correlation_sweep_table(
-                    mechanics_df_u100, treatment=treatment, uptake_metric='U100'),
+                    mechanics_df_u100, treatment=treatment, uptake_metric='U100',
+                    points_out=points['U100']),
             }
             plot_uptake_correlation_matrix(tables, output_dir, treatment=treatment)
+            # Supplementary: the scatter behind every dot of the matrix.
+            for metric, pts in points.items():
+                plot_uptake_correlation_scatter(pts, output_dir, treatment, metric)
         _try(f"Correlation matrix ({treatment})", _matrix)
 
         # --- Dilution check ----------------------------------------------

@@ -711,11 +711,15 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     if bparts.enabled('wholetrace'):
         _try("Creep rate before vs after the pulse",
              questions.plot_creep_rate_before_after, mechanics_df, whole_trace_combined_dir)
+        _try("Creep rate fits per cell (supplementary)",
+             questions.plot_creep_rate_fits, all_grouped_data, mechanics_df, whole_trace_combined_dir)
         _try("Power law over the whole recording",
              questions.plot_power_law_whole, mechanics_df, whole_trace_combined_dir)
     if bparts.enabled('prepulse'):
         _try("Parameter correlation matrix",
              questions.plot_parameter_correlation_matrix, mechanics_df, prepulse_combined_dir)
+        _try("Parameter correlation scatter plots (supplementary)",
+             questions.plot_parameter_correlation_scatter, mechanics_df, prepulse_combined_dir)
 
     logger.info("\n=== THESIS ANALYSIS COMPLETE ===")
 

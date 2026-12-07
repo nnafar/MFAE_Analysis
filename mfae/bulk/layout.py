@@ -86,7 +86,7 @@ CATEGORY_RULES = [
     ("Trap_position_heatmap",                        'combined'),
     ("Trend_along_the_trap_row",                     'combined'),
     ("Parameter_correlations",                       'combined'),
-    ("Parameter_correlation_matrix",                 'combined'),
+    ("Parameter_correlation",                        'combined'),
     ("Creep_rate",                                   'combined'),
     ("Power_law_parameters",                         'combined'),
     ("Model-free",                                   'combined'),
@@ -246,6 +246,7 @@ CORE_FIGURES = {
     ),
     "Q3 mechanics after the pulse: creep rate before vs after, power law over the whole recording": (
         "Creep_rate_before_vs_after_pulse",
+        "Creep_rate_fits_per_cell",
         "Protrusion_length_around_pulse",
         "Protrusion_length_whole_recording_by_pulse_and_fate",
         "Power_law_parameters_whole_recording",
@@ -259,7 +260,9 @@ CORE_FIGURES = {
     ),
     "Q5 relations: trap number, protrusion length, viscoelastic parameters, cell area": (
         "Parameter_correlation_matrix",
+        "Parameter_correlation_scatter",
         "Uptake_vs_mechanics_correlation_matrix",
+        "Uptake_vs_mechanics_scatter",
     ),
 }
 _CORE_PREFIXES = tuple(p.lower() for group in CORE_FIGURES.values() for p in group)
@@ -369,6 +372,9 @@ PLOT_NOTES = [
     ("Creep_rate_before_vs_after_pulse",  "creep rate in equal windows before and after the pulse, per cell; aspiration-only control"),
     ("Power_law_parameters_whole_recording", "power law over the whole recording (exponent b, prefactor a), condition x fate"),
     ("Parameter_correlation_matrix",      "Spearman correlations: trap number, max. protrusion length, pre-pulse viscoelastic parameters, cell size (BH-corrected); numbers in the .csv"),
+    ("Creep_rate_fits_per_cell",          "supplementary: protrusion length and both creep-rate fits of every cell, one file per condition"),
+    ("Parameter_correlation_scatter",     "supplementary: the scatter behind every dot of Parameter_correlation_matrix"),
+    ("Uptake_vs_mechanics_scatter",       "supplementary: the scatter behind every dot of Uptake_vs_mechanics_correlation_matrix"),
     ("Uptake_kinetics_table",             "uptake time constants and amplitudes (table)"),
     ("Cell_size_and_solidity_per_trap",   "body area, protrusion area and body solidity before the pulse, one row per trap"),
     ("Cell_size_and_solidity_summary",    "cell size and solidity per cohort: cells, experiments, median [IQR], mean of experiment means (table)"),
@@ -490,6 +496,14 @@ SINGLE_CONDITION_PREFIXES = (
     "Fate_pie", "Fate_per_trap", "Cell_size_by_trap_position", "Trap_position_heatmap",
     "Trend_along_the_trap_row",
 )
+# Supplementary figures (the fits or scatters behind a summary figure):
+# file-name prefix -> subfolder of <category>/Figures/Supplementary/.
+SUPPLEMENTARY = "Supplementary"
+SUPPLEMENTARY_FOLDERS = (
+    ("Creep_rate_fits_per_cell",      "Creep_rate_fits_per_cell"),
+    ("Parameter_correlation_scatter", "Parameter_correlations"),
+    ("Uptake_vs_mechanics_scatter",   "Uptake_vs_mechanics_correlations"),
+)
 _PULSE_RX = re.compile(r"(?:^|_)((?:\d+V_)?\d+(?:\.\d+)?(?:us|ms))(?=_|$)", re.IGNORECASE)
 
 
@@ -532,6 +546,7 @@ def destination(rel_parts: Tuple[str, ...], known_cohorts: Iterable[str] = ()) -
         <category>/Tables/<file>                                 .csv, .tex
         <category>/Figures/Single_condition/<cohort>/<file>      one cohort
         <category>/Figures/Conditions_compared/<file>            cohorts pooled / compared
+        <category>/Figures/Supplementary/<topic>/<file>          fits / scatters behind a figure
 
     A table written for one cohort gets the cohort appended to its name.
     """
@@ -544,6 +559,9 @@ def destination(rel_parts: Tuple[str, ...], known_cohorts: Iterable[str] = ()) -
         if cohort and cohort.lower() not in stem.lower():
             name = f"{stem}_{cohort}{suffix}"
         return (cat, TABLES_DIR, name)
+    for prefix, sub in SUPPLEMENTARY_FOLDERS:
+        if stem.lower().startswith(prefix.lower()):
+            return (cat, FIGURES_DIR, SUPPLEMENTARY, sub, name)
     single = stem.lower().startswith(tuple(p.lower() for p in SINGLE_CONDITION_PREFIXES))
     m = _PULSE_RX.search(stem)
     if m and "V_" in m.group(1) and (single or cohort is not None) and cohort != m.group(1):
@@ -613,7 +631,9 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         "uptake at 100 s = measured 100 s after the pulse.",
         "Each category has Tables/ (every .csv and .tex) and Figures/, split into",
         "Figures/Conditions_compared/ (cohorts pooled and compared: SuperPlots, mean traces, correlations)",
-        "and Figures/Single_condition/<cohort>/ (one cohort: fit of every cell, a value per trap, fate pie).",
+        "and Figures/Single_condition/<cohort>/ (one cohort: fit of every cell, a value per trap, fate pie);",
+        "Figures/Supplementary/<topic>/ holds what lies behind a summary figure (the creep-rate fit of",
+        "every cell, the scatter behind every dot of a correlation matrix).",
         "Cohorts: Aspiration_<treatment>, Aspiration_pooled (all aspiration-only cells), <pulse> (e.g. 100V_5ms).",
         "File names say the phase (before the pulse, around it, whole recording).",
         "",

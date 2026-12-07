@@ -64,3 +64,24 @@ def test_extras_gate_only_in_bulk_run(tmp_path):
         plt.close(fig)
     assert not (tmp_path / "Trend_along_the_trap_row_WT.pdf").exists()
     assert (tmp_path / "Creep_rate_before_vs_after_pulse.pdf").exists()
+
+
+def test_creep_fits_give_the_lines_behind_the_rates():
+    t = np.arange(-100, 100, 1.0)
+    y = np.where(t < 0, 10 + 0.01 * t, 15 + 0.05 * t)
+    f = bm.creep_fits(t, y)
+    assert f['pre'] == pytest.approx((0.01, 10.0), abs=1e-9)
+    assert f['post'] == pytest.approx((0.05, 15.0), abs=1e-9)
+    assert bm.creep_rates(t, y)['Creep_Rate_Post_um_s'] == pytest.approx(f['post'][0])
+
+
+@pytest.mark.parametrize("name, sub", [
+    ("Creep_rate_fits_per_cell_50V_1ms_intact.pdf", "Creep_rate_fits_per_cell"),
+    ("Creep_rate_fits_per_cell_aspiration.pdf", "Creep_rate_fits_per_cell"),
+    ("Parameter_correlation_scatter.pdf", "Parameter_correlations"),
+    ("Uptake_vs_mechanics_scatter_Uptake_at_100s_WT.pdf", "Uptake_vs_mechanics_correlations"),
+])
+def test_supplementary_figures_get_their_own_subfolder(name, sub):
+    dest = layout.destination(("_staging", "4_Whole_Trace", "All_conditions", name))
+    assert dest[1:4] == ("Figures", "Supplementary", sub) and dest[-1] == name
+    assert layout.is_core(name)

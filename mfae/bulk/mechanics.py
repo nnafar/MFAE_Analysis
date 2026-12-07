@@ -45,12 +45,12 @@ IDENTIFIABILITY_PLATEAU_RATIO: float = 0.5
 # data produce the same fits. See _multi_start_fit for why this matters.
 MULTISTART_SEED: int = 20250807
 
-def creep_rates(t_aligned, length) -> dict:
-    """Linear creep rate (um/s) in equal windows before and after the pulse.
+def creep_fit(t_aligned, length) -> dict:
+    """Creep-rate fit with everything needed to draw it.
 
-    t_aligned is time relative to the pulse (s). Returns Creep_Rate_Pre_um_s,
-    Creep_Rate_Post_um_s and Creep_Window_s, or an empty dict when the
-    recording is too short on either side.
+    Returns {} when the recording is too short on either side, else
+    window (s), pre_window / post_window ((start, end), s from the pulse)
+    and pre_fit / post_fit (slope um/s, intercept um at t = 0).
     """
     t = np.asarray(t_aligned, dtype=float)
     y = np.asarray(length, dtype=float)
@@ -68,10 +68,54 @@ def creep_rates(t_aligned, length) -> dict:
     if pre.sum() < 5 or post.sum() < 5:
         return {}
     return {
-        'Creep_Rate_Pre_um_s': float(np.polyfit(t[pre], y[pre], 1)[0]),
-        'Creep_Rate_Post_um_s': float(np.polyfit(t[post], y[post], 1)[0]),
-        'Creep_Window_s': float(win),
+        'window': float(win),
+        'pre_window': (-float(win), 0.0),
+        'post_window': (CREEP_SKIP_S, CREEP_SKIP_S + float(win)),
+        'pre_fit': tuple(float(v) for v in np.polyfit(t[pre], y[pre], 1)),
+        'post_fit': tuple(float(v) for v in np.polyfit(t[post], y[post], 1)),
     }
+
+
+def creep_fits(t_aligned, length) -> dict:
+    """Straight-line fits of the protrusion length in equal windows before and after the pulse.
+
+    t_aligned is time relative to the pulse (s). Returns slope and intercept
+    of both windows ('pre', 'post': (slope, intercept)) and the window
+    length 'window' (s), or an empty dict when the recording is too short
+    on either side.
+    """
+    t = np.asarray(t_aligned, dtype=float)
+    y = np.asarray(length, dtype=float)
+    ok = np.isfinite(t) & np.isfinite(y) & (y > 0)
+    t, y = t[ok], y[ok]
+    if t.size < 10:
+        return {}
+    pre_avail = -t.min() if t.min() < 0 else 0.0
+    post_avail = t.max() - CREEP_SKIP_S
+    win = min(CREEP_WINDOW_MAX_S, pre_avail, post_avail)
+    if win < CREEP_WINDOW_MIN_S:
+        return {}
+    pre = (t >= -win) & (t < 0)
+    post = (t >= CREEP_SKIP_S) & (t <= CREEP_SKIP_S + win)
+    if pre.sum() < 5 or post.sum() < 5:
+        return {}
+    return {'pre': tuple(np.polyfit(t[pre], y[pre], 1)),
+            'post': tuple(np.polyfit(t[post], y[post], 1)),
+            'window': float(win)}
+
+
+def creep_rates(t_aligned, length) -> dict:
+    """Linear creep rate (um/s) in equal windows before and after the pulse (see creep_fits).
+
+    Returns Creep_Rate_Pre_um_s, Creep_Rate_Post_um_s and Creep_Window_s, or
+    an empty dict when the recording is too short on either side.
+    """
+    f = creep_fits(t_aligned, length)
+    if not f:
+        return {}
+    return {'Creep_Rate_Pre_um_s': float(f['pre'][0]),
+            'Creep_Rate_Post_um_s': float(f['post'][0]),
+            'Creep_Window_s': f['window']}
 
 
 def _fstar(width: float, height: float) -> float:
