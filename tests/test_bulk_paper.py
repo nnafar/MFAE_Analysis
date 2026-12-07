@@ -68,3 +68,21 @@ def test_savefig_survives_module_reload(tmp_path):
     fig.savefig(tmp_path / "x.png")
     plt.close(fig)
     assert (tmp_path / "x.png").exists()
+
+
+def test_y_axis_starts_at_zero():
+    import matplotlib.pyplot as plt
+    from mfae.bulk.plots import paper
+    fig, axes = plt.subplots(1, 4)
+    axes[0].plot([1, 2, 3], [200, 300, 400])           # positive, far from 0
+    axes[1].plot([1, 2, 3], [-5, 3, 4])                # goes below zero
+    axes[2].plot([1, 2, 3], [200, 300, 400]); axes[2].set_yscale('log')
+    axes[3].barh(['a', 'b'], [1, 2])                   # categories on y
+    cat_before = axes[3].get_ylim()
+    paper.start_y_at_zero(fig)
+    lo, hi = axes[0].get_ylim()
+    assert lo < 0 and abs(lo) <= 0.05 * hi
+    assert axes[1].get_ylim()[0] < -5
+    assert axes[2].get_ylim()[0] > 0
+    assert axes[3].get_ylim() == cat_before
+    plt.close(fig)

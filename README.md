@@ -827,6 +827,9 @@ The bulk figures follow the usual standard for papers and theses:
   wider figure gets larger text, because it is shrunk to fit the page. Long axis labels wrap onto
   two lines, angled tick labels end at their tick, and a figure is made taller when its plots
   would be flat.
+- **The y-axis starts at zero**, or a little below so points at zero are not cut in half. An axis
+  whose data go below zero keeps its range. A log axis cannot reach zero and is left as it is.
+  Set `Y_FROM_ZERO = False` in `paper.py` to turn this off.
 
 This is applied to every figure when it is saved (`mfae/bulk/plots/paper.py`: the sizes are at
 the top; set `ENABLED = False` there to save figures exactly as drawn).

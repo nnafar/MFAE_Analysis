@@ -137,7 +137,7 @@ def _superplot(table: pd.DataFrame, col: str, ylabel: str, out_path: Path) -> Op
     gs = fig.add_gridspec(1, 2, width_ratios=[max(1.0, 0.55 * len(categories)), 0.6])
     ax, leg = fig.add_subplot(gs[0]), fig.add_subplot(gs[1])
     bp._sp_render_panel(ax, df, col, categories, date_colours, chip_markers, False,
-                        np.random.default_rng(42), mean_markersize=60)
+                        np.random.default_rng(42))
     ax.set_ylabel(ylabel)
     if max(len(c) for c in categories) > 8:
         ax.tick_params(axis='x', rotation=20)

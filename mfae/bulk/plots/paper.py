@@ -279,6 +279,40 @@ def is_simple(fig) -> bool:
     return len(grids) == 1
 
 
+# The y-axis of every plot starts at zero (a little below, so points at
+# zero are not cut in half), unless it already does or the data go below zero.
+# A log axis cannot reach zero and is left as it is, as are category axes
+# (labels instead of numbers), heatmaps and pies.
+Y_FROM_ZERO = True
+ZERO_MARGIN = 0.03          # fraction of the top of the axis drawn below zero
+
+
+def _y_is_numeric(ax) -> bool:
+    from matplotlib.ticker import FixedFormatter
+    if ax.yaxis.get_scale() != 'linear' or ax.yaxis.units is not None:
+        return False
+    if isinstance(ax.yaxis.get_major_formatter(), FixedFormatter):
+        return False                          # labels set by hand: categories
+    return True
+
+
+def start_y_at_zero(fig) -> None:
+    from matplotlib.collections import QuadMesh
+    for ax in _plot_axes(fig):
+        if not (ax.get_visible() and ax.axison) or ax.name != 'rectilinear':
+            continue
+        if ax.images or any(isinstance(c, QuadMesh) for c in ax.collections):
+            continue                          # heatmap
+        if ax.get_aspect() == 1.0 or not ax.has_data():
+            continue                          # pie / empty
+        if not _y_is_numeric(ax):
+            continue
+        lo, hi = ax.get_ylim()
+        if lo <= 0 or hi <= lo:
+            continue                          # already at zero, or inverted
+        ax.set_ylim(-ZERO_MARGIN * hi, hi)
+
+
 def apply(fig) -> None:
     """Paper standard for one figure: no title, A4-readable text."""
     if not ENABLED or getattr(fig, '_mfae_paper_done', False):
@@ -286,6 +320,8 @@ def apply(fig) -> None:
     try:
         remove_titles(fig)
         align_angled_ticks(fig)
+        if Y_FROM_ZERO:
+            start_y_at_zero(fig)
         # Text is enlarged and the figure laid out again only where that is
         # safe: a plain grid of a few plots. A figure laid out by hand (side
         # legends, headers, panels of unequal size) or a check sheet with

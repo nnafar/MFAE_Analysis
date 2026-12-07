@@ -433,9 +433,9 @@ def _sp_experiment_level_mw(rep_means_a: np.ndarray,
 
 # --- Geometry constants for panel rendering ---
 _SP_JITTER_WIDTH               = 0.18
-_SP_CELL_MARKER_SIZE           = 40
+_SP_CELL_MARKER_SIZE           = 18     # pt², one dot per cell (~4 pt across)
 _SP_CELL_ALPHA                 = 0.50
-_SP_REPLICATE_MARKER_SIZE      = 220
+_SP_REPLICATE_MARKER_SIZE      = 64     # pt², one per experiment (8 pt across)
 _SP_REPLICATE_OFFSET_HALFWIDTH = 0.18
 _SP_MEAN_BAR_HALFWIDTH         = 0.32
 
@@ -471,7 +471,7 @@ def _sp_render_panel(ax,
             marker = chip_markers.get(row["Chip_ID"], "o")
             x = x_idx + rng.uniform(-_SP_JITTER_WIDTH, _SP_JITTER_WIDTH)
             ax.scatter(x, row[col],
-                       s=mean_markersize, marker=marker,
+                       s=_SP_CELL_MARKER_SIZE, marker=marker,
                        facecolor=colour, edgecolor="none",
                        alpha=_SP_CELL_ALPHA, zorder=2)
             all_values.append(row[col])
@@ -496,7 +496,7 @@ def _sp_render_panel(ax,
             ax.scatter(x_idx + x_off, rep_mean,
                        s=mean_markersize, marker=marker,
                        facecolor=colour, edgecolor="black",
-                       linewidth=1.6, alpha=1.0, zorder=4)
+                       linewidth=1.0, alpha=1.0, zorder=4)
 
         # Central tendency + SEM
         # Explicit marker='' and linestyle='-' defends against
@@ -510,17 +510,17 @@ def _sp_render_panel(ax,
             ax.plot([x_idx - _SP_MEAN_BAR_HALFWIDTH,
                      x_idx + _SP_MEAN_BAR_HALFWIDTH],
                     [grand_mean, grand_mean],
-                    color="black", lw=2.2, linestyle='-', marker='',
+                    color="black", lw=1.5, linestyle='-', marker='',
                     zorder=5)
             if sem > 0:
                 ax.plot([x_idx, x_idx],
                         [grand_mean - sem, grand_mean + sem],
-                        color="black", lw=1.6, linestyle='-', marker='',
+                        color="black", lw=1.0, linestyle='-', marker='',
                         zorder=5)
                 cap = _SP_MEAN_BAR_HALFWIDTH * 0.35
                 for y in (grand_mean - sem, grand_mean + sem):
                     ax.plot([x_idx - cap, x_idx + cap], [y, y],
-                            color="black", lw=1.6, linestyle='-', marker='',
+                            color="black", lw=1.0, linestyle='-', marker='',
                             zorder=5)
 
     ax.set_xticks(range(len(categories)))
@@ -558,7 +558,7 @@ def _sp_build_legend_handles(df: pd.DataFrame,
             handles.append(mlines.Line2D([0], [0], marker="o", linestyle="",
                                          markerfacecolor=date_colours[(treatment, d)],
                                          markeredgecolor="black",
-                                         markersize=11,
+                                         markersize=7,
                                          label=date_labels[(treatment, d)]))
 
     handles.append(mlines.Line2D([0], [0], marker="", linestyle="",
@@ -569,7 +569,7 @@ def _sp_build_legend_handles(df: pd.DataFrame,
         handles.append(mlines.Line2D([0], [0], marker=marker, linestyle="",
                                      markerfacecolor="lightgray",
                                      markeredgecolor="black",
-                                     markersize=11,
+                                     markersize=7,
                                      label=display_label))
     return handles
 
@@ -1794,7 +1794,6 @@ def plot_asp_parameter_boxplots(
         tick_fontsize=tick_fontsize,
         legend_fontsize=legend_fontsize,
         bracket_fontsize=bracket_fontsize,
-        mean_markersize=60.0,
     )
 
     # ---- Model-selection frequency -----------------------------------------
