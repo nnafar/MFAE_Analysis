@@ -1023,7 +1023,7 @@ def plot_thesis_mi_parameter_boxplots(mechanics_df: pd.DataFrame,
                       order=order, dodge=False, alpha=0.7, size=5)
 
         ax.set_title('Slope (winner-model)', fontweight='bold')
-        ax.set_ylabel(r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law')
+        ax.set_ylabel('Linear: $m$ (µm/s)\nPower law: $b$ (–)')
         ax.set_xlabel("")
         ax.tick_params(axis='x', rotation=45)
 
@@ -1125,7 +1125,7 @@ def plot_thesis_mi_per_trap_parameters(mechanics_df: pd.DataFrame,
                           _MI_MODEL_UTILS_COLOR, utils.model_marker,
                           order=trap_order, dodge=False, alpha=0.75, size=5)
             ax.set_title('Slope (winner-model)', fontweight='bold')
-            ax.set_ylabel(r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law')
+            ax.set_ylabel('Linear: $m$ (µm/s)\nPower law: $b$ (–)')
             ax.set_xlabel('Trap ID')
             ax.tick_params(axis='x', rotation=45)
 
@@ -1345,7 +1345,7 @@ def plot_thesis_mi_wholetrace_parameter_boxplots(mechanics_df: pd.DataFrame,
 
     panels = [
         ('Winner_Slope_Whole',
-         r'Rate: $m$ (µm/s) if Linear; $b$ (–) if Power-Law',
+         'Linear: $m$ (µm/s)\nPower law: $b$ (–)',
          'Slope (winner-model)'),
         ('MI_Whole_PL_a',
          r'Amplitude $a$ (µm)',
@@ -1406,7 +1406,7 @@ def plot_thesis_mi_wholetrace_per_trap_parameters(mechanics_df: pd.DataFrame,
                           _MI_MODEL_UTILS_COLOR, utils.model_marker,
                           order=trap_order, dodge=False, alpha=0.75, size=5)
             ax.set_title('Slope (winner-model)', fontweight='bold')
-            ax.set_ylabel(r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law')
+            ax.set_ylabel('Linear: $m$ (µm/s)\nPower law: $b$ (–)')
             ax.set_xlabel('Trap ID')
             ax.tick_params(axis='x', rotation=45)
 
@@ -3140,7 +3140,7 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
                     order.append(b)
 
     panels = [
-        ('Winner_Slope', r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law', 'Slope (winner-model)', False, False),
+        ('Winner_Slope', 'Linear: $m$ (µm/s)\nPower law: $b$ (–)', 'Slope (winner-model)', False, False),
         ('PL_a', r'Amplitude $a$ (µm)', 'Power-Law amplitude a (PL winners only)', True, True),
     ]
 
