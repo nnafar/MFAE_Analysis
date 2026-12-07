@@ -41,6 +41,7 @@ from mfae.bulk.plots.dye_regions import run_dye_region_analysis
 from mfae.bulk.plots.cell_shape import plot_cell_size_and_solidity
 from mfae.bulk.plots.visco_panels import plot_prepulse_visco_fit_panels
 from mfae.bulk import utils
+from mfae.bulk import parts as bparts
 from mfae.bulk import layout as bl
 
 from mfae.paths import DEFAULT_OUTPUT_ROOT
@@ -117,6 +118,13 @@ def _parse_args(argv=None):
              f"no-pulse controls of every setup (default: {DEFAULT_CONTROLS}, if it exists). "
              "'none' = no shared controls.",
     )
+    parser.add_argument(
+        "--parts", nargs="+", default=None, metavar="PART",
+        help="Make only these parts of the bulk analysis (default: all). Loading and fitting "
+             "always run, so the tables are complete. Parts: "
+             + "; ".join(f"{k} = {v}" for k, v in bparts.PARTS.items())
+             + ". Results go to <YYMMDD>_<parts>/ so a full run of the day is kept.",
+    )
     return parser.parse_args(argv)
 
 
@@ -152,6 +160,13 @@ def main(argv=None) -> int:
         logger.error(f"Output folder not found: {output_root_dir}. "
                      "Run run_experiment.py on your experiments first, or pass --output-root.")
         return 1
+    try:
+        chosen = bparts.parse(args.parts)
+    except ValueError as e:
+        logger.error(str(e))
+        return 1
+    if args.parts:
+        logger.info(f"Parts: {', '.join(chosen)}")
     setups = find_setups(output_root_dir)
     controls = None
     wanted = args.controls if args.controls is not None else DEFAULT_CONTROLS
@@ -179,12 +194,14 @@ def main(argv=None) -> int:
         extra = [controls] if controls is not None and setup_dir != controls else []
         logger.info(f"\n{'#' * 60}\nSETUP: {setup_dir.name}  ({setup_dir})"
                     + (f"\n  + controls from {controls.name}/" if extra else "") + f"\n{'#' * 60}")
-        run_setup(setup_dir, extra, results_root=output_root_dir / RESULTS_FOLDER)
+        run_setup(setup_dir, extra, results_root=output_root_dir / RESULTS_FOLDER,
+                  parts=chosen)
     return 0
 
 
 def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
-              results_root: Optional[Path] = None) -> Path:
+              results_root: Optional[Path] = None,
+              parts: Optional[List[str]] = None) -> Path:
     """
     Bulk analysis of one setup: the experiments directly in `output_root_dir`,
     plus the aspiration-only experiments in `control_dirs` (shared controls).
@@ -198,9 +215,14 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
     # experiments directly in Output/ (no setup folder) get a name of their own
     setup = ALL_EXPERIMENTS if output_root_dir.resolve() == results_root.parent.resolve() else output_root_dir.name
     # One folder per day, named by today's date (YYMMDD); a re-run on the
-    # same day replaces it. The folders inside are made once the conditions present are
-    # known (see mfae/bulk/layout.py and the README.txt written at the end).
-    results_dir = new_run_dir(results_root / setup)
+    # same day replaces it. A run of some parts only (`parts`, see
+    # mfae/bulk/parts.py) goes to YYMMDD_<parts>, so it never deletes the
+    # full run of the day. The folders inside are made once the conditions
+    # present are known (see mfae/bulk/layout.py and the README.txt
+    # written at the end).
+    chosen = bparts.select(parts)
+    suffix = "" if bparts.all_selected() else "_".join(chosen)
+    results_dir = new_run_dir(results_root / setup, suffix=suffix)
     # Working caches (pickled trap data); removed when the run ends.
     cache_root  = results_dir / "_cache"
     try:
@@ -230,13 +252,16 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
     return results_dir
 
 
-def new_run_dir(setup_dir: Path, today: Optional[datetime] = None) -> Path:
+def new_run_dir(setup_dir: Path, today: Optional[datetime] = None,
+                suffix: str = "") -> Path:
     """
     Make and return the folder of a new run in `setup_dir`, named by
-    today's date as YYMMDD (e.g. 261207). A run already there from today
-    is removed first, so a re-run replaces that day's results.
+    today's date as YYMMDD (e.g. 261207), plus `_<suffix>` if given
+    (e.g. 261207_uptake_actin). A run already there under that name is
+    removed first, so a re-run replaces that day's results.
     """
-    run_dir = Path(setup_dir) / (today or datetime.now()).strftime("%y%m%d")
+    name = (today or datetime.now()).strftime("%y%m%d") + (f"_{suffix}" if suffix else "")
+    run_dir = Path(setup_dir) / name
     if run_dir.exists():
         logger.info(f"Replacing today's earlier results in {run_dir}")
         shutil.rmtree(run_dir)
@@ -419,7 +444,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
         if kept:
             filtered_grouped_data.update({gk: kept})
 
-    if filtered_grouped_data.keys():
+    if filtered_grouped_data.keys() and (bparts.enabled('aspiration') or bparts.enabled('actin')):
         # Cross-treatment ASP figures land in claim1_combined_dir; per-
         # treatment trap boxplots and best-fit multipanels are routed
         # via claim1_treatment_map into 1_Aspiration_Mechanics/<Treatment>/.
@@ -437,7 +462,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     # is not null (see chapter interpretation). All are cross-treatment
     # so they go to claim1_combined_dir.
     # ------------------------------------------------------------------
-    if filtered_grouped_data.keys():
+    if filtered_grouped_data.keys() and (bparts.enabled('aspiration') or bparts.enabled('actin')):
         _try("Thesis Claim 1 Plots",
              tp.run_thesis_claim1_plots,
              filtered_grouped_data, mechanics_df,
@@ -445,16 +470,18 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
              claim1_treatment_map)
 
     # Cell size and solidity per cohort (before the pulse): 1_Mechanics.
-    _try("Cell size and solidity",
-         plot_cell_size_and_solidity,
-         mechanics_df, prepulse_combined_dir)
+    if bparts.enabled('shape'):
+        _try("Cell size and solidity",
+             plot_cell_size_and_solidity,
+             mechanics_df, prepulse_combined_dir)
 
     # Pre-pulse viscoelastic fit of every cell (the fits behind the pre-pulse
     # viscoelastic SuperPlot), one PDF per cohort: 1_Mechanics/<cohort>/.
-    _try("Pre-pulse viscoelastic fit per cell",
-         plot_prepulse_visco_fit_panels,
-         all_grouped_data, prepulse_combined_dir, prepulse_bucket_map,
-         r_eff, global_pre_dur)
+    if bparts.enabled('prepulse'):
+        _try("Pre-pulse viscoelastic fit per cell",
+             plot_prepulse_visco_fit_panels,
+             all_grouped_data, prepulse_combined_dir, prepulse_bucket_map,
+             r_eff, global_pre_dur)
 
     # ------------------------------------------------------------------
     # Pre-pulse cohort filter (both ASP and EP-pre): now uses the
@@ -536,7 +563,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
          tfd.export_all,
          all_grouped_data, mechanics_df, attrition_df, out['figure_data_parent'])
 
-    if mi_filtered_grouped_data.keys():
+    if mi_filtered_grouped_data.keys() and bparts.enabled('prepulse'):
         # Cross-cohort pre-pulse figures land in prepulse_combined_dir;
         # per-bucket Thesis_MI_Boxplot_*.pdf files are routed via
         # prepulse_bucket_map into 2_Before_Pulse/Aspiration/ and /<pulse>/.
@@ -554,11 +581,12 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     # under 2_Before_Pulse/All_conditions/, whole-trace fate boxplot and the
     # whole-trace-by-fate trace plot under 4_Whole_Trace/All_conditions/.
     # ------------------------------------------------------------------
-    _try("Thesis Claim 2 Core Plots",
-         tp.run_thesis_claim2_plots,
-         all_grouped_data, mechanics_df,
-         prepulse_combined_dir, global_whole_dur, whole_trace_combined_dir,
-         global_pre_dur)
+    if bparts.enabled('prepulse') or bparts.enabled('wholetrace'):
+        _try("Thesis Claim 2 Core Plots",
+             tp.run_thesis_claim2_plots,
+             all_grouped_data, mechanics_df,
+             prepulse_combined_dir, global_whole_dur, whole_trace_combined_dir,
+             global_pre_dur)
 
     # ------------------------------------------------------------------
     # Fate cohort figures: pie chart per pulse condition + per-trap
@@ -568,12 +596,13 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     # cross-condition CSV (Thesis_Fate_Counts_by_Pulse.csv) stays in
     # at_pulse_combined_dir.
     # ------------------------------------------------------------------
-    _try("Fate Pies",       tp.plot_thesis_fate_counts,
-         mechanics_df, attrition_df, at_pulse_combined_dir,
-         at_pulse_duration_map)
-    _try("Fate Per Trap",   tp.plot_thesis_fate_per_trap,
-         mechanics_df, at_pulse_combined_dir,
-         at_pulse_duration_map)
+    if bparts.enabled('fate'):
+        _try("Fate Pies",       tp.plot_thesis_fate_counts,
+             mechanics_df, attrition_df, at_pulse_combined_dir,
+             at_pulse_duration_map)
+        _try("Fate Per Trap",   tp.plot_thesis_fate_per_trap,
+             mechanics_df, at_pulse_combined_dir,
+             at_pulse_duration_map)
 
     # ------------------------------------------------------------------
     # Claim 2 EP-uptake / actin figures (Batch 3b):
@@ -585,30 +614,32 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     # inside each plot function via mechanics_df. Routed to 3_At_Pulse
     # combined since all three are aligned to the pulse.
     # ------------------------------------------------------------------
-    _try("Thesis Claim 2 Uptake / Actin Plots",
-         tp.run_thesis_claim2_uptake_actin_plots,
-         all_grouped_data, mechanics_df, at_pulse_combined_dir,
-         at_pulse_duration_map)
+    if bparts.enabled('uptake') or bparts.enabled('actin') or bparts.enabled('wholetrace'):
+        _try("Thesis Claim 2 Uptake / Actin Plots",
+             tp.run_thesis_claim2_uptake_actin_plots,
+             all_grouped_data, mechanics_df, at_pulse_combined_dir,
+             at_pulse_duration_map)
 
     # Dye timing per region (tip / protrusion / body pole / body): onset and
     # half-rise times from each experiment's trap_summary.csv, delays between
     # regions and mean dF/F0 per region, aligned to the pulse.
-    _try("Dye region timing (onset, t50, delays, mean traces)",
-         run_dye_region_analysis,
-         all_grouped_data, at_pulse_combined_dir,
-         bp.treatments_with_pulse(mechanics_df))
+    if bparts.enabled('uptake'):
+        _try("Dye region timing (onset, t50, delays, mean traces)",
+             run_dye_region_analysis,
+             all_grouped_data, at_pulse_combined_dir,
+             bp.treatments_with_pulse(mechanics_df))
 
-    _try("Uptake plots (mean trace, per-trap A, correlations)",
-         register_uptake_plots,
-         all_grouped_data, mechanics_df, whole_trace_combined_dir,
-         bp.treatments_with_pulse(mechanics_df))   # e.g. ('WT',) or ('LifeAct',)
+        _try("Uptake plots (mean trace, per-trap A, correlations)",
+             register_uptake_plots,
+             all_grouped_data, mechanics_df, whole_trace_combined_dir,
+             bp.treatments_with_pulse(mechanics_df))   # e.g. ('WT',) or ('LifeAct',)
 
     # ------------------------------------------------------------------
     # Whole-trace MI plots (4_Whole_Trace/All_conditions/).
     # Includes the 5ms cohort which is too short pre-pulse for a matched
     # viscoelastic fit but produces usable whole-trace MI fits.
     # ------------------------------------------------------------------
-    if mi_whole_filtered_grouped_data.keys():
+    if mi_whole_filtered_grouped_data.keys() and bparts.enabled('wholetrace'):
         _try("Whole-Trace MI Plot Suite",
              tp.run_thesis_mi_wholetrace_plots,
              mi_whole_filtered_grouped_data, mechanics_df,

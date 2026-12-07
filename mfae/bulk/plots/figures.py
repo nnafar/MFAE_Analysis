@@ -14,6 +14,7 @@ from typing import Dict, Optional, List, Tuple
 from pathlib import Path
 from scipy.interpolate import interp1d
 
+from mfae.bulk import parts
 from mfae.bulk import loader as bfh
 from mfae.bulk import mechanics as bm
 from mfae.bulk.plots import common as bp
@@ -490,16 +491,18 @@ def run_thesis_plots(grouped_data: Dict,
         except Exception as e:
             logger.error(f"Thesis plot '{label}' failed: {e}", exc_info=False)
 
-    _try("ASP Protrusion Dynamics",
-         plot_asp_protrusion_dynamics, grouped_data, output_dir,
-         global_asp_dur, output_dir_map)
-    _try("ASP Best-Fit Multipanel",
-         plot_thesis_asp_best_fit_multipanel, grouped_data, output_dir,
-         r_eff, 1.0, global_asp_dur, output_dir_map)
-    _try("ASP Parameter Boxplots",
-         plot_thesis_asp_parameter_boxplots, mechanics_df, output_dir)
-    _try("ASP Actin F0 Boxplots",
-         plot_thesis_asp_actin_f0_boxplots, mechanics_df, output_dir)
+    if parts.enabled('aspiration'):
+        _try("ASP Protrusion Dynamics",
+             plot_asp_protrusion_dynamics, grouped_data, output_dir,
+             global_asp_dur, output_dir_map)
+        _try("ASP Best-Fit Multipanel",
+             plot_thesis_asp_best_fit_multipanel, grouped_data, output_dir,
+             r_eff, 1.0, global_asp_dur, output_dir_map)
+        _try("ASP Parameter Boxplots",
+             plot_thesis_asp_parameter_boxplots, mechanics_df, output_dir)
+    if parts.enabled('actin'):
+        _try("ASP Actin F0 Boxplots",
+             plot_thesis_asp_actin_f0_boxplots, mechanics_df, output_dir)
 
 # =========================================================================
 # GRAMMAR-BACKED COLOUR CONSTANTS
@@ -3045,12 +3048,14 @@ def run_thesis_claim1_plots(grouped_data: Dict,
     """
     del output_dir_map  # reserved
     output_dir.mkdir(parents=True, exist_ok=True)
-    plot_thesis_asp_actin_trace_by_condition(
-        grouped_data, mechanics_df, output_dir, global_asp_dur)
-    plot_thesis_asp_actin_vs_mechanics(mechanics_df, output_dir)
-    plot_thesis_asp_trap_dependency(mechanics_df, output_dir)
-    plot_thesis_asp_body_volume_vs_E(mechanics_df, output_dir)
-    plot_thesis_asp_prot_length_vs_mechanics(mechanics_df, output_dir)
+    if parts.enabled('actin'):
+        plot_thesis_asp_actin_trace_by_condition(
+            grouped_data, mechanics_df, output_dir, global_asp_dur)
+        plot_thesis_asp_actin_vs_mechanics(mechanics_df, output_dir)
+    if parts.enabled('aspiration'):
+        plot_thesis_asp_trap_dependency(mechanics_df, output_dir)
+        plot_thesis_asp_body_volume_vs_E(mechanics_df, output_dir)
+        plot_thesis_asp_prot_length_vs_mechanics(mechanics_df, output_dir)
 
 
 # ==========================================================================
@@ -4042,18 +4047,19 @@ def run_thesis_claim2_plots(grouped_data: Dict,
     wt_dir = whole_trace_dir if whole_trace_dir is not None else output_dir
     wt_dir.mkdir(parents=True, exist_ok=True)
 
-    _try("EP wholetrace by fate", plot_thesis_ep_wholetrace_by_fate,
-         grouped_data, mechanics_df, wt_dir, global_whole_dur)
-    _try("Fate prepulse visco boxplots", plot_thesis_fate_prepulse_visco_boxplots,
-         mechanics_df, output_dir)
-    _try("Fate wholetrace mi boxplots", plot_thesis_fate_wholetrace_mi_boxplots,
-         mechanics_df, wt_dir)
-
-    _try("Combined prepulse trace by fate", plot_thesis_combined_prepulse_trace_by_fate,
-         grouped_data, mechanics_df, output_dir, global_pre_dur,
-         title_fontsize=15, label_fontsize=15, tick_fontsize=15, legend_fontsize=15)
-    _try("Combined wholetrace trace by fate", plot_thesis_combined_wholetrace_trace_by_fate,
-         grouped_data, mechanics_df, wt_dir, global_whole_dur)
+    if parts.enabled('prepulse'):
+        _try("Fate prepulse visco boxplots", plot_thesis_fate_prepulse_visco_boxplots,
+             mechanics_df, output_dir)
+        _try("Combined prepulse trace by fate", plot_thesis_combined_prepulse_trace_by_fate,
+             grouped_data, mechanics_df, output_dir, global_pre_dur,
+             title_fontsize=15, label_fontsize=15, tick_fontsize=15, legend_fontsize=15)
+    if parts.enabled('wholetrace'):
+        _try("EP wholetrace by fate", plot_thesis_ep_wholetrace_by_fate,
+             grouped_data, mechanics_df, wt_dir, global_whole_dur)
+        _try("Fate wholetrace mi boxplots", plot_thesis_fate_wholetrace_mi_boxplots,
+             mechanics_df, wt_dir)
+        _try("Combined wholetrace trace by fate", plot_thesis_combined_wholetrace_trace_by_fate,
+             grouped_data, mechanics_df, wt_dir, global_whole_dur)
 
 # ==========================================================================
 # BATCH 3b — Actin around the pulse, and the WT uptake trace
@@ -4833,18 +4839,22 @@ def run_thesis_claim2_uptake_actin_plots(grouped_data: Dict,
                          exc_info=False)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    _try("Mean WT uptake trace",
-         plot_thesis_mean_uptake_trace_wt,
-         grouped_data, mechanics_df, output_dir)
-    _try("Paired actin pre/post",
-         plot_thesis_actin_prepulse_vs_postpulse_paired,
-         mechanics_df, output_dir)
-    _try("Actin around pulse trace",
-         plot_thesis_actin_around_pulse_trace,
-         grouped_data, mechanics_df, output_dir, output_dir_map)
-    _try("Protrusion around pulse trace",
-         plot_thesis_protrusion_around_pulse,
-         grouped_data, mechanics_df, output_dir, output_dir_map)
-    _try("Actin by fate (paired + around-pulse)",
-         register_by_fate_actin_plots,
-         grouped_data, mechanics_df, output_dir, output_dir_map)
+    if parts.enabled('uptake'):
+        _try("Mean WT uptake trace",
+             plot_thesis_mean_uptake_trace_wt,
+             grouped_data, mechanics_df, output_dir)
+    if parts.enabled('actin'):
+        _try("Paired actin pre/post",
+             plot_thesis_actin_prepulse_vs_postpulse_paired,
+             mechanics_df, output_dir)
+        _try("Actin around pulse trace",
+             plot_thesis_actin_around_pulse_trace,
+             grouped_data, mechanics_df, output_dir, output_dir_map)
+    if parts.enabled('wholetrace'):
+        _try("Protrusion around pulse trace",
+             plot_thesis_protrusion_around_pulse,
+             grouped_data, mechanics_df, output_dir, output_dir_map)
+    if parts.enabled('actin'):
+        _try("Actin by fate (paired + around-pulse)",
+             register_by_fate_actin_plots,
+             grouped_data, mechanics_df, output_dir, output_dir_map)

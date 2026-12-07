@@ -696,10 +696,32 @@ Spyder (IPython console):
 | Statistics and figures per setup, aspiration experiments as controls | Terminal: `python run_bulk_analysis.py`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --wdir` |
 | Same, without shared aspiration controls | Terminal: `python run_bulk_analysis.py --controls none`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--controls none" --wdir` |
 | Results stored somewhere other than `Output/` | Terminal: `python run_bulk_analysis.py --output-root D:/MFAE_Output`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--output-root D:/MFAE_Output" --wdir` |
+| Only some parts, e.g. uptake and actin | Terminal: `python run_bulk_analysis.py --parts uptake actin`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--parts uptake actin" --wdir` |
+
+**Only some parts.** `--parts` makes only the figures you name; without it, everything is made.
+Name one or more parts, separated by spaces or commas; upper / lower case and hyphens don't matter
+(`pre-pulse` = `prepulse`):
+
+| Part | Makes |
+|---|---|
+| `aspiration` | aspiration-only mechanics: viscoelastic fits per cell and their SuperPlots, protrusion length, trap-position and cell-size controls |
+| `prepulse` | mechanics before the pulse: viscoelastic fits per cell, SuperPlots, protrusion length by fate |
+| `wholetrace` | mechanics over the whole recording: model-free fits (linear, power law), protrusion length by fate and around the pulse |
+| `fate` | fate (intact / ruptured) per pulse and per trap |
+| `uptake` | dye uptake: mean traces, fits and kinetics tables, uptake vs mechanics, dye timing per region |
+| `actin` | actin: baseline, over time, around the pulse, before vs after, actin vs mechanics |
+| `shape` | cell size and solidity |
+
+Loading the experiments and fitting every cell still run in full, so `0_Tables/`
+(mechanics_results_all_traps.csv, attrition, Figure_Data) is complete, and a figure that relates
+two parts (e.g. uptake vs pre-pulse stiffness) has the fits it needs. Figures that relate two
+parts belong to the second one: uptake vs mechanics is `uptake`, actin vs mechanics is `actin`.
+A partial run goes to its own folder, `<YYMMDD>_<parts>` (e.g. `261207_uptake_actin`), so it never
+replaces the full run of the day; running the same parts again that day replaces that folder.
 
 It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
 voltage, duration from the experiment names; upper / lower case ignored, any treatment: see
-[Naming experiments](#7-naming-experiments)) and writes one folder per run, named by today's date (`261207`; a re-run on the same day replaces it), with a `README.txt` that lists every file and
+[Naming experiments](#7-naming-experiments)) and writes one folder per run, named by today's date (`261207`; a re-run on the same day replaces it; a run of some parts only: `261207_uptake_actin`), with a `README.txt` that lists every file and
 what it shows.
 
 - **All bulk results are in `Output/Bulk_Analysis_results/`, one folder per setup.** Every folder
