@@ -8,11 +8,14 @@ mfae.bulk.plots), so every figure gets it however it was drawn:
   title of a figure with a single plot; that information belongs in the
   caption. In figures with several panels the panel titles stay, as panel
   labels ("Body", "Protrusion", "100 V, 5 ms", ...), in normal weight.
-* Readable on A4. A figure is assumed to be shrunk to the A4 text width
-  (16 cm: 21 cm minus 2.5 cm margins) when placed in a document. Text is
-  enlarged so that, at that printed size, tick labels, legends and notes
-  are at least 8 pt and axis labels and panel labels at least 9 pt. Larger
-  sizes set by a plot are kept.
+* Readable on A4. For a plain grid of a few plots (is_simple), the figure is
+  assumed to be shrunk to the A4 text width (16 cm: 21 cm minus 2.5 cm
+  margins) when placed in a document, and text is enlarged so that, at that
+  printed size, tick labels, legends and notes are at least 8 pt and axis
+  labels and panel labels at least 9 pt; the figure is then laid out again.
+  Larger sizes set by a plot are kept. Figures laid out by hand and check
+  sheets (one panel per cell) keep their own layout and font sizes, which
+  are set in their plot functions.
 
 Set ENABLED = False to save figures exactly as drawn.
 """
@@ -237,17 +240,62 @@ def relayout(fig) -> None:
         _move_figure_legends(fig)
 
 
+MAX_SIMPLE_AXES = 6
+
+
+def is_simple(fig) -> bool:
+    """
+    A plain grid of at most MAX_SIMPLE_AXES plots: every axes is a plot from
+    one subplot grid with equal cells, and there is nothing placed by hand
+    (figure legends, figure texts, shared axis labels, legend-only panels).
+    """
+    own = {getattr(fig, a, None) for a in ('_suptitle', '_supxlabel', '_supylabel')}
+    if fig.legends or [t for t in fig.texts if t not in own and t.get_text().strip()]:
+        return False
+    if any(getattr(fig, a, None) is not None and getattr(fig, a).get_text()
+           for a in ('_supxlabel', '_supylabel')):
+        return False
+    axes = fig.get_axes()
+    plots = _plot_axes(fig)
+    if not plots or len(plots) > MAX_SIMPLE_AXES:
+        return False
+    for ax in axes:
+        if ax in plots:
+            continue
+        # an empty leftover grid cell is fine; a legend or drawing panel is not
+        if ax.get_legend() is not None or ax.lines or ax.collections or ax.patches or ax.texts:
+            return False
+    grids = set()
+    for ax in axes:
+        spec = ax.get_subplotspec() if hasattr(ax, 'get_subplotspec') else None
+        if spec is None:
+            return False                      # placed with add_axes
+        gs = spec.get_gridspec()
+        if gs.get_width_ratios() and len(set(gs.get_width_ratios())) > 1:
+            return False
+        if gs.get_height_ratios() and len(set(gs.get_height_ratios())) > 1:
+            return False
+        grids.add(id(gs))
+    return len(grids) == 1
+
+
 def apply(fig) -> None:
     """Paper standard for one figure: no title, A4-readable text."""
     if not ENABLED or getattr(fig, '_mfae_paper_done', False):
         return
     try:
         remove_titles(fig)
-        enlarge_text(fig)
-        wrap_long_labels(fig)
         align_angled_ticks(fig)
-        relayout(fig)
-        thin_tick_labels(fig)
+        # Text is enlarged and the figure laid out again only where that is
+        # safe: a plain grid of a few plots. A figure laid out by hand (side
+        # legends, headers, panels of unequal size) or a check sheet with
+        # one panel per cell keeps the layout and sizes its function chose;
+        # re-laying those out squeezes the panels and runs text together.
+        if is_simple(fig):
+            enlarge_text(fig)
+            wrap_long_labels(fig)
+            relayout(fig)
+            thin_tick_labels(fig)
     except Exception as e:                  # never lose a figure over styling
         logger.debug(f"Paper style not applied: {e}")
     fig._mfae_paper_done = True

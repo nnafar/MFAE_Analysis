@@ -254,11 +254,21 @@ def plot_asp_protrusion_dynamics(grouped_data: Dict,
         # Drawn at printed size for a 0.49\\textwidth subfigure. The 1.60 in
         # height sets the top of the left-hand column of Figure 1.6; panel C
         # is height-matched to it plus panel B.
-        fig, ax = plt.subplots(
-            figsize=utils.canvas_size_for(0.49, height_in=1.60))
+        # 8 x 6 cm: room for 8-9 pt text at printed size.
+        fig, ax = plt.subplots(figsize=(3.15, 2.4))
 
-        _stripped = {k: k.replace("_ASP", "") for k in combined_lt_data.keys()}
-        _legend_map = bp._reduce_labels(sorted(_stripped.values()))
+        # Legend: the treatment as shown everywhere else ("LifeAct", or
+        # "MDAMV231 LifeAct" with several cell types), plus the pressure
+        # only when one treatment was aspirated at more than one pressure.
+        def _treatment_and_pressure(key):
+            m = re.match(r"^(.*?)_(.*)_(\d+)Pa_ASP$", key)
+            return (m.group(2), m.group(3)) if m else (key, None)
+        _tp = {k: _treatment_and_pressure(k) for k in combined_lt_data}
+        _pressures = {}
+        for _t, _p in _tp.values():
+            _pressures.setdefault(_t, set()).add(_p)
+        _legend_map = {k: (t if len(_pressures[t]) == 1 else f"{t}, {pr} Pa")
+                       for k, (t, pr) in _tp.items()}
 
         for cond_label, data in combined_lt_data.items():
             c_t = data['t']
@@ -272,8 +282,7 @@ def plot_asp_protrusion_dynamics(grouped_data: Dict,
             colour = bp.ASP_TREATMENT_COLOUR.get(
                 cell_type, utils.get_style_color(cell_type, 'ASP'))
 
-            legend_label = _legend_map.get(_stripped[cond_label],
-                                            _stripped[cond_label])
+            legend_label = _legend_map[cond_label]
 
             # Both cohorts are "baseline" ASP data (no pulse), so fate is
             # 'baseline' — solid line, filled marker keyed to treatment.

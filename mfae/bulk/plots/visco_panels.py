@@ -84,7 +84,7 @@ def plot_prepulse_visco_fit_panels(grouped_data: Dict, out_all: Path, out_map: O
             best = visco['best_model']
             if best is None:
                 ax.text(0.97, 0.05, "fit failed", transform=ax.transAxes, ha='right', va='bottom',
-                        color='red', fontsize=8)
+                        color='red', fontsize=10)
             else:
                 ts = np.linspace(0, (tc - tc[0])[-1], 200) + tc[0]
                 curve = bm.visco_curve(best, visco['best_params'], ts - tc[0], r_eff, meta.pressure, C)
@@ -94,24 +94,30 @@ def plot_prepulse_visco_fit_panels(grouped_data: Dict, out_all: Path, out_map: O
                 r2 = visco['best_r2']
                 ok = r2 is not None and r2 >= r2_floor
                 ax.text(0.97, 0.05, f"{best}  R²={r2:.2f}" + ("" if ok else f" < {r2_floor}"),
-                        transform=ax.transAxes, ha='right', va='bottom', fontsize=8,
+                        transform=ax.transAxes, ha='right', va='bottom', fontsize=10,
                         color=colr if ok else 'red', fontweight='bold')
             exp_no = exps.index(meta.full_path.name) + 1
-            ax.set_title(f"Exp {exp_no} · Trap {trap.trap_id}", fontsize=9)
-            ax.tick_params(labelsize=8)
+            ax.set_title(f"Exp {exp_no} · Trap {trap.trap_id}", fontsize=11)
+            ax.tick_params(labelsize=10)
         for ax in axes[n:]:
             ax.axis('off')
         handles = [mlines.Line2D([], [], color='black', marker='o', lw=0, ms=4, alpha=0.5, label='Data')]
         handles += [mlines.Line2D([], [], color=c, lw=2, label=m) for m, c in VISCO_MODEL_PALETTE.items()]
-        fig.legend(handles=handles, loc='upper center', ncol=len(handles), frameon=False, fontsize=9)
+        fig.legend(handles=handles, loc='upper center', ncol=len(handles), frameon=False, fontsize=11)
         is_asp = cohort.endswith('_aspiration')
         win = f", last {global_pre_dur:.0f} s" if global_pre_dur and not is_asp else (
             f", first {global_pre_dur:.0f} s" if global_pre_dur else "")
-        fig.supxlabel(("Time from entry (s)" if is_asp else "Time to pulse (s)") + win, fontsize=10)
-        fig.supylabel("Protrusion length (µm)", fontsize=10)
-        fig.text(0.01, 0.995, "Exp: " + "; ".join(f"{i + 1} = {e}" for i, e in enumerate(exps)),
-                 fontsize=6, va='top', ha='left', color='0.4')
-        fig.tight_layout(rect=(0.02, 0.02, 1, 1 - 0.5 / (2.6 * rows + 0.8)))
+        fig.supxlabel(("Time from entry (s)" if is_asp else "Time to pulse (s)") + win, fontsize=12)
+        fig.supylabel("Protrusion length (µm)", fontsize=12)
+        # Key to the experiment numbers, one per line, below the panels
+        # (at the top it ran under the legend).
+        h_in = 2.6 * rows + 0.8
+        key_h = 0.18 * len(exps) + 0.1
+        fig.set_size_inches(3.4 * COLS, h_in + key_h)
+        fig.text(0.01, 0.005, "\n".join(f"Exp {i + 1} = {e}" for i, e in enumerate(exps)),
+                 fontsize=9, va='bottom', ha='left', color='0.35')
+        fig.tight_layout(rect=(0.02, (key_h + 0.25) / (h_in + key_h), 1,
+                               1 - 0.5 / (h_in + key_h)))
         target = _target_dir(cells[0][0].metadata, out_all, out_map or {})
         target.mkdir(parents=True, exist_ok=True)
         path = target / f"Viscoelastic_fit_per_cell_before_pulse_{cohort}.pdf"

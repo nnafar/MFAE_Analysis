@@ -646,23 +646,32 @@ def render_visco_parameter_superplot(
 
     date_colours, date_labels, chip_markers = _sp_build_style_maps(df)
 
-    utils.check_panel_area(figsize, grid_shape[0], grid_shape[1])
-
-    # --- Key Changes Here ---
-    fig = plt.figure(figsize=figsize)
-
-    # Allocate dynamic width ratios: wide for plot panels, narrow (0.35) for single-column legend
-    if grid_shape == (1, 3):
-      width_ratios = [1.0, 1.0, 0.35]
-    else:
-      width_ratios = [1.0] * grid_shape[1]
-
-    gs = fig.add_gridspec(
-        grid_shape[0], grid_shape[1], width_ratios=width_ratios
-    )
-    axes = [fig.add_subplot(gs[r, c]) for r in range(grid_shape[0]) for c in range(grid_shape[1])]
-    axes = np.asarray(axes)
-    # ------------------------
+    # --- Size and layout: paper standard -----------------------------------
+    # The figure sizes itself from what it shows (callers' figsize and
+    # grid_shape are ignored): each panel is wide enough for its groups, a
+    # row of panels fits the A4 text width (16 cm) next to the legend, and
+    # the legend sits outside on the right. Text is 8 pt (ticks, legend,
+    # brackets) and 9 pt (axis labels, panel labels) at that size.
+    del figsize, grid_shape
+    title_fontsize = label_fontsize = 9.0
+    tick_fontsize = legend_fontsize = bracket_fontsize = 8.0
+    n_cat = max(1, len(categories))
+    max_label_len = max((len(str(c)) for c in categories), default=0)
+    rotate = max_label_len > 8 and n_cat > 1
+    panel_w = max(1.45, 0.34 * n_cat + 0.75)          # in, incl. y-axis label
+    panel_h = 1.9 + (0.06 * min(max_label_len, 30) if rotate else 0.0)
+    legend_w = 1.6
+    n_plots = len(panels)
+    # as many panels per row as fit the page, but at least two (a single
+    # column of five panels is far too tall); then the figure is wider
+    # than the page and is shrunk a little when placed.
+    cols = min(n_plots, max(2, int(((16.0 / 2.54) - legend_w) // panel_w)))
+    rows = int(np.ceil(n_plots / cols))
+    fig = plt.figure(figsize=(cols * panel_w + legend_w, rows * panel_h),
+                     layout='constrained')
+    gs = fig.add_gridspec(rows, cols)
+    axes = np.asarray([fig.add_subplot(gs[r, c]) for r in range(rows) for c in range(cols)])
+    rotation = 30 if rotate else 0
 
     rng = np.random.default_rng(seed=42)
     n_panels = len(panels)
@@ -699,11 +708,11 @@ def render_visco_parameter_superplot(
       ax.yaxis.set_major_formatter(ticker.LogFormatterMathtext())
       ax.yaxis.set_minor_formatter(ticker.NullFormatter())
 
-      max_label_len = max((len(str(c)) for c in categories), default=0)
-      if max_label_len > 8:
+      if rotation:
         ax.tick_params(axis="x", rotation=rotation, labelsize=tick_fontsize)
         for lbl in ax.get_xticklabels():
-          lbl.set_ha("center")
+          lbl.set_ha("right")
+          lbl.set_rotation_mode("anchor")
 
       drawn: List[Tuple[float, float, float]] = []   # (x_lo, x_hi, top) of brackets drawn
       for idx_a, idx_b in bracket_pairs:
@@ -753,27 +762,22 @@ def render_visco_parameter_superplot(
             if top is not None:
                 drawn.append((x_lo, x_hi, top))
 
-    # Legend in the last unused slot
-    if n_panels < len(axes):
-        legend_ax = axes[-1]
-        legend_ax.set_visible(True)
-        legend_ax.axis("off")
-        chips_present = sorted(df["Chip_ID"].unique())
-        handles = _sp_build_legend_handles(
-            df, chips_present, date_colours, date_labels, chip_markers
-        )
-        legend_ax.legend(
-            handles=handles,
-            loc="center left",  # Anchors legend leftward toward the plot
-            ncol=ncol,
-            frameon=False,
-            fontsize=legend_fontsize,
-            handletextpad=0.8,
-            labelspacing=0.7,
-            title_fontsize=legend_fontsize,
-        )
+    # Legend outside, right of the panels (one column)
+    chips_present = sorted(df["Chip_ID"].unique())
+    handles = _sp_build_legend_handles(
+        df, chips_present, date_colours, date_labels, chip_markers
+    )
+    fig.legend(
+        handles=handles,
+        loc="outside right center",
+        ncol=1,
+        frameon=False,
+        fontsize=legend_fontsize,
+        handletextpad=0.6,
+        labelspacing=0.5,
+        title_fontsize=legend_fontsize,
+    )
 
-    plt.tight_layout()
     utils.save_plot_pdf(output_pdf, dpi=SAVE_DPI)
     plt.close(fig)
 
