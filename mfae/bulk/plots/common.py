@@ -37,6 +37,30 @@ MI_MODEL_PALETTE = {
     "Power-Law": "#17becf",  
 }
 
+def stripplot_with_markers(ax, data, x, y, hue, palette, marker_for,
+                           order=None, legend=True, legend_kwargs=None, **kwargs):
+    """
+    sns.stripplot coloured by `hue`, where each level also has its own
+    marker (marker_for(level)), so the points read without colour.  Levels
+    missing from `palette` are drawn grey.  Adds one legend entry per level.
+    """
+    levels = [lvl for lvl in pd.unique(data[hue].dropna())]
+    known = [lvl for lvl in palette if lvl in levels]
+    levels = known + [lvl for lvl in levels if lvl not in palette]
+    size = kwargs.get('size', 5)
+    for lvl in levels:
+        sub = data[data[hue] == lvl]
+        colour = palette.get(lvl, 'gray')
+        marker = marker_for(lvl)
+        sns.stripplot(data=sub, x=x, y=y, order=order, color=colour,
+                      marker=marker, ax=ax, **kwargs)
+        # Invisible proxy so ax.legend() lists the level once.
+        ax.scatter([], [], color=colour, marker=marker, s=size ** 2,
+                   alpha=kwargs.get('alpha', 1.0), label=str(lvl))
+    if legend and levels:
+        ax.legend(**(legend_kwargs or {}))
+
+
 VISCO_MODEL_PALETTE = {
     "Kelvin-Voigt": MFA_COLORS['light_blue'],   
     "Jeffreys":     MFA_COLORS['medium_blue'],  
@@ -148,18 +172,32 @@ CHIP_MARKER_MAP: Dict[str, str] = {
 # --- Treatment order: WT first, CytD next, then the others (utils.order_treatments) ---
 CATEGORY_ORDER: List[str] = ["WT", "CytD"]   # kept for old callers; use utils.order_treatments
 
-# --- Pulse-condition trace palette (WT-condition comparisons) ---
+# --- Pulse-condition trace palette (condition comparisons) ---
+# The blue half of the blue-to-red scheme: no pulse darkest, then the pulses
+# from the longest (deep blue) to the shortest (light blue), for any set of
+# durations (utils.get_style_color, utils.set_durations). The traces also
+# differ in marker (build_trace_line_kwargs(..., protocol=...)).
 NO_PULSE_COLOUR    = "#0a1e3d"   # dark navy
-PULSE_5MS_COLOUR   = "#1065ab"   # deep blue
-PULSE_100US_COLOUR = "#3a93c3"   # mid blue
+PULSE_5MS_COLOUR   = "#1065ab"   # deep blue   (kept for old callers)
+PULSE_100US_COLOUR = "#3a93c3"   # mid blue    (kept for old callers)
+
+
+class _PulsePalette(dict):
+    """(condition_type, duration_label) -> colour, for any duration."""
+    def __missing__(self, key):
+        ct, dur = key
+        if ct == "ASP" or dur in (None, "ASP"):
+            return NO_PULSE_COLOUR
+        return utils.get_style_color(utils.REFERENCE_TREATMENT, str(dur).replace("µs", "us"))
+
+    def get(self, key, default=None):
+        return self[key]
+
 
 # Indexed by (condition_type, duration_label). ASP is universal 'No pulse'.
-PULSE_TRACE_PALETTE: Dict[Tuple[str, Optional[str]], str] = {
+PULSE_TRACE_PALETTE: Dict[Tuple[str, Optional[str]], str] = _PulsePalette({
     ("ASP", None):    NO_PULSE_COLOUR,
-    ("EP",  "5ms"):   PULSE_5MS_COLOUR,
-    ("EP",  "100us"): PULSE_100US_COLOUR,
-    ("EP",  "100µs"): PULSE_100US_COLOUR,
-}
+})
 
 # --- Canonical WT-vs-CytD colours for ASP-only comparison figures ---
 # Distinct from PULSE_TRACE_PALETTE: those darker/lighter shades are for
@@ -205,7 +243,8 @@ TRACE_LINESTYLE_BY_FATE:    Dict[str, str] = {
 def build_trace_line_kwargs(pulse_colour: str,
                             fate: str = "intact",
                             treatment: str = "WT",
-                            is_baseline: bool = False) -> Dict:
+                            is_baseline: bool = False,
+                            protocol: Optional[str] = None) -> Dict:
     """
     Kwargs bundle for `ax.plot(...)` calls that draw a mean L(t) or mean
     I(t)/F0 trace. Every trace figure in Chapter 3 uses this so line
@@ -221,14 +260,23 @@ def build_trace_line_kwargs(pulse_colour: str,
             'intact' / 'baseline'  -> solid line, filled marker
             'ruptured_post'        -> dashed line, open marker with coloured edge
     treatment : str
-        Drives marker shape: circle for WT, square for CytD, the
-        treatment's own marker otherwise (utils.get_style_marker).
+        Drives marker shape when `protocol` is not given: circle for WT,
+        square for CytD, the treatment's own marker otherwise
+        (utils.get_style_marker).
+    protocol : str, optional
+        The condition of the trace ('ASP', '5ms', '100us', ...). Given in
+        figures that compare conditions, it sets the marker instead
+        (utils.protocol_marker: no pulse a circle, pulses by length), so
+        the conditions differ in shape as well as in shade.
     is_baseline : bool
         If True, dims the whole line to TRACE_BASELINE_ALPHA. Used when
         the No-pulse trace appears alongside EP traces so it reads as
         background reference rather than a comparison condition.
     """
-    marker    = TRACE_MARKER_BY_TREATMENT.get(treatment) or utils.get_style_marker(treatment)
+    if protocol is not None:
+        marker = utils.protocol_marker(protocol)
+    else:
+        marker = TRACE_MARKER_BY_TREATMENT.get(treatment) or utils.get_style_marker(treatment)
     linestyle = TRACE_LINESTYLE_BY_FATE.get(fate, "-")
     alpha     = TRACE_BASELINE_ALPHA if is_baseline else 1.0
     if str(fate).lower() == "ruptured_post":
@@ -1163,11 +1211,11 @@ def plot_uptake_dynamics(grouped_data, output_dir: Path):
             d = processed_trap_data.get(tid)
             
             if d is not None:
-                ax.plot(d['time'], d['total_mean'], color=PALETTE_REGION['Total'], lw=1.5, alpha=0.8)
+                ax.plot(d['time'], d['total_mean'], color=PALETTE_REGION['Total'], lw=1.5, marker=utils.region_marker('Total'), ms=3, markevery=max(1, len(d['time']) // 8), alpha=0.8)
                 ax.fill_between(d['time'], d['total_mean'] - d['total_std'], d['total_mean'] + d['total_std'], color=PALETTE_REGION['Total'], alpha=0.15, edgecolor=None)
-                ax.plot(d['time'], d['body_mean'], color=PALETTE_REGION['Body'], lw=1.5)
+                ax.plot(d['time'], d['body_mean'], color=PALETTE_REGION['Body'], lw=1.5, marker=utils.region_marker('Body'), ms=3, markevery=max(1, len(d['time']) // 8))
                 ax.fill_between(d['time'], d['body_mean'] - d['body_std'], d['body_mean'] + d['body_std'], color=PALETTE_REGION['Body'], alpha=0.2, edgecolor=None)
-                ax.plot(d['time'], d['prot_mean'], color=PALETTE_REGION['Protrusion'], lw=1.5)
+                ax.plot(d['time'], d['prot_mean'], color=PALETTE_REGION['Protrusion'], lw=1.5, marker=utils.region_marker('Protrusion'), ms=3, markevery=max(1, len(d['time']) // 8))
                 ax.fill_between(d['time'], d['prot_mean'] - d['prot_std'], d['prot_mean'] + d['prot_std'], color=PALETTE_REGION['Protrusion'], alpha=0.2, edgecolor=None)
             else:
                 ax.text(0.5, 0.5, "No Data", ha='center', va='center', fontsize=8, color='gray')
@@ -1489,11 +1537,11 @@ def plot_uptake_traces_multipanel(grouped_data, output_dir: Path):
                 at = align_time_to_pulse(ud['Time_s'], pulse_time_s, trap.metadata.condition_type)
                 
                 if 'Body_VolNorm' in ud:
-                    ax.plot(at, ud['Body_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Body'], lw=1.5, alpha=0.7)
+                    ax.plot(at, ud['Body_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Body'], lw=1.5, marker=utils.region_marker('Body'), ms=3, markevery=max(1, len(at) // 8), alpha=0.7)
                 if 'Protrusion_VolNorm' in ud:
-                    ax.plot(at, ud['Protrusion_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Protrusion'], lw=1.5, alpha=0.7)
+                    ax.plot(at, ud['Protrusion_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Protrusion'], lw=1.5, marker=utils.region_marker('Protrusion'), ms=3, markevery=max(1, len(at) // 8), alpha=0.7)
                 if 'Total_VolNorm' in ud:
-                    ax.plot(at, ud['Total_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Total'], lw=1.5, alpha=0.7)
+                    ax.plot(at, ud['Total_VolNorm'], ls=STYLE_DEFAULT, color=PALETTE_REGION['Total'], lw=1.5, marker=utils.region_marker('Total'), ms=3, markevery=max(1, len(at) // 8), alpha=0.7)
                     
             ax.axvline(0, color='black', ls=':', lw=0.8)
             
@@ -2083,7 +2131,7 @@ def plot_model_independent_fits_multipanel(
                 if mi_fit['power_law']:
                     p = mi_fit['power_law']['params']
                     ax.plot(t_smooth, bm._power_law(t_smooth, p['a'], p['exponent_b'], p['c']),
-                            color=MI_MODEL_PALETTE['Power-Law'], lw=1.5, alpha=0.8)
+                            color=MI_MODEL_PALETTE['Power-Law'], ls='--', lw=1.5, alpha=0.8)
 
                 winner = mi_fit.get('best_model')
                 if winner:
@@ -2121,9 +2169,10 @@ def plot_model_independent_comparison(mechanics_df: pd.DataFrame, output_dir: Pa
         sns.boxplot(data=df_lin, x='Cond', y='Linear_Slope', order=sorted_conds,
                     showfliers=False, ax=axes[0], color='lightgray')
         if 'MI_Best_Model' in df_lin.columns:
-            sns.stripplot(data=df_lin, x='Cond', y='Linear_Slope', order=sorted_conds,
-                          hue='MI_Best_Model', palette=MI_MODEL_PALETTE,
-                          dodge=False, alpha=0.6, ax=axes[0], size=5)
+            stripplot_with_markers(axes[0], df_lin, 'Cond', 'Linear_Slope',
+                                   'MI_Best_Model', MI_MODEL_PALETTE,
+                                   utils.model_marker, order=sorted_conds,
+                                   dodge=False, alpha=0.6, size=5)
         else:
             sns.stripplot(data=df_lin, x='Cond', y='Linear_Slope', order=sorted_conds,
                           color='black', alpha=0.5, ax=axes[0], size=5)
@@ -2138,9 +2187,10 @@ def plot_model_independent_comparison(mechanics_df: pd.DataFrame, output_dir: Pa
         sns.boxplot(data=df_pl, x='Cond', y='PL_b', order=sorted_conds,
                     showfliers=False, ax=axes[1], color='lightgray')
         if 'MI_Best_Model' in df_pl.columns:
-            sns.stripplot(data=df_pl, x='Cond', y='PL_b', order=sorted_conds,
-                          hue='MI_Best_Model', palette=MI_MODEL_PALETTE,
-                          dodge=False, alpha=0.6, ax=axes[1], size=5)
+            stripplot_with_markers(axes[1], df_pl, 'Cond', 'PL_b',
+                                   'MI_Best_Model', MI_MODEL_PALETTE,
+                                   utils.model_marker, order=sorted_conds,
+                                   dodge=False, alpha=0.6, size=5)
         else:
             sns.stripplot(data=df_pl, x='Cond', y='PL_b', order=sorted_conds,
                           color='black', alpha=0.5, ax=axes[1], size=5)
@@ -2571,7 +2621,7 @@ def plot_uptake_asp_vs_ep(grouped_data: Dict, output_dir: Path) -> None:
         ]
 
         for ax, col, region_label in panel_defs:
-            for ctype, trap_list, color in [('ASP', asp_traps, '#1f77b4'), ('EP',  ep_traps,  '#d62728')]:
+            for ctype, trap_list, color in [('ASP', asp_traps, utils.BLUE_TO_RED[0]), ('EP',  ep_traps,  utils.BLUE_TO_RED[-1])]:
                 if not trap_list: continue
 
                 times_list, data_list = [], []
@@ -2598,7 +2648,9 @@ def plot_uptake_asp_vs_ep(grouped_data: Dict, output_dir: Path) -> None:
                     sd   = np.nanstd(matrix, axis=0)
 
                 n = len(trap_list)
-                ax.plot(common_t, mean, color=color, lw=2, label=f"{ctype} (n={n})")
+                ax.plot(common_t, mean, color=color, lw=2, label=f"{ctype} (n={n})",
+                        marker='o' if ctype == 'ASP' else 's', ms=4,
+                        markevery=max(1, len(common_t) // 8))
                 ax.fill_between(common_t, mean - sd, mean + sd, color=color, alpha=0.15, edgecolor=None)
 
             ax.axvline(0, color='black', linestyle=':', linewidth=0.8, label='Pulse')

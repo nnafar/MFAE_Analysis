@@ -90,7 +90,10 @@ def test_any_treatment_gets_its_own_colour_marker_and_place():
     assert len(set(colours.values())) == 4
     markers = {utils.get_style_marker(t) for t in treats}
     assert len(markers) == 4 and "x" not in markers
-    assert utils.get_style_color("WT", "5ms") == utils.MFA_STYLE_COLOR[("WT", "5ms")]
+    utils.set_durations(["5ms", "100us"])
+    assert utils.get_style_color("WT", "5ms") == "#1065AB"            # the blue-to-red scheme
+    assert utils.get_style_color("WT", "100us") == "#3A93C3"
+    assert utils.get_style_color("CytD", "5ms") == "#B31529"
     shades = [utils.get_style_color("Blebb", p) for p in ("ASP", "5ms", "1ms", "100us")]
     assert len(set(shades)) == 4 and "#808080" not in shades
     assert len(set(utils.treatment_ramp("Blebb", 8))) == 8
@@ -140,3 +143,113 @@ def test_figures_draw_any_treatments(tmp_path, caplog):
     assert {"Thesis_PrePulse_Visco_Parameter_Boxplots.pdf", "Thesis_ASP_Actin_F0_Boxplot.pdf",
             "Thesis_EP_Fate_MI_Boxplots.pdf"} <= names
     assert "unknown" not in caplog.text.lower()
+
+
+# --------------------------------------------------------------------- #
+# Any pulse duration; a marker for every condition.
+# --------------------------------------------------------------------- #
+
+@pytest.fixture
+def restore_durations():
+    saved = list(utils.DURATION_ORDER)
+    yield
+    utils.DURATION_ORDER[:] = saved
+
+
+def test_durations_are_ordered_longest_first(restore_durations):
+    utils.set_durations(['100us', '5ms', '1ms', '1ms'])
+    assert utils.DURATION_ORDER == ['5ms', '1ms', '100us']
+    assert utils.pulses_shortest_first() == ['100us', '1ms', '5ms']
+
+
+def test_every_condition_has_its_own_marker_and_shade(restore_durations):
+    utils.set_durations(['5ms', '1ms', '100us', '10us', '20ms', '2ms'])
+    conds = ['ASP'] + list(utils.DURATION_ORDER)
+    markers = [utils.protocol_marker(c) for c in conds]
+    assert markers[0] == 'o' and len(set(markers)) == len(markers)
+    colours = [utils.get_style_color('WT', c) for c in conds]
+    assert len(set(colours)) == len(colours)
+    # A duration nobody registered takes its place in the order, and the
+    # markers stay distinct.
+    utils.protocol_marker('7ms')
+    conds = ['ASP'] + list(utils.DURATION_ORDER)
+    assert '7ms' in conds
+    assert len({utils.protocol_marker(c) for c in conds}) == len(conds)
+
+
+def test_region_and_model_markers():
+    assert utils.region_marker('Body') != utils.region_marker('Protrusion')
+    assert utils.model_marker('Linear') != utils.model_marker('Power-Law')
+    assert utils.model_linestyle('Linear') != utils.model_linestyle('Power-Law')
+
+
+def _uptake_df(durations):
+    rng = np.random.default_rng(1)
+    rows = []
+    for dur in durations:
+        for i in range(10):
+            r = dict(Treatment='WT', Condition_Type='EP', Duration_label=dur,
+                     Fate_Status='intact', Trap_ID=i)
+            for reg in ('Body', 'Prot'):
+                p = f'Uptake_{reg}_VolNorm'
+                r.update({f'{p}_A': rng.lognormal(1, .3), f'{p}_tau': rng.lognormal(3, .3),
+                          f'{p}_R2': .95, f'{p}_R2_Flag': True})
+            rows.append(r)
+    return pd.DataFrame(rows)
+
+
+def test_uptake_table_takes_any_number_of_pulses(restore_durations):
+    from mfae.bulk.plots import uptake as up
+    durations = ['5ms', '1ms', '100us']
+    utils.set_durations(durations)
+    table = up.build_uptake_kinetics_table(_uptake_df(durations))
+    for arm in durations:
+        assert (table[f'{arm}_n'] == 10).all()
+    # Each longer pulse against the shortest; the old columns keep the first pair.
+    assert {'p_100us_vs_1ms', 'p_100us_vs_5ms', 'delta_100us_vs_5ms'} <= set(table.columns)
+    assert (table['p_MannWhitney'] == table['p_100us_vs_1ms']).all()
+    latex = up.format_uptake_kinetics_latex(table)
+    assert r'\SI{1}{\milli\second}' in latex and r'\multicolumn{8}' in latex
+
+    utils.set_durations(['5ms', '100us'])
+    latex = up.format_uptake_kinetics_latex(
+        up.build_uptake_kinetics_table(_uptake_df(['5ms', '100us'])))
+    assert r'\begin{tabular}{lcccc}' in latex
+    assert r'\SI{100}{\micro\second} versus \SI{5}{\milli\second}' in latex
+
+
+def test_uptake_labels_for_any_duration(restore_durations):
+    from mfae.bulk.plots import uptake as up
+    utils.set_durations(['20ms', '250us'])
+    assert list(up.CONDITION_ORDER) == ['ASP', '20ms', '250us']
+    assert list(up.PULSE_ORDER) == ['250us', '20ms']
+    assert up.CONDITION_LABEL['250us'] == 'EP 250 µs'
+    assert up.PULSE_LATEX['20ms'] == r'\SI{20}{\milli\second}'
+    assert up._condition_key({'Condition_Type': 'EP', 'Duration_label': '20ms'}) == '20ms'
+
+
+def test_combined_whole_trace_draws_any_pulses(tmp_path, restore_durations):
+    from mfae.bulk.plots import figures as tp
+    utils.set_durations(['5ms', '1ms', '100us'])
+    rng = np.random.default_rng(2)
+    t = np.arange(60) * 1.0
+    grouped, rows = {}, []
+    for ct, dur, volt in [('ASP', 'ASP', 0), ('EP', '5ms', 100), ('EP', '1ms', 50), ('EP', '100us', 300)]:
+        traps = []
+        for i in range(8):
+            name = f"exp_{dur}_{i}"
+            meta = loader.ExperimentMetadata(
+                date='260110', cell_type='X', treatment='WT', chip='1', experiment_number=str(i),
+                pressure=1100, voltage=volt, duration=0.0, duration_label=dur, pulse_frame=20,
+                condition_type=ct, full_path=tmp_path / name)
+            fate = 'intact' if i % 4 else 'ruptured_post'
+            L = 0.1 * t + rng.normal(0, 0.05, t.size)
+            traps.append(loader.TrapData(trap_id=1, metadata=meta, uptake_data={},
+                                         protrusion_data={'Time_s': t, 'Protrusion_Length_um': L},
+                                         fate_status=fate))
+            rows.append(dict(Treatment='WT', Condition_Type=ct, Voltage_V=volt, Duration_label=dur,
+                             Fate_Status=fate, Experiment_Folder=name, Trap_ID=1,
+                             MI_Whole_R2_Flag=True))
+        grouped[('X', 'WT', 1100, volt, dur)] = traps
+    tp.plot_thesis_combined_wholetrace_trace_by_fate(grouped, pd.DataFrame(rows), tmp_path)
+    assert (tmp_path / "Thesis_Combined_WholeTrace_Trace_by_Fate.pdf").exists()

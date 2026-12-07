@@ -59,6 +59,7 @@ criterion and the summary table built from it:
 """
 
 import logging
+import re
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -80,8 +81,10 @@ logger = logging.getLogger(__name__)
 #
 # Palette follows the Chapter 3 WT ramp defined in `bulk_utils`:
 #     ASP    -> #1a243d  (deepest)
-#     5ms    -> #1065AB  (mid)
-#     100us  -> #5DA5D5  (lightest)
+#     pulses -> the blue end of the ColorBrewer blue-to-red scheme, the
+#               longest pulse darkest (#1065AB, #3A93C3, #8EC4DE, ...)
+#     Each condition also has its own marker (utils.protocol_marker), so
+#     the figures read without colour.
 #
 # Marker shape convention (from user memory):
 #     intact         -> filled circle
@@ -89,17 +92,56 @@ logger = logging.getLogger(__name__)
 #
 # Condition ordering used consistently across all three plots below.
 # --------------------------------------------------------------------- #
-CONDITION_ORDER = ('ASP', '5ms', '100us')
-CONDITION_LABEL = {
-    'ASP'  : 'ASP',
-    '5ms'  : 'EP 5 ms',
-    '100us': 'EP 100 µs',
-}
+class _LiveOrder:
+    """A sequence read fresh each time, so it follows the run's pulse durations."""
+    def __init__(self, source):
+        self._source = source
+
+    def _items(self):
+        return list(self._source())
+
+    def __iter__(self):
+        return iter(self._items())
+
+    def __len__(self):
+        return len(self._items())
+
+    def __getitem__(self, i):
+        return self._items()[i]
+
+    def __contains__(self, x):
+        return x in self._items()
+
+    def index(self, x):
+        return self._items().index(x)
+
+    def __repr__(self):
+        return repr(tuple(self._items()))
+
+
+def _pretty_duration(label: str) -> str:
+    m = re.fullmatch(r"([\d.]+)\s*(us|µs|ms|s)", str(label))
+    return f"{m.group(1)} {'µs' if m.group(2) in ('us', 'µs') else m.group(2)}" if m else str(label)
+
+
+class _ConditionLabels(dict):
+    """'ASP' -> 'ASP', any pulse -> 'EP 5 ms', 'EP 100 µs', ..."""
+    def __missing__(self, key):
+        return f"EP {_pretty_duration(key)}"
+
+    def get(self, key, default=None):
+        return self[key]
+
+
+# No pulse first, then the run's pulses from the longest to the shortest
+# (utils.set_durations); any duration works.
+CONDITION_ORDER = _LiveOrder(lambda: ['ASP'] + list(utils.DURATION_ORDER))
+CONDITION_LABEL = _ConditionLabels({'ASP': 'ASP'})
 
 
 def _condition_key(row: pd.Series) -> Optional[str]:
     """
-    Bucket a mechanics_df row into one of ASP / 5ms / 100us for the
+    Bucket a mechanics_df row into ASP or its pulse duration for the
     uptake plots.  Rows that don't fit any bucket return None and are
     skipped upstream.  EP fate (intact vs ruptured_post) is preserved
     alongside via the 'Fate_Status' column and handled at the marker
@@ -110,8 +152,9 @@ def _condition_key(row: pd.Series) -> Optional[str]:
         return 'ASP'
     if ct == 'EP':
         dl = row.get('Duration_label')
-        if dl in ('5ms', '100us'):
-            return dl
+        if dl is not None and str(dl) not in ('', 'nan'):
+            utils.duration_rank(str(dl))        # make sure it has a place
+            return str(dl)
     return None
 
 
@@ -121,8 +164,51 @@ def _condition_color(key: str, treatment: str = 'WT') -> str:
         return utils.get_style_color(treatment, key)
     except Exception:
         # Hard-coded fallback matching the WT ramp.
-        return {'ASP': '#1a243d', '5ms': '#1065AB', '100us': '#5DA5D5'
+        return {'ASP': '#1a243d', '5ms': '#1065AB', '100us': '#3A93C3'
                 }.get(key, '#808080')
+
+
+def _arm_comparisons(values: Dict[str, np.ndarray]):
+    """
+    Each pulse arm against the shortest one (PULSE_ORDER[0]):
+    a list of (arm, Mann-Whitney p, Cliff's delta).  Empty with fewer
+    than two arms; NaN where either arm has no observation.
+    """
+    arms = [a for a in PULSE_ORDER if a in values]
+    if len(arms) < 2:
+        return []
+    ref = values[arms[0]]
+    out = []
+    for arm in arms[1:]:
+        other = values[arm]
+        if ref.size > 0 and other.size > 0:
+            p_value = float(stats.mannwhitneyu(
+                ref, other, alternative='two-sided').pvalue)
+        else:
+            p_value = float('nan')
+        out.append((arm, p_value, cliffs_delta(ref, other)))
+    return out
+
+
+def _write_comparisons(row: Dict[str, object],
+                       values: Dict[str, np.ndarray]) -> None:
+    """
+    Store the arm comparisons on a table row.  p_MannWhitney and
+    Cliffs_delta keep their old meaning (shortest arm against the next
+    one); every comparison also gets its own p_<ref>_vs_<arm> and
+    delta_<ref>_vs_<arm> columns.
+    """
+    comps = _arm_comparisons(values)
+    if not comps:
+        row['p_MannWhitney'] = float('nan')
+        row['Cliffs_delta'] = float('nan')
+        return
+    ref = PULSE_ORDER[0]
+    row['p_MannWhitney'] = comps[0][1]
+    row['Cliffs_delta'] = comps[0][2]
+    for arm, p_value, delta in comps:
+        row[f'p_{ref}_vs_{arm}'] = p_value
+        row[f'delta_{ref}_vs_{arm}'] = delta
 
 
 # --------------------------------------------------------------------- #
@@ -200,12 +286,21 @@ _FLAG_TO_REGION: Dict[str, str] = {
     for canonical, prefix in REGION_PREFIX.items()
 }
 
-# Pulse arms, in the order they appear in the thesis table.
-PULSE_ORDER: Tuple[str, ...] = ('100us', '5ms')
-PULSE_LATEX: Dict[str, str] = {
-    '100us': r'\SI{100}{\micro\second}',
-    '5ms':   r'\SI{5}{\milli\second}',
-}
+class _PulseLatex(dict):
+    """'100us' -> \\SI{100}{\\micro\\second}, '5ms' -> \\SI{5}{\\milli\\second}, any duration."""
+    _UNITS = {'us': r'\micro\second', 'µs': r'\micro\second', 'ms': r'\milli\second', 's': r'\second'}
+
+    def __missing__(self, key):
+        m = re.fullmatch(r"([\d.]+)\s*(us|µs|ms|s)", str(key))
+        if not m:
+            return str(key)
+        return r'\SI{' + m.group(1) + '}{' + self._UNITS[m.group(2)] + '}'
+
+
+# Pulse arms, shortest first, as they appear in the thesis table: the run's
+# pulse durations (utils.set_durations), any number of them.
+PULSE_ORDER = _LiveOrder(utils.pulses_shortest_first)
+PULSE_LATEX: Dict[str, str] = _PulseLatex()
 
 # Descriptors summarised per region: (column suffix, printed name, dp).
 UPTAKE_DESCRIPTORS: Tuple[Tuple[str, str, int], ...] = (
@@ -1067,7 +1162,11 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
             t_plot = t_grid[keep]
             ax.fill_between(t_plot, q25[keep], q75[keep],
                             color=color, alpha=0.20, linewidth=0)
+            # Marker per condition, so the lines read without colour.
             ax.plot(t_plot, med[keep], color=color, linewidth=1.8,
+                    marker=utils.protocol_marker(cond_key), markersize=5,
+                    markevery=max(1, len(t_plot) // 8),
+                    markeredgecolor='white', markeredgewidth=0.5,
                     label=f"{CONDITION_LABEL[cond_key]} (n={len(trace_list)})")
 
         # NEW: Inject resolved fonts into standard formatting functions
@@ -1112,8 +1211,7 @@ def plot_thesis_mean_uptake_by_fit_subset(grouped_data: Dict,
                                           runaway_rule: str = (
                                               DEFAULT_RUNAWAY_RULE),
                                           subtract_baseline: bool = False,
-                                          duration_labels: Tuple[str, ...] = (
-                                              '100us', '5ms'),
+                                          duration_labels: Optional[Tuple[str, ...]] = None,
                                           filename_suffix: str = ''
                                           ) -> None:
     """
@@ -1180,6 +1278,8 @@ def plot_thesis_mean_uptake_by_fit_subset(grouped_data: Dict,
         'r2_failed': dict(linestyle=':',  linewidth=1.2, band=False),
     }
 
+    if duration_labels is None:
+        duration_labels = tuple(PULSE_ORDER)
     membership: Dict[Tuple[str, str, str], set] = {}
     for duration in duration_labels:
         arm = ok[ok['Duration_label'] == duration]
@@ -1471,10 +1571,11 @@ def plot_thesis_uptake_amplitude_per_trap(mechanics_df: pd.DataFrame,
         for cond_key in CONDITION_ORDER:
             for fate, marker_kwargs in (
                 ('intact',
-                 dict(marker='o', facecolor=_condition_color(cond_key, treatment),
+                 dict(marker=utils.protocol_marker(cond_key),
+                      facecolor=_condition_color(cond_key, treatment),
                       edgecolor='white', linewidths=0.5)),
                 ('ruptured_post',
-                 dict(marker='o', facecolor='none',
+                 dict(marker=utils.protocol_marker(cond_key), facecolor='none',
                       edgecolor=_condition_color(cond_key, treatment),
                       linewidths=1.4)),
             ):
@@ -1660,10 +1761,12 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
                 rupt   = pts[pts['Fate_Status'] == 'ruptured_post']
                 if not intact.empty:
                     ax.scatter(intact[ycol], intact[mcol], s=28,
+                               marker=utils.protocol_marker(cond_key),
                                facecolor=color, edgecolor='white',
                                linewidths=0.4, alpha=0.75)
                 if not rupt.empty:
                     ax.scatter(rupt[ycol], rupt[mcol], s=28,
+                               marker=utils.protocol_marker(cond_key),
                                facecolor='none', edgecolor=color,
                                linewidths=1.3, alpha=0.85)
 
@@ -1877,10 +1980,12 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
                 rupt   = pts[pts['Fate_Status'] == 'ruptured_post']
                 if not intact.empty:
                     ax.scatter(intact[ycol], intact[mcol], s=28,
+                               marker=utils.protocol_marker(cond_key),
                                facecolor=color, edgecolor='white',
                                linewidths=0.4, alpha=0.75)
                 if not rupt.empty:
                     ax.scatter(rupt[ycol], rupt[mcol], s=28,
+                               marker=utils.protocol_marker(cond_key),
                                facecolor='none', edgecolor=color,
                                linewidths=1.3, alpha=0.85)
 
@@ -2075,7 +2180,8 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
                     continue
                 x = pts[a_col].to_numpy(dtype=float)
                 y = pts[prot_len_col].to_numpy(dtype=float)
-                ax.scatter(x, y, s=40, alpha=0.75, marker='o',
+                ax.scatter(x, y, s=40, alpha=0.75,
+                           marker=utils.protocol_marker(cond_key),
                            label=f"{CONDITION_LABEL[cond_key]} ({fate})",
                            **marker_kwargs)
 
@@ -2289,7 +2395,7 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
         return None
 
     # ---- One figure per protocol ------------------------------------
-    for protocol in ('100us', '5ms'):
+    for protocol in PULSE_ORDER:
         # Collect (trap_key, trap, row) tuples for this protocol.
         cells = []
         for gk, traps in grouped_data.items():
@@ -2383,7 +2489,8 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
                 # Raw post-pulse scatter.
                 m = post_mask & np.isfinite(y_full)
                 if m.sum() >= 3:
-                    ax.plot(t_aligned[m], y_full[m], 'o',
+                    ax.plot(t_aligned[m], y_full[m],
+                            utils.region_marker(region_name), linestyle='none',
                             color=style['color'], ms=2.5, alpha=0.5)
 
                 # Fit overlay (uses stored parameters — no re-fitting).
@@ -2557,18 +2664,9 @@ def build_uptake_kinetics_table(mechanics_df: pd.DataFrame,
                 row[f'{arm}_gate_pass'] = bookkeeping[arm]['gate_pass']
                 row[f'{arm}_runaway'] = bookkeeping[arm]['runaway']
 
-            a, b = values[PULSE_ORDER[0]], values[PULSE_ORDER[1]]
-
             # Mann-Whitney needs at least one observation per group.
             # Below that, report NaN rather than inventing a p-value.
-            if a.size > 0 and b.size > 0:
-                p_value = float(
-                    stats.mannwhitneyu(a, b, alternative='two-sided').pvalue)
-            else:
-                p_value = float('nan')
-
-            row['p_MannWhitney'] = p_value
-            row['Cliffs_delta'] = cliffs_delta(a, b)
+            _write_comparisons(row, values)
             rows.append(row)
 
         # --- Reference-time row ---------------------------------------
@@ -2606,13 +2704,7 @@ def build_uptake_kinetics_table(mechanics_df: pd.DataFrame,
                     f"short record {ref_counts['short_record']}, "
                     f"no trace {ref_counts['no_trace']}")
 
-            a, b = ref_values[PULSE_ORDER[0]], ref_values[PULSE_ORDER[1]]
-            if a.size > 0 and b.size > 0:
-                ref_row['p_MannWhitney'] = float(
-                    stats.mannwhitneyu(a, b, alternative='two-sided').pvalue)
-            else:
-                ref_row['p_MannWhitney'] = float('nan')
-            ref_row['Cliffs_delta'] = cliffs_delta(a, b)
+            _write_comparisons(ref_row, ref_values)
             rows.append(ref_row)
 
     return pd.DataFrame(rows)
@@ -2644,21 +2736,40 @@ def format_uptake_kinetics_latex(table: pd.DataFrame,
     fate_text = str(table['Fate_States'].iloc[0])
     decimals_for = {name: dp for _s, name, dp in UPTAKE_DESCRIPTORS}
 
+    # The arms in the table: the run's pulse durations, shortest first,
+    # that have columns here.  Each further arm is compared with the
+    # shortest one.
+    arms = [a for a in PULSE_ORDER if f'{a}_median' in table.columns]
+    ref_arm = arms[0] if arms else None
+    others = arms[1:]
+    n_cols = 1 + len(arms) + 2 * len(others)
+    if len(others) == 1:
+        versus = (f'{PULSE_LATEX[ref_arm]} versus {PULSE_LATEX[others[0]]}'
+                  r"; $\delta$ is Cliff's delta")
+        stat_heads = [r'$p$', r'$\delta$']
+    else:
+        versus = (f'each protocol versus {PULSE_LATEX[ref_arm]}'
+                  r"; $\delta$ is Cliff's delta") if others else ''
+        stat_heads = []
+        for arm in others:
+            stat_heads += [f'$p$ ({PULSE_LATEX[arm]})',
+                           f'$\\delta$ ({PULSE_LATEX[arm]})']
+    caption_stats = (r'; $p$ from Mann--Whitney $U$ test, ' + versus) if others else ''
+    head = ['Descriptor'] + [f'{PULSE_LATEX[a]} [IQR], $n$' for a in arms] + stat_heads
+
     lines = [
         r'\begin{table}[tb]',
         r'    \centering',
         r'    \caption{Post-pulse dye-uptake amplitude $A$ and timescale '
         r'$\tau$ by pulse protocol and region. Values are medians with '
-        r'IQR; $p$ from Mann--Whitney $U$ test, \SI{100}{\micro\second} '
-        r"versus \SI{5}{\milli\second}; $\delta$ is Cliff's delta. The "
+        r'IQR' + caption_stats + r'. The '
         r'same $R^{2}$ gate and runaway-exclusion rule are applied to '
-        r'both pulse arms. The reference-time row is read directly off '
+        r'every pulse arm. The reference-time row is read directly off '
         r'each trace and involves no extrapolation.}',
         f'    \\label{{{label}}}',
-        r'    \begin{tabular}{lcccc}',
+        r'    \begin{tabular}{l' + 'c' * (n_cols - 1) + '}',
         r'        \hline',
-        r'        Descriptor & ' + PULSE_LATEX['100us'] + r' [IQR], $n$ & '
-        + PULSE_LATEX['5ms'] + r' [IQR], $n$ & $p$ & $\delta$ \\',
+        r'        ' + ' & '.join(head) + r' \\',
         r'        \hline',
     ]
 
@@ -2677,20 +2788,18 @@ def format_uptake_kinetics_latex(table: pd.DataFrame,
             printed = f'${descriptor}$'
         printed = f"{row['Region']} {printed}"
 
-        cell_a = _format_table_cell(row['100us_median'], row['100us_q25'],
-                                    row['100us_q75'], int(row['100us_n']),
-                                    decimals)
-        cell_b = _format_table_cell(row['5ms_median'], row['5ms_q25'],
-                                    row['5ms_q75'], int(row['5ms_n']),
-                                    decimals)
+        cells = [_format_table_cell(row[f'{a}_median'], row[f'{a}_q25'],
+                                    row[f'{a}_q75'], int(row[f'{a}_n']),
+                                    decimals) for a in arms]
+        for arm in others:
+            p_value = row.get(f'p_{ref_arm}_vs_{arm}', row.get('p_MannWhitney'))
+            delta = row.get(f'delta_{ref_arm}_vs_{arm}', row.get('Cliffs_delta'))
+            p_value = float('nan') if p_value is None else float(p_value)
+            delta = float('nan') if delta is None else float(delta)
+            cells.append('---' if not np.isfinite(p_value) else f'${p_value:.2f}$')
+            cells.append('---' if not np.isfinite(delta) else f'${delta:+.2f}$')
 
-        p_value = row['p_MannWhitney']
-        p_text = '---' if not np.isfinite(p_value) else f'${p_value:.2f}$'
-        delta = row['Cliffs_delta']
-        d_text = '---' if not np.isfinite(delta) else f'${delta:+.2f}$'
-
-        lines.append(f'        {printed} & {cell_a} & {cell_b} & '
-                     f'{p_text} & {d_text} \\\\')
+        lines.append(f'        {printed} & ' + ' & '.join(cells) + ' \\\\')
 
     lines.append(r'        \hline')
 
@@ -2698,24 +2807,24 @@ def format_uptake_kinetics_latex(table: pd.DataFrame,
     retention_bits = []
     for region in table['Region'].unique():
         sub = table[table['Region'] == region].iloc[0]
-        for arm in PULSE_ORDER:
+        for arm in arms:
             retention_bits.append(
                 f"{PULSE_LATEX[arm]} {int(sub[f'{arm}_gate_pass'])}/"
                 f"{int(sub[f'{arm}_candidates'])} {region.lower()}")
     lines.append(
-        r'        \multicolumn{5}{l}{\footnotesize $R^{2}$ gate retention: '
+        r'        \multicolumn{' + str(n_cols) + r'}{l}{\footnotesize $R^{2}$ gate retention: '
         + '; '.join(retention_bits) + r'.} \\')
 
     # Footnote 2: runaway exclusions per arm and region.
     runaway_bits = []
     for region in table['Region'].unique():
         sub = table[table['Region'] == region].iloc[0]
-        for arm in PULSE_ORDER:
+        for arm in arms:
             runaway_bits.append(
                 f"{PULSE_LATEX[arm]} {region.lower()} "
                 f"{int(sub[f'{arm}_runaway'])}")
     lines.append(
-        r'        \multicolumn{5}{l}{\footnotesize Runaway fits excluded '
+        r'        \multicolumn{' + str(n_cols) + r'}{l}{\footnotesize Runaway fits excluded '
         r'(rule: \texttt{' + rule.replace('_', r'\_') + r'}): '
         + '; '.join(runaway_bits) + r'.} \\')
 
@@ -2726,13 +2835,13 @@ def format_uptake_kinetics_latex(table: pd.DataFrame,
     if not ref_rows.empty:
         short_bits = []
         for _, sub in ref_rows.iterrows():
-            for arm in PULSE_ORDER:
+            for arm in arms:
                 short_bits.append(
                     f"{PULSE_LATEX[arm]} {str(sub['Region']).lower()} "
                     f"{int(sub[f'{arm}_short_record'])}")
         t_ref = float(ref_rows['Reference_Time_s'].iloc[0])
         lines.append(
-            r'        \multicolumn{5}{l}{\footnotesize Cells whose '
+            r'        \multicolumn{' + str(n_cols) + r'}{l}{\footnotesize Cells whose '
             r'post-pulse record ends before \SI{' + f'{t_ref:g}'
             + r'}{\second} are excluded from the reference-time rows '
             r'rather than extrapolated: ' + '; '.join(short_bits)
@@ -2740,7 +2849,7 @@ def format_uptake_kinetics_latex(table: pd.DataFrame,
 
     # Footnote 3: cohort definition, so the figure pairing is explicit.
     lines.append(
-        r'        \multicolumn{5}{l}{\footnotesize Cohort: EP cells with '
+        r'        \multicolumn{' + str(n_cols) + r'}{l}{\footnotesize Cohort: EP cells with '
         r'\texttt{Fate\_Status} $\in$ \{' + fate_text.replace('_', r'\_')
         + r'\}.} \\')
 
@@ -2955,23 +3064,24 @@ def build_uptake_correlation_sweep_table(
                 'Whole-trace slope m', 'MI_Whole_Linear_Slope',
                 y_cols[region], region, arm, sub))
 
-    # --- Trap ID, protrusion, 100us only -------------------------------
-    sub = _uptake_cohort('Protrusion', arm='100us')
+    # --- Trap ID, protrusion, shortest pulse only -----------------------
+    short_arm = PULSE_ORDER[0] if len(PULSE_ORDER) else None
+    sub = _uptake_cohort('Protrusion', arm=short_arm)
     rows.append(_spearman_row('Trap ID', 'Trap_ID',
                               y_cols['Protrusion'], 'Protrusion',
-                              '100us', sub))
+                              short_arm, sub))
 
-    # --- Pre-pulse viscoelastic parameters, body, 100us only -----------
+    # --- Pre-pulse viscoelastic parameters, body, shortest pulse only ---
     for pcol, plabel in (('PrePulse_E_Pa', 'Pre-pulse E'),
                          ('PrePulse_E1_Pa', 'Pre-pulse E1'),
                          ('PrePulse_eta1_Pa_s', 'Pre-pulse eta1'),
                          ('PrePulse_eta2_Pa_s', 'Pre-pulse eta2'),
                          ('PrePulse_Tau_s', 'Pre-pulse tau')):
-        sub = _uptake_cohort('Body', arm='100us')
+        sub = _uptake_cohort('Body', arm=short_arm)
         sub = sub[sub['PrePulse_Visco_R2_Flag'].fillna(False).astype(bool)]
         if pcol in sub.columns:
             rows.append(_spearman_row(plabel, pcol, y_cols['Body'],
-                                      'Body', '100us', sub))
+                                      'Body', short_arm, sub))
 
     # --- Dilution check: is the whole-trace-slope correlation real, or
     # an artifact of dividing by a volume that grows over the same

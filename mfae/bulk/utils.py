@@ -169,17 +169,27 @@ STYLE_CELL_TYPES = ('WT', 'CytD')   # with their own colours; other treatments: 
 STYLE_PROTOCOLS  = ('ASP', '5ms', '100us', '0s')  # Added '0s'
 STYLE_FATES      = ('intact', 'ruptured_post')
 
-# ---- Colour: (cell_type, protocol) -> hex ---------------------------------
-MFA_STYLE_COLOR = {
-    ('WT',   '0s'):    '#1065AB',  # Charcoal / neutral dark for WT 0s control
-    ('WT',   'ASP'):   '#1a243d',  # near-black blue  -- WT aspiration only
-    ('WT',   '5ms'):   '#1065AB',  # medium blue      -- WT 5 ms EP
-    ('WT',   '100us'): '#5DA5D5',  # sky blue         -- WT 100 us EP
-    ('CytD', '0s'):    '#B31529',  # Muted grey-red or distinct shade for CytD 0s
-    ('CytD', 'ASP'):   '#B31529',  # dark red         -- CytD aspiration only
-    ('CytD', '5ms'):   '#D75F4C',  # medium red       -- CytD 5 ms EP
-    ('CytD', '100us'): '#F6A482',  # light red        -- CytD 100 us EP
+# ---- The two diverging schemes every colour is taken from ------------------
+# Blue to red (WT blue half, CytD red half) and purple to green (the next two
+# treatments). Each half, from its end towards the white middle, gives a
+# treatment four shades: aspiration only is darker still, then the longest
+# pulse, ..., the shortest pulse (see get_style_color).
+BLUE_TO_RED = ('#1065AB', '#3A93C3', '#8EC4DE', '#D1E5F0', '#F9F9F9',
+               '#FEDBC7', '#F6A482', '#D7604C', '#B31529')
+PURPLE_TO_GREEN = ('#742881', '#986EAC', '#C3A4CF', '#E5D4E8', '#F9F9F9',
+                   '#D9F1D5', '#ADD4A0', '#5CAE63', '#1B7939')
+TREATMENT_SHADES: Dict[str, Tuple[str, ...]] = {
+    'blue':   BLUE_TO_RED[:4],
+    'red':    BLUE_TO_RED[::-1][:4],
+    'purple': PURPLE_TO_GREEN[:4],
+    'green':  PURPLE_TO_GREEN[::-1][:4],
 }
+# Aspiration only (no pulse): darker than the treatment's darkest shade.
+ASP_SHADE = {'blue': '#1a243d', 'red': '#6b0c19', 'purple': '#45174d', 'green': '#0f4a22'}
+
+# ---- Colour: (cell_type, protocol) -> hex: only fixed exceptions ------------
+# Everything else follows get_style_color (treatment family x pulse rank).
+MFA_STYLE_COLOR: Dict[Tuple[str, str], str] = {}
 
 # ---- Marker: cell_type -> matplotlib marker symbol ------------------------
 MFA_STYLE_MARKER = {
@@ -224,8 +234,11 @@ MFA_STYLE_LINE_LW        = 1.8
 # "<cell type> <treatment>" (see loader.unify_names); treatment_base() gives
 # the treatment alone.
 REFERENCE_TREATMENT = 'WT'
-EXTRA_TREATMENT_COLORS = ('#1b7837', '#762a83', '#e08214', '#01665e', '#8c510a',
-                          '#c51b7d', '#4d4d4d', '#5e3c99')
+# Colour families: WT blue, CytD red, then purple, green, then extra hues
+# (shades generated) for a fifth treatment and more.
+EXTRA_TREATMENT_COLORS = ('#742881', '#1B7939', '#e08214', '#01665e', '#8c510a',
+                          '#4d4d4d', '#c51b7d', '#5e3c99')
+_FAMILY_OF_COLOR = {'#1065AB': 'blue', '#B31529': 'red', '#742881': 'purple', '#1B7939': 'green'}
 EXTRA_TREATMENT_MARKERS = ('^', 'D', 'v', 'P', 'X', '*', 'h', '<')
 _TREATMENT_BASE_COLOR = {'WT': '#1065AB', 'CytD': '#B31529'}
 _TREATMENT_COLOR: Dict[str, str] = {}
@@ -390,28 +403,88 @@ def get_protocol_key(meta: Any) -> str:
     return str(getattr(meta, 'duration_label', None))
 
 
+# ---- Pulse durations of the run --------------------------------------------
+# Every pulse duration gets a place by length (longest first): its shade
+# (darker = longer) and its marker. set_durations fixes them once per run;
+# unknown durations are placed among the known ones by length.
+DURATION_ORDER: List[str] = ['5ms', '100us']          # longest first; same list object always
+# Markers by condition: aspiration only = circle, then by pulse place.
+PULSE_MARKERS = ('s', '^', 'D', 'v', 'P', 'X', '*', 'h')
+ASP_MARKER = 'o'
+
+
+def duration_sort_key(label: Any) -> float:
+    """Duration in ms for sorting ('100us' -> 0.1); unknown labels last."""
+    ms = _duration_ms(label)
+    return ms if ms is not None else float('inf')
+
+
+def set_durations(labels) -> None:
+    """Fix the order (longest first), shades and markers of this run's pulse durations."""
+    found = [str(x) for x in dict.fromkeys(labels) if x is not None and str(x) not in ('ASP', 'nan', '0ms')]
+    DURATION_ORDER[:] = sorted(found, key=duration_sort_key, reverse=True)
+
+
+def pulses_shortest_first() -> List[str]:
+    """This run's pulse durations, shortest first ('100us', '1ms', '5ms')."""
+    return list(reversed(DURATION_ORDER))
+
+
+def duration_rank(protocol: Any) -> int:
+    """Place of a pulse duration by length, longest = 0."""
+    p = str(protocol)
+    if p not in DURATION_ORDER:
+        # Not announced by set_durations (the bulk run announces every one):
+        # add it, so two durations never share a place.
+        DURATION_ORDER[:] = sorted(DURATION_ORDER + [p], key=duration_sort_key, reverse=True)
+    return DURATION_ORDER.index(p)
+
+
+def protocol_marker(protocol: Any) -> str:
+    """Marker of a condition: aspiration only a circle, pulses by length (square, triangle, ...)."""
+    if str(protocol) in ('ASP', '0s', 'None'):
+        return ASP_MARKER
+    return PULSE_MARKERS[duration_rank(protocol) % len(PULSE_MARKERS)]
+
+
+def _family_shades(cell_type: str) -> Tuple[Tuple[str, ...], str]:
+    """The four pulse shades (darkest first) and the aspiration shade of a treatment."""
+    import matplotlib.colors as mcolors
+    base = treatment_color(cell_type)
+    fam = _FAMILY_OF_COLOR.get(base.upper()) or _FAMILY_OF_COLOR.get(base)
+    if fam:
+        return TREATMENT_SHADES[fam], ASP_SHADE[fam]
+    rgb = np.array(mcolors.to_rgb(base))
+    shades = tuple(mcolors.to_hex(np.clip(rgb + (1 - rgb) * f, 0, 1)) for f in (0.0, 0.3, 0.55, 0.78))
+    return shades, mcolors.to_hex(rgb * 0.55)
+
+
 def get_style_color(cell_type: str, protocol: str) -> str:
     """
-    Colour for a (treatment, protocol) pair. ('cell_type' is the treatment
+    Colour for a (treatment, condition) pair. ('cell_type' is the treatment
     label here, a name kept from when there were only WT and CytD cells.)
 
-    WT and CytD with ASP / 5ms / 100us keep the thesis colours. Any other
-    pair is a shade of the treatment's colour: aspiration only darkest, then
-    longer pulses darker than shorter ones.
+    The treatment sets the colour family (WT blue, CytD red, next purple,
+    green, ...; from BLUE_TO_RED and PURPLE_TO_GREEN), the condition the
+    shade: aspiration only darkest, then the pulses from the longest (the
+    family's darkest shade) to the shortest. With more than four pulse
+    durations the shades are interpolated. Shades alone are hard to tell
+    apart, so plots also give every condition its own marker
+    (protocol_marker).
     """
     key = (cell_type, protocol)
     if key in MFA_STYLE_COLOR:
         return MFA_STYLE_COLOR[key]
+    shades, asp = _family_shades(cell_type)
+    if str(protocol) in ('ASP', '0s', 'None'):
+        return asp
+    n = max(len(DURATION_ORDER), duration_rank(protocol) + 1)
+    r = duration_rank(protocol)
+    if n <= len(shades):
+        return shades[r]
     import matplotlib.colors as mcolors
-    base = np.array(mcolors.to_rgb(treatment_color(cell_type)))
-    if protocol in ('ASP', '0s'):
-        return mcolors.to_hex(base * 0.6)
-    ms = _duration_ms(protocol)
-    if ms is None or ms <= 0:
-        return mcolors.to_hex(base)
-    # 10 ms and longer: the treatment colour; 10 us and shorter: much lighter.
-    f = min(max((1.0 - np.log10(ms)) / 3.0, 0.0), 1.0)
-    return mcolors.to_hex(np.clip(base + (1 - base) * 0.65 * f, 0, 1))
+    cmap = mcolors.LinearSegmentedColormap.from_list('_shades', list(shades))
+    return mcolors.to_hex(cmap(r / (n - 1)))
 
 
 def get_style_marker(cell_type: str) -> str:
@@ -422,6 +495,30 @@ def get_style_marker(cell_type: str) -> str:
     if label in MFA_STYLE_MARKER:
         return MFA_STYLE_MARKER[label]
     return _hashed(label, EXTRA_TREATMENT_MARKERS)
+
+
+# Markers and line styles for the other categories plotted together, so no
+# figure tells series apart by colour alone.
+REGION_MARKERS = {'Total': 'o', 'Body': 's', 'Protrusion': '^', 'Prot': '^',
+                  'Tip': 'D', 'Pole': 'v'}
+MODEL_MARKERS = {'Linear': 'o', 'Power-Law': 's'}
+MODEL_LINESTYLES = {'Linear': '-', 'Power-Law': '--'}
+_OTHER_MARKERS = ('D', 'v', 'P', 'X', '*', 'h', '<', '>')
+
+
+def region_marker(region: Any) -> str:
+    """Marker of a cell region: total circle, body square, protrusion triangle, ..."""
+    return REGION_MARKERS.get(str(region)) or _hashed(str(region), _OTHER_MARKERS)
+
+
+def model_marker(model: Any) -> str:
+    """Marker of a fitted model: linear circle, power law square, others hashed."""
+    return MODEL_MARKERS.get(str(model)) or _hashed(str(model), _OTHER_MARKERS)
+
+
+def model_linestyle(model: Any) -> str:
+    """Line style of a fitted model: linear solid, power law dashed, others dotted."""
+    return MODEL_LINESTYLES.get(str(model), ':')
 
 
 def get_scatter_kwargs(cell_type: str, protocol: str,

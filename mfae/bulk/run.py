@@ -282,6 +282,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     # Colours, markers and order of every treatment of this run (WT first,
     # CytD next, then the others), the same in every figure.
     utils.set_treatments(all_treatments)
+    utils.set_durations(d for _, d in pulses)    # shades and markers of the pulse durations
     out = bl.build(results_dir, asp_treatments, pulses)
     # Phase folders under _staging/; at the end of the run every file is
     # moved to its category (1_Mechanics, 2_Electroporation, 3_Actin,

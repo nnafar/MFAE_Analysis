@@ -768,6 +768,31 @@ The treatment and pulse folders are made for the conditions in your data; folder
 nothing to are removed. Figures can be redrawn from `0_Tables/Figure_Data/` without rerunning
 (`mfae.bulk.figure_data.load_all(...)`).
 
+### Colours and markers
+
+The figures can be read without colour: every series that has its own colour also has its own
+marker or line style, so they stay apart for colour-blind readers and in black-and-white print.
+
+| What differs | Colour | Marker / line |
+|---|---|---|
+| Pulse condition | ColorBrewer blue-to-red scheme: no pulse dark navy, pulses blue, the longest pulse darkest (`#1065AB`, `#3A93C3`, `#8EC4DE`, `#D1E5F0`; shades in between when there are more than four durations) | no pulse ● circle; pulses ■ square, ▲ triangle, ◆ diamond, ▼, ... from the longest pulse to the shortest |
+| Treatment | WT blue end, CytD red end of the blue-to-red scheme; the next treatments purple and green (purple-to-green scheme), then further colours | WT ● circle, CytD ■ square, others ▲, ◆, ▼, ... |
+| Fate | the condition's colour | intact: solid line, filled marker; ruptured: dashed line, open marker |
+| Cell region | body, protrusion, total (and tip, pole) | body ■, protrusion ▲, total ●, tip ◆, pole ▼ |
+| Model-free fit | linear, power law | linear ● and solid line, power law ■ and dashed line |
+
+In figures that compare pulses the marker shows the pulse; in figures that compare treatments it
+shows the treatment. The palettes are `BLUE_TO_RED` and `PURPLE_TO_GREEN` in `mfae/bulk/utils.py`,
+the markers `PULSE_MARKERS`, `REGION_MARKERS` and `MODEL_MARKERS` there.
+
+**Any pulse duration.** The figures, tables and statistics take whatever durations are in the
+experiment names (`100us`, `1ms`, `5ms`, `20ms`, ...), not only 5 ms and 100 µs. The uptake
+kinetics table (`Uptake_kinetics_table_...csv/.tex`) has one column per duration, shortest first. With two
+durations it compares the shorter with the longer as before (`p_MannWhitney`, `Cliffs_delta`).
+With more, it compares each duration with the shortest one (`p_100us_vs_1ms`,
+`delta_100us_vs_1ms`, ...; `p_MannWhitney` and `Cliffs_delta` hold the first of these pairs). The
+correlations quoted for one pulse only (trap ID, pre-pulse mechanics) use the shortest pulse.
+
 ### Dye timing per region
 
 The bulk analysis pools the per-region dye timing of each experiment (see the dye uptake part of
@@ -930,7 +955,7 @@ work, not only `WT` and `CytD`:
   (`Chip1` and `Chip10`), and so do different words (`Blebb` and `Blebbistatin`, unless you add
   them to the list).
 - **Any treatment.** WT stays blue (circles) and CytD red (squares); every other treatment gets
-  its own colour family and marker. Figures list WT first, then CytD, then the others
+  its own colour family and marker (see [Colours and markers](#colours-and-markers)). Figures list WT first, then CytD, then the others
   alphabetically. Statistics compare each treatment with WT (with no WT: the first treatment in
   that order).
 - **Several cell types.** With one cell type, figures show the treatment alone (`WT`). With more,

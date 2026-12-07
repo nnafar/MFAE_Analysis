@@ -924,7 +924,8 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                           fate=fate_key,
                                           treatment=cell_type_for_plot,
-                                          is_baseline=is_baseline)
+                                          is_baseline=is_baseline,
+                                          protocol=protocol)
         ax.plot(c_t, c_mean, markevery=bp.markevery_from(c_t),
                 label=f'{bucket} (n={n_start})', **lkw)
         ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
@@ -1005,9 +1006,9 @@ def plot_thesis_mi_parameter_boxplots(mechanics_df: pd.DataFrame,
     if not sub.empty:
         sns.boxplot(data=sub, x='Bucket', y='Winner_Slope', order=order,
                     ax=ax, showfliers=False, color='lightgray')
-        sns.stripplot(data=sub, x='Bucket', y='Winner_Slope', order=order,
-                      hue='MI_Best_Model', palette=_MI_MODEL_UTILS_COLOR,
-                      dodge=False, alpha=0.7, ax=ax, size=5)
+        bp.stripplot_with_markers(ax, sub, 'Bucket', 'Winner_Slope', 'MI_Best_Model',
+                      _MI_MODEL_UTILS_COLOR, utils.model_marker,
+                      order=order, dodge=False, alpha=0.7, size=5)
 
         ax.set_title('Slope (winner-model)', fontweight='bold')
         ax.set_ylabel(r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law')
@@ -1108,9 +1109,9 @@ def plot_thesis_mi_per_trap_parameters(mechanics_df: pd.DataFrame,
             sns.boxplot(data=sub, x='Trap', y='Winner_Slope', order=trap_order,
                         ax=ax, showfliers=False, color='lightgray',
                         boxprops=dict(alpha=0.4))
-            sns.stripplot(data=sub, x='Trap', y='Winner_Slope', order=trap_order,
-                          hue='MI_Best_Model', palette=_MI_MODEL_UTILS_COLOR,
-                          dodge=False, alpha=0.75, ax=ax, size=5)
+            bp.stripplot_with_markers(ax, sub, 'Trap', 'Winner_Slope', 'MI_Best_Model',
+                          _MI_MODEL_UTILS_COLOR, utils.model_marker,
+                          order=trap_order, dodge=False, alpha=0.75, size=5)
             ax.set_title('Slope (winner-model)', fontweight='bold')
             ax.set_ylabel(r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law')
             ax.set_xlabel('Trap ID')
@@ -1389,9 +1390,9 @@ def plot_thesis_mi_wholetrace_per_trap_parameters(mechanics_df: pd.DataFrame,
             sns.boxplot(data=sub, x='Trap', y='Winner_Slope_Whole', order=trap_order,
                         ax=ax, showfliers=False, color='lightgray',
                         boxprops=dict(alpha=0.4))
-            sns.stripplot(data=sub, x='Trap', y='Winner_Slope_Whole', order=trap_order,
-                          hue='MI_Whole_Best_Model', palette=_MI_MODEL_UTILS_COLOR,
-                          dodge=False, alpha=0.75, ax=ax, size=5)
+            bp.stripplot_with_markers(ax, sub, 'Trap', 'Winner_Slope_Whole', 'MI_Whole_Best_Model',
+                          _MI_MODEL_UTILS_COLOR, utils.model_marker,
+                          order=trap_order, dodge=False, alpha=0.75, size=5)
             ax.set_title('Slope (winner-model)', fontweight='bold')
             ax.set_ylabel(r'Rate: $m$ (µm/s) if Linear;  $b$ (–) if Power-Law')
             ax.set_xlabel('Trap ID')
@@ -1536,7 +1537,8 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                           fate=fate_key,
                                           treatment=cell_type_for_plot,
-                                          is_baseline=is_baseline)
+                                          is_baseline=is_baseline,
+                                          protocol=protocol)
         ax.plot(c_t, c_mean, markevery=bp.markevery_from(c_t),
                 label=f'{bucket} (n={n_start})', **lkw)
         ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
@@ -1671,7 +1673,7 @@ def plot_thesis_mi_wholetrace_best_fit_multipanel(mi_whole_grouped_data: Dict,
                     p = mi_fit['power_law']['params']
                     ax.plot(t_smooth,
                             bm._power_law(t_smooth, p['a'], p['exponent_b'], p['c']),
-                            color=bp.MI_MODEL_PALETTE['Power-Law'], lw=1.5, alpha=0.85)
+                            color=bp.MI_MODEL_PALETTE['Power-Law'], ls='--', lw=1.5, alpha=0.85)
 
                 winner = mi_fit.get('best_model')
                 if winner:
@@ -1816,6 +1818,7 @@ def plot_thesis_mechanics_vs_uptake_mi(mechanics_df: pd.DataFrame, output_dir: P
                     continue
                 ax_bl.scatter(pts['Winner_Slope'], pts['_y'],
                               s=30, alpha=0.75, color=colour,
+                              marker=utils.model_marker(model_name),
                               edgecolor=colour, linewidths=0.5,
                               label=f"{model_name} (n={len(pts)})")
             _annotate_rho(ax_bl, sub_m['Winner_Slope'].to_numpy(),
@@ -2532,7 +2535,8 @@ def plot_thesis_asp_actin_vs_mechanics(mechanics_df: pd.DataFrame,
                 
                 colour = _TREATMENT_COLOR[treatment]
                 ax.scatter(sub[actin_col], sub[mech_col], s=22,
-                           color=colour, edgecolor=colour, linewidths=0.4,
+                           color=colour, marker=utils.get_style_marker(treatment),
+                           edgecolor=colour, linewidths=0.4,
                            alpha=0.75, label=f"{treatment} (n={len(sub)})")
 
                 # SAFE CHECK: Needs at least 5 points AND non-zero variance
@@ -2676,7 +2680,8 @@ def plot_thesis_asp_trap_dependency(mechanics_df: pd.DataFrame,
 
             colour = _TREATMENT_COLOR[treatment]
             ax.scatter(sub['Trap_ID'], sub[col], s=20,
-                       color=colour, edgecolor=colour, linewidths=0.4,
+                       color=colour, marker=utils.get_style_marker(treatment),
+                       edgecolor=colour, linewidths=0.4,
                        alpha=0.75, label=f"{treatment} (n={len(sub)})")
 
             x_vals = sub['Trap_ID'].values.astype(float)
@@ -2792,7 +2797,8 @@ def plot_thesis_asp_body_volume_vs_E(mechanics_df: pd.DataFrame,
 
         colour = _TREATMENT_COLOR[treatment]
         ax.scatter(sub['Cell_Body_Volume_PrePulse_um3'], sub['E_Pa'],
-                   s=22, color=colour, edgecolor=colour, linewidths=0.4,
+                   s=22, color=colour, marker=utils.get_style_marker(treatment),
+                   edgecolor=colour, linewidths=0.4,
                    alpha=0.75, label=f"{treatment} (n={len(sub)})")
 
         x_vals = sub['Cell_Body_Volume_PrePulse_um3'].values.astype(float)
@@ -2896,7 +2902,8 @@ def plot_thesis_asp_prot_length_vs_mechanics(mechanics_df: pd.DataFrame,
                 continue
             colour = _TREATMENT_COLOR[treatment]
             ax.scatter(sub['Max_Prot_length_PrePulse_um'], sub[col],
-                       s=22, color=colour, edgecolor=colour, linewidths=0.4,
+                       s=22, color=colour, marker=utils.get_style_marker(treatment),
+                       edgecolor=colour, linewidths=0.4,
                        alpha=0.75, label=f"{treatment} (n={len(sub)})")
 
             if len(sub) >= 5:
@@ -2979,6 +2986,7 @@ def plot_thesis_asp_actin_f0_boxplot(mechanics_df: pd.DataFrame,
             jitter = rng.uniform(-0.15, 0.15, size=len(pts))
             ax.scatter(np.full(len(pts), i) + jitter, pts,
                        s=22, color=_TREATMENT_COLOR[treatment],
+                       marker=utils.get_style_marker(treatment),
                        edgecolor=_TREATMENT_COLOR[treatment], linewidths=0.4, alpha=0.75, zorder=3)
 
         ax.set_xticks(range(len(order)))
@@ -3186,9 +3194,14 @@ def plot_thesis_ep_fate_mi_boxplots(mechanics_df: pd.DataFrame,
             if rows.empty: continue
             rng = np.random.default_rng(42 + j)
             jitter = rng.uniform(-0.15, 0.15, size=len(rows))
-            colours = rows['MI_Best_Model'].map(_MI_MODEL_UTILS_COLOR).fillna('gray')
-            ax.scatter(np.full(len(rows), j) + jitter, rows[col],
-                       s=22, c=colours, edgecolor=colours, linewidths=0.4, alpha=0.85, zorder=3)
+            # Colour and marker by model, so the models read without colour.
+            x_pos = np.full(len(rows), j) + jitter
+            for model_name, grp in rows.groupby(rows['MI_Best_Model'].fillna('?')):
+                colour = _MI_MODEL_UTILS_COLOR.get(model_name, 'gray')
+                idx = rows.index.get_indexer(grp.index)
+                ax.scatter(x_pos[idx], grp[col], s=22, color=colour,
+                           marker=utils.model_marker(model_name),
+                           edgecolor=colour, linewidths=0.4, alpha=0.85, zorder=3)
 
         if log_y and (sub[col].dropna() > 0).all(): ax.set_yscale('log')
 
@@ -3569,7 +3582,8 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
             lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                               fate=fate,
                                               treatment=cell_type_for_plot,
-                                              is_baseline=is_baseline)
+                                              is_baseline=is_baseline,
+                                              protocol='ASP' if is_baseline else str(dl))
             ax.plot(common_t, m, markevery=bp.markevery_from(common_t),
                     label=f"{base_label} (n={n})", **lkw)
             ax.fill_between(common_t, m - sd, m + sd,
@@ -3807,7 +3821,8 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                          fate=fate,
                                          treatment=base_treatment,
-                                         is_baseline=is_baseline)
+                                         is_baseline=is_baseline,
+                                         protocol='ASP' if is_baseline else dur_key)
 
         if n < SMALL_COHORT_N:
             per_cell_kwargs = {
@@ -3855,13 +3870,12 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
                                                     global_whole_dur: Optional[float] = None) -> None:
     """
     Single-panel mean L(t) over the whole-trace window global_whole_dur,
-    overlaying five cohorts using the Chapter 3 pulse-condition palette
-    and label convention:
-        - No pulse                    -> dark navy,  solid
-        - 100 V, 100 µs (Intact)      -> mid  blue,  solid
-        - 100 V, 100 µs (Ruptured)    -> mid  blue,  dashed
-        - 100 V, 5 ms   (Intact)      -> deep blue,  solid
-        - 100 V, 5 ms   (Ruptured)    -> deep blue,  dashed
+    overlaying no pulse and every pulse present (intact and ruptured)
+    using the Chapter 3 pulse-condition palette and label convention:
+        - No pulse                    -> dark navy, solid, circles
+        - each pulse, e.g. 100 V, 100 µs (Intact)   -> its blue shade, solid,
+          its own marker (shorter pulses lighter)
+        - the same pulse (Ruptured)   -> same shade and marker, dashed, open
 
     Cell selection matches the MI cohort (`MI_Whole_R2_Flag == True`) so
     this figure and the MI parameter boxplots share exactly the same cells.
@@ -3879,55 +3893,39 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
     asp_pairs = set(zip(mi_pass.loc[asp_mask, 'Experiment_Folder'],
                         mi_pass.loc[asp_mask, 'Trap_ID']))
 
-    def _ep_pairs(dur: str, fate: str) -> set:
+    def _ep_pairs(volt, dur: str, fate: str) -> set:
         m = mi_pass.loc[
             (mi_pass['Condition_Type'] == 'EP')
+            & (pd.to_numeric(mi_pass['Voltage_V'], errors='coerce') == volt)
             & (mi_pass['Duration_label'] == dur)
             & (mi_pass['Fate_Status'] == fate)
         ]
         return set(zip(m['Experiment_Folder'], m['Trap_ID']))
 
-    # cohort tuples: (key, pairs, pulse_colour, fate, label)
+    # cohort tuples: (key, pairs, pulse_colour, fate, label, protocol):
+    # no pulse, then every pulse present (shortest first; for one duration
+    # the lowest voltage first), intact and ruptured.
     nopulse_label = bp.format_condition_label(condition_type='ASP')
-    cohort_defs = [
-        ('asp',
-         asp_pairs,
-         bp.NO_PULSE_COLOUR,
-         'baseline',
-         nopulse_label),
-        ('100us_int',
-         _ep_pairs('100us', 'intact'),
-         bp.PULSE_TRACE_PALETTE[('EP', '100us')],
-         'intact',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='100us',
-                                    fate_status='intact', with_fate=True)),
-        ('100us_rup',
-         _ep_pairs('100us', 'ruptured_post'),
-         bp.PULSE_TRACE_PALETTE[('EP', '100us')],
-         'ruptured_post',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='100us',
-                                    fate_status='ruptured_post', with_fate=True)),
-        ('5ms_int',
-         _ep_pairs('5ms', 'intact'),
-         bp.PULSE_TRACE_PALETTE[('EP', '5ms')],
-         'intact',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='5ms',
-                                    fate_status='intact', with_fate=True)),
-        ('5ms_rup',
-         _ep_pairs('5ms', 'ruptured_post'),
-         bp.PULSE_TRACE_PALETTE[('EP', '5ms')],
-         'ruptured_post',
-         bp.format_condition_label(condition_type='EP', voltage_v=100,
-                                    duration_label='5ms',
-                                    fate_status='ruptured_post', with_fate=True)),
-    ]
+    cohort_defs = [('asp', asp_pairs, bp.NO_PULSE_COLOUR, 'baseline', nopulse_label, 'ASP')]
+    ep_rows = mi_pass.loc[mi_pass['Condition_Type'] == 'EP', ['Voltage_V', 'Duration_label']].dropna()
+    pulses_here = sorted({(float(v), str(d)) for v, d in ep_rows.itertuples(index=False)},
+                         key=lambda vd: (_duration_sort_key(vd[1]), vd[0]))
+    for volt, dur in pulses_here:
+        v_int = int(volt) if float(volt).is_integer() else volt
+        for fate, short in (('intact', 'int'), ('ruptured_post', 'rup')):
+            cohort_defs.append((
+                f"{v_int}V_{dur}_{short}",
+                _ep_pairs(volt, dur, fate),
+                bp.PULSE_TRACE_PALETTE[('EP', dur)],
+                fate,
+                bp.format_condition_label(condition_type='EP', voltage_v=v_int,
+                                          duration_label=dur, fate_status=fate,
+                                          with_fate=True),
+                dur))
 
     pair_to_cohort: Dict[Tuple[str, int], str] = {}
     traces: Dict[str, list] = {c[0]: [] for c in cohort_defs}
-    for cohort_key, pairs, _colour, _fate, _label in cohort_defs:
+    for cohort_key, pairs, _colour, _fate, _label, _protocol in cohort_defs:
         for p in pairs:
             pair_to_cohort[p] = cohort_key
 
@@ -3988,7 +3986,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
     bp.apply_thesis_rcparams()
     fig, ax = plt.subplots(figsize=(7.2, 4.6))
 
-    for cohort_key, _pairs, colour, fate, base_label in cohort_defs:
+    for cohort_key, _pairs, colour, fate, base_label, protocol in cohort_defs:
         m, sd, mask, n = _aggregate(traces[cohort_key])
         if m is None or n == 0 or not np.any(mask):
             continue
@@ -4000,7 +3998,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
         is_baseline = (cohort_key == 'asp')
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                           fate=fate, treatment=bp.base_treatment(mechanics_df),
-                                          is_baseline=is_baseline)
+                                          is_baseline=is_baseline, protocol=protocol)
         ax.plot(t_masked, m_masked,
                 markevery=bp.markevery_from(t_masked),
                 label=f"{base_label} (n={n})", **lkw)
@@ -4072,7 +4070,7 @@ def run_thesis_claim2_plots(grouped_data: Dict,
 # exact pre-vs-post effect size may shift by a frame once the bug is
 # fixed.  A red-text placeholder in the LaTeX draft flags this.
 # ==========================================================================
-_EP_PULSE_ORDER = ('100us', '5ms')
+_EP_PULSE_ORDER = utils.DURATION_ORDER   # kept for old callers; figures use the durations present
 
 
 def plot_thesis_actin_prepulse_vs_postpulse_paired(mechanics_df: pd.DataFrame,
@@ -4082,7 +4080,8 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired(mechanics_df: pd.DataFrame,
     """
     Paired pre/post actin boxplot with within-cell lines.
 
-    Layout: 2 rows (Body, Prot) × 2 cols (100us, 5ms) = 4 subplots.
+    Layout: 2 rows (Body, Prot) × one column per pulse duration present
+    (shortest first).
     Each subplot contains a paired boxplot for WT and CytD side-by-side.
     Each individual cell contributes two dots (pre, post) connected by a
     thin grey line, so the reader can see the within-cell direction.
@@ -4110,11 +4109,10 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired(mechanics_df: pd.DataFrame,
         logger.warning("Paired actin plot skipped: no EP cells pass filter.")
         return
 
-    durations_present = [d for d in _EP_PULSE_ORDER
-                         if d in df['Duration_label'].unique()]
+    durations_present = sorted(df['Duration_label'].dropna().astype(str).unique(),
+                               key=_duration_sort_key)
     if not durations_present:
-        logger.warning("Paired actin plot skipped: no expected pulse durations "
-                       "(100us / 5ms) in EP cohort.")
+        logger.warning("Paired actin plot skipped: no pulse durations in EP cohort.")
         return
 
     # Only render treatments actually present in the cohort. When CytD
@@ -4728,22 +4726,20 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
             return None, None, n_start
         return mean_y[mask], sd_y[mask], n_start
 
-    # ASP first, then pulses by duration and voltage; the 100 us / 5 ms
-    # colours stay as before, other pulses take the next colours of a ramp.
+    # ASP first, then pulses by duration and voltage; each pulse its shade
+    # of the pulse palette and its marker (utils.protocol_marker).
     ep_keys = sorted(cond_meta, key=lambda k: (cond_meta[k][2], cond_meta[k][0]))
     conditions = (['ASP'] if 'ASP' in per_cond_traces else []) + ep_keys
-    known = {'100us': utils.MFA_COLORS['medium_blue'], '5ms': utils.MFA_COLORS['dark_blue']}
-    ramp = ['#3a93c3', '#1065ab', '#0a2e5a', '#8ec4de', '#4a7bad', '#5da5d5']
-    dur_disp = {'100us': '100 µs', '5ms': '5 ms', '1ms': '1 ms'}
     cond_colour = {'ASP': utils.MFA_COLORS['light_grey']}
     cond_edge = {'ASP': '0.4'}
     cond_label = {'ASP': 'ASP (no pulse)'}
-    others = iter(ramp)
+    cond_marker = {'ASP': utils.protocol_marker('ASP')}
     for k in ep_keys:
         v, d, _ = cond_meta[k]
-        c = known.get(d) or next(others, '#555555')
+        c = bp.PULSE_TRACE_PALETTE[('EP', d)]
         cond_colour[k] = cond_edge[k] = c
-        cond_label[k] = f"EP {v} V, {dur_disp.get(d, d)}"
+        cond_marker[k] = utils.protocol_marker(d)
+        cond_label[k] = f"EP {v} V, {bp.format_condition_label(condition_type='EP', duration_label=d)}"
 
     fig, axes = plt.subplots(1, 3, figsize=(11.5, 3.4), sharex=True)
 
@@ -4772,7 +4768,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
 
             c_idx = list(conditions).index(cond_key)
             ls = utils.get_group_linestyle(c_idx)
-            mk = utils.get_group_marker(c_idx)
+            mk = cond_marker[cond_key]
             ax.plot(t_plot, mean_y,
                     color=cond_edge[cond_key], lw=1.8, ls=ls,
                     marker=mk, markevery=max(1, len(t_plot)//10),

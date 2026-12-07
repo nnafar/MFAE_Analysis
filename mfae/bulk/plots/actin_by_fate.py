@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 _TREATMENT_ORDER = utils.TREATMENT_ORDER   # this run's treatments, WT first (utils.set_treatments)
 
-_EP_PULSE_ORDER: Tuple[str, ...] = ('100us', '5ms')
+_EP_PULSE_ORDER = utils.DURATION_ORDER   # kept for old callers; plots use the durations present
 
 
 def _duration_sort_key(label: str) -> float:
@@ -145,14 +145,12 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
             "Paired actin (by fate) plot skipped: no EP cells pass filter.")
         return
 
-    durations_present = [
-        d for d in _EP_PULSE_ORDER
-        if d in df['Duration_label'].unique()
-    ]
+    durations_present = sorted(
+        df['Duration_label'].dropna().astype(str).unique(),
+        key=_duration_sort_key)
     if not durations_present:
         logger.warning(
-            "Paired actin (by fate) plot skipped: no expected pulse "
-            "durations (100us / 5ms) in EP cohort.")
+            "Paired actin (by fate) plot skipped: no pulse durations in EP cohort.")
         return
 
     treatments_present = [
@@ -228,7 +226,9 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
                     )
                     colour = lkw['color']
                     linestyle = lkw['linestyle']
-                    marker = lkw['marker']
+                    # Pulse durations share a colour family; the marker
+                    # tells them apart without colour.
+                    marker = utils.protocol_marker(dur)
 
                     pre_vals  = pts[pre_col].to_numpy()
                     post_vals = pts[post_col].to_numpy()
