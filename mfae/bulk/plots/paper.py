@@ -301,7 +301,14 @@ def apply(fig) -> None:
     fig._mfae_paper_done = True
 
 
-_original_savefig = mfig.Figure.savefig
+# Matplotlib's own savefig, kept on the Figure class so it survives module
+# reloads (Spyder reloads mfae before each run; a module-level copy would then
+# capture the previous wrapper and the wrapper would call itself forever).
+if not hasattr(mfig.Figure, '_mfae_original_savefig'):
+    _orig = mfig.Figure.savefig
+    while getattr(_orig, '_mfae_wrapper', False):     # wrapped by an older copy
+        _orig = _orig.__wrapped__
+    mfig.Figure._mfae_original_savefig = _orig
 
 
 def _savefig(self, *args, **kwargs):
@@ -309,10 +316,13 @@ def _savefig(self, *args, **kwargs):
     if ENABLED:
         # larger text must not be cut off at the edge of the canvas
         kwargs.setdefault('bbox_inches', 'tight')
-    return _original_savefig(self, *args, **kwargs)
+    return mfig.Figure._mfae_original_savefig(self, *args, **kwargs)
+
+
+_savefig._mfae_wrapper = True
+_savefig.__wrapped__ = mfig.Figure._mfae_original_savefig
 
 
 def install() -> None:
     """Apply the paper standard to every figure saved from now on."""
-    if mfig.Figure.savefig is not _savefig:
-        mfig.Figure.savefig = _savefig
+    mfig.Figure.savefig = _savefig

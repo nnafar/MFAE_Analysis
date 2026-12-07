@@ -53,3 +53,18 @@ def test_can_be_switched_off(tmp_path, monkeypatch):
     fig.savefig(tmp_path / "d.pdf")
     assert ax.get_title() == "kept"
     plt.close(fig)
+
+
+def test_savefig_survives_module_reload(tmp_path):
+    """Spyder reloads mfae before each run; saving must not recurse."""
+    import importlib
+    import matplotlib.pyplot as plt
+    from mfae.bulk.plots import paper
+    for _ in range(3):
+        importlib.reload(paper)
+        paper.install()
+    fig, ax = plt.subplots()
+    ax.plot([0, 1])
+    fig.savefig(tmp_path / "x.png")
+    plt.close(fig)
+    assert (tmp_path / "x.png").exists()
