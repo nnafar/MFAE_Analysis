@@ -646,27 +646,25 @@ def render_visco_parameter_superplot(
 
     date_colours, date_labels, chip_markers = _sp_build_style_maps(df)
 
-    # --- Size and layout: paper standard -----------------------------------
+    # --- Size and layout: paper standard, horizontal ------------------------
     # The figure sizes itself from what it shows (callers' figsize and
-    # grid_shape are ignored): each panel is wide enough for its groups, a
-    # row of panels fits the A4 text width (16 cm) next to the legend, and
-    # the legend sits outside on the right. Text is 8 pt (ticks, legend,
-    # brackets) and 9 pt (axis labels, panel labels) at that size.
+    # grid_shape are ignored): all panels in one row, the legend outside at
+    # the right end. Each panel is wide enough for its groups; with up to
+    # about three groups the row fits the text width of a landscape A4 page
+    # (24.7 cm), with more it is wider and shrunk a little when placed.
+    # Text is 8 pt (ticks, legend, brackets) and 9 pt (axis labels, panel
+    # labels) at that size.
     del figsize, grid_shape
     title_fontsize = label_fontsize = 9.0
     tick_fontsize = legend_fontsize = bracket_fontsize = 8.0
     n_cat = max(1, len(categories))
     max_label_len = max((len(str(c)) for c in categories), default=0)
     rotate = max_label_len > 8 and n_cat > 1
-    panel_w = max(1.45, 0.34 * n_cat + 0.75)          # in, incl. y-axis label
-    panel_h = 1.9 + (0.06 * min(max_label_len, 30) if rotate else 0.0)
-    legend_w = 1.6
+    panel_w = max(1.35, 0.3 * n_cat + 0.7)            # in, incl. y-axis label
+    panel_h = 2.1 + (0.06 * min(max_label_len, 30) if rotate else 0.0)
+    legend_w = 1.5
     n_plots = len(panels)
-    # as many panels per row as fit the page, but at least two (a single
-    # column of five panels is far too tall); then the figure is wider
-    # than the page and is shrunk a little when placed.
-    cols = min(n_plots, max(2, int(((16.0 / 2.54) - legend_w) // panel_w)))
-    rows = int(np.ceil(n_plots / cols))
+    rows, cols = 1, n_plots
     fig = plt.figure(figsize=(cols * panel_w + legend_w, rows * panel_h),
                      layout='constrained')
     gs = fig.add_gridspec(rows, cols)
