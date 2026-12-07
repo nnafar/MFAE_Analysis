@@ -2263,7 +2263,9 @@ def plot_thesis_fate_per_trap(mechanics_df: pd.DataFrame,
                          fontsize=10, fontweight='bold')
             ax.spines['top'].set_visible(False)
             ax.spines['right'].set_visible(False)
-            ax.legend(frameon=False, fontsize=8, loc='upper right')
+            # Above the plot, clear of the bars (which reach the top at 1.0).
+            ax.legend(frameon=False, fontsize=8, loc='lower right',
+                      bbox_to_anchor=(1.0, 1.22), ncol=2, borderaxespad=0)
 
             plt.tight_layout()
             target_dir = (output_dir_map.get(d, output_dir)

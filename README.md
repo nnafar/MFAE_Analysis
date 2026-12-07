@@ -790,6 +790,21 @@ The treatment and pulse folders are made for the conditions in your data; folder
 nothing to are removed. Figures can be redrawn from `0_Tables/Figure_Data/` without rerunning
 (`mfae.bulk.figure_data.load_all(...)`).
 
+### Figure style
+
+The bulk figures follow the usual standard for papers and theses:
+
+- **No plot titles.** What a figure shows goes in its caption. Figures with several panels keep
+  short panel labels (`Body`, `Protrusion`, `100 V, 5 ms`, ...).
+- **Readable on A4.** Text is sized for a figure placed at the full A4 text width (16 cm): at
+  least 8 pt for tick labels, legends and notes, and 9 pt for axis labels, at the printed size. A
+  wider figure gets larger text, because it is shrunk to fit the page. Long axis labels wrap onto
+  two lines, angled tick labels end at their tick, and a figure is made taller when its plots
+  would be flat.
+
+This is applied to every figure when it is saved (`mfae/bulk/plots/paper.py`: the sizes are at
+the top; set `ENABLED = False` there to save figures exactly as drawn).
+
 ### Colours and markers
 
 The figures can be read without colour: every series that has its own colour also has its own

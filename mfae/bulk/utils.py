@@ -673,13 +673,15 @@ PLOT_STYLE = {
     # Text block of the printed page: 12.75 cm = 5.02 in.
     "page_textwidth_in":    5.02,
 
-    # Font sizes in points. These are printed sizes, not drawn sizes.
-    # 7.0 pt is \scriptsize in a 10 pt document.
-    "fontsize_title_pt":    7.0,
-    "fontsize_label_pt":    7.0,
-    "fontsize_tick_pt":     7.0,
-    "fontsize_legend_pt":   7.0,
-    "fontsize_annot_pt":    7.0,
+    # Font sizes in points. These are printed sizes, not drawn sizes:
+    # readable on A4, at least 8 pt for ticks, legends and notes and 9 pt
+    # for axis and panel labels (mfae/bulk/plots/paper.py enforces the
+    # same floor on every saved figure).
+    "fontsize_title_pt":    9.0,
+    "fontsize_label_pt":    9.0,
+    "fontsize_tick_pt":     8.0,
+    "fontsize_legend_pt":   8.0,
+    "fontsize_annot_pt":    8.0,
 
     # Line and marker weights in points, matched to 7 pt type on a small
     # canvas. The previous values (1.5 / 2.0 / 6) were chosen for a canvas
@@ -801,11 +803,11 @@ def set_paper_style(*_legacy_args, **_legacy_kwargs) -> None:
         'font.family':       'sans-serif',
         'font.sans-serif':   [PLOT_STYLE['font_family'], 'DejaVu Sans'],
 
-        # Text. All one size: 7 pt = \scriptsize at a 10 pt base.
+        # Text: 8 pt ticks, legends, notes; 9 pt labels.
         'font.size':         _fs('annot'),
         'axes.labelsize':    _fs('label'),
         'axes.titlesize':    _fs('title'),
-        'axes.titleweight':  'bold',
+        'axes.titleweight':  'normal',
         'xtick.labelsize':   _fs('tick'),
         'ytick.labelsize':   _fs('tick'),
         'legend.fontsize':   _fs('legend'),

@@ -1,0 +1,55 @@
+"""Paper standard of saved bulk figures: no title, text readable on A4."""
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+from mfae.bulk.plots import paper  # noqa: E402  (installs the savefig hook)
+
+
+def test_single_plot_loses_its_titles_and_small_text_grows(tmp_path):
+    fig, ax = plt.subplots(figsize=(10, 4))      # wider than A4 text: shrinks 1.6x
+    ax.plot([1, 2], [1, 2])
+    ax.set_title("A title", fontweight='bold')
+    fig.suptitle("Figure title")
+    ax.set_xlabel("x", fontsize=5)
+    ax.tick_params(labelsize=4)
+    fig.savefig(tmp_path / "a.pdf")
+    assert ax.get_title() == "" and not fig._suptitle.get_visible()
+    scale = paper.print_scale(fig)
+    assert ax.xaxis.label.get_fontsize() >= paper.MIN_LABEL_PT * scale - 1e-9
+    assert all(t.get_fontsize() >= paper.MIN_TEXT_PT * scale - 1e-9
+               for t in ax.get_xticklabels() if t.get_text())
+    plt.close(fig)
+
+
+def test_panel_labels_stay_in_multi_panel_figures(tmp_path):
+    fig, axes = plt.subplots(1, 2, figsize=(6, 3))
+    axes[0].set_title("Body", fontweight='bold')
+    axes[1].set_title("Protrusion")
+    fig.suptitle("Overall")
+    fig.savefig(tmp_path / "b.pdf")
+    assert [a.get_title() for a in axes] == ["Body", "Protrusion"]
+    assert axes[0].title.get_fontweight() == 'normal'
+    assert not fig._suptitle.get_visible()
+    plt.close(fig)
+
+
+def test_larger_sizes_are_kept_and_long_labels_wrap(tmp_path):
+    fig, ax = plt.subplots(figsize=(4, 1.5))
+    ax.set_xlabel("big", fontsize=20)
+    ax.set_ylabel("Rate: m (um/s) if Linear; b (-) if Power-Law, a long label")
+    fig.savefig(tmp_path / "c.pdf")
+    assert ax.xaxis.label.get_fontsize() == 20
+    assert "\n" in ax.get_ylabel()
+    # flat plots are made taller
+    assert ax.get_position().height * fig.get_size_inches()[1] >= paper.MIN_AXES_HEIGHT_IN * 0.9
+    plt.close(fig)
+
+
+def test_can_be_switched_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(paper, "ENABLED", False)
+    fig, ax = plt.subplots()
+    ax.set_title("kept")
+    fig.savefig(tmp_path / "d.pdf")
+    assert ax.get_title() == "kept"
+    plt.close(fig)
