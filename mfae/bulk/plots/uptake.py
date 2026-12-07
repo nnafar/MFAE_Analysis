@@ -3175,6 +3175,132 @@ def write_uptake_correlation_sweep_table(
 
 
 # ===================================================================== #
+# 7b. Correlation matrix: the whole sweep in one figure                 #
+# ===================================================================== #
+# One dot per predictor x uptake outcome (rows: mechanical and geometric
+# predictors; columns: uptake metric x pulse). Dot area = |rho|, colour =
+# sign, filled = p < 0.05 (uncorrected), open = not significant, blank = not
+# computed (fewer than 3 cells). Filled vs open and the dot size read
+# without colour. The numbers are in the correlation sweep CSVs.
+_MATRIX_PREDICTOR_LABEL = {
+    'Body volume': 'Body volume',
+    'Protrusion length': 'Protrusion length',
+    'Whole-trace slope m': 'Whole-trace slope $m$',
+    'Trap ID': 'Trap ID',
+    'Pre-pulse E': 'Pre-pulse $E$',
+    'Pre-pulse E1': 'Pre-pulse $E_1$',
+    'Pre-pulse eta1': r'Pre-pulse $\eta_1$',
+    'Pre-pulse eta2': r'Pre-pulse $\eta_2$',
+    'Pre-pulse tau': r'Pre-pulse $\tau$',
+}
+_MATRIX_METRIC_LABEL = {'A': 'Plateau $A$', 'U100': f'Uptake at {REFERENCE_TIME_S:g} s'}
+_MATRIX_ALPHA = 0.05
+_MATRIX_MAX_AREA = 150.0          # pt², dot area at |rho| = 1
+
+
+def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
+                                   output_dir: Path,
+                                   treatment: str = 'WT') -> Optional[Path]:
+    """
+    Dot matrix of the uptake correlation sweep (build_uptake_correlation_
+    sweep_table), one column group per uptake metric in `tables`
+    ({'A': table, 'U100': table}).
+    """
+    import matplotlib.lines as mlines
+    frames = [t.assign(Uptake_Metric=m) for m, t in tables.items()
+              if t is not None and not t.empty]
+    if not frames:
+        logger.warning(f"Correlation matrix skipped: no correlations for {treatment}.")
+        return None
+    df = pd.concat(frames, ignore_index=True)
+    df['rho'] = pd.to_numeric(df['rho'], errors='coerce')
+    df['p'] = pd.to_numeric(df['p'], errors='coerce')
+
+    # rows: predictor + region, in the order the sweep lists them
+    row_keys = list(dict.fromkeys(zip(df['Predictor'], df['Region'])))
+    row_keys = [k for k in row_keys
+                if df[(df['Predictor'] == k[0]) & (df['Region'] == k[1])]['rho'].notna().any()]
+    if not row_keys:
+        logger.warning(f"Correlation matrix skipped: every correlation for {treatment} "
+                       "has fewer than 3 cells.")
+        return None
+    # columns: metric x pulse (shortest first), then pooled
+    metrics = [m for m in tables if m in set(df['Uptake_Metric'])]
+    arms_here = set(df['Duration_label'])
+    arms = [a for a in PULSE_ORDER if a in arms_here]
+    arms += sorted(a for a in arms_here if a not in arms and a != 'pooled')
+    if 'pooled' in arms_here:
+        arms.append('pooled')
+    col_keys = [(m, a) for m in metrics for a in arms]
+
+    n_rows, n_cols = len(row_keys), len(col_keys)
+    gap = 0.6                                     # space between metric groups
+    x_of = {k: i + gap * metrics.index(k[0]) for i, k in enumerate(col_keys)}
+    width = 1.9 + 0.42 * n_cols + gap * (len(metrics) - 1) * 0.42 + 1.5
+    height = 1.0 + 0.30 * n_rows
+    fig, ax = plt.subplots(figsize=(width, height))
+    neg, pos = utils.BLUE_TO_RED[0], utils.BLUE_TO_RED[-1]
+
+    for (m, a), x in x_of.items():
+        ax.axvline(x, color='0.9', lw=0.6, zorder=0)
+    for y in range(n_rows):
+        ax.axhline(y, color='0.9', lw=0.6, zorder=0)
+
+    for y, (pred, region) in enumerate(row_keys):
+        for (m, a) in col_keys:
+            hit = df[(df['Predictor'] == pred) & (df['Region'] == region)
+                     & (df['Uptake_Metric'] == m) & (df['Duration_label'] == a)]
+            if hit.empty or not np.isfinite(hit['rho'].iloc[0]):
+                continue
+            rho, p = float(hit['rho'].iloc[0]), float(hit['p'].iloc[0])
+            colour = pos if rho >= 0 else neg
+            filled = np.isfinite(p) and p < _MATRIX_ALPHA
+            ax.scatter(x_of[(m, a)], y, s=max(abs(rho), 0.03) * _MATRIX_MAX_AREA,
+                       facecolor=colour if filled else 'white', edgecolor=colour,
+                       linewidth=1.2, zorder=3)
+
+    ax.set_yticks(range(n_rows))
+    ax.set_yticklabels([f"{_MATRIX_PREDICTOR_LABEL.get(p, p)} ({r.lower()})"
+                        for p, r in row_keys], fontsize=8)
+    ax.set_ylim(n_rows - 0.5, -0.5)               # first row on top
+    ax.set_xticks([x_of[k] for k in col_keys])
+    ax.set_xticklabels(['Pooled' if a == 'pooled' else _pretty_duration(a)
+                        for _, a in col_keys], fontsize=8)
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    lo = min(x_of.values()) - 0.6
+    hi = max(x_of.values()) + 0.6
+    ax.set_xlim(lo, hi)
+    for side in ax.spines.values():
+        side.set_visible(False)
+    # metric headers above the pulse labels
+    for mtr in metrics:
+        xs = [x_of[k] for k in col_keys if k[0] == mtr]
+        ax.annotate(_MATRIX_METRIC_LABEL.get(mtr, mtr),
+                    xy=((np.mean(xs) - lo) / (hi - lo), 1.0), xycoords='axes fraction',
+                    xytext=(0, 16), textcoords='offset points',
+                    ha='center', va='bottom', fontsize=9)
+
+    def _dot(face, edge, area, label):
+        return mlines.Line2D([], [], ls='', marker='o', markersize=np.sqrt(area),
+                             markerfacecolor=face, markeredgecolor=edge,
+                             markeredgewidth=1.2, label=label)
+    handles = [_dot('0.4', '0.4', r * _MATRIX_MAX_AREA, f"|ρ| = {r:g}") for r in (0.2, 0.5, 0.8)]
+    handles += [_dot(pos, pos, 60, 'positive'), _dot(neg, neg, 60, 'negative'),
+                _dot('0.4', '0.4', 60, f'p < {_MATRIX_ALPHA:g}'),
+                _dot('white', '0.4', 60, 'not significant')]
+    ax.legend(handles=handles, loc='center left', bbox_to_anchor=(1.02, 0.5),
+              frameon=False, fontsize=8, labelspacing=0.9, handletextpad=0.6,
+              title='Spearman ρ', title_fontsize=8, alignment='left')
+
+    out = Path(output_dir) / f"Uptake_vs_mechanics_correlation_matrix_{treatment}.pdf"
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    logger.info(f"  Saved: {out.name}")
+    return out
+
+
+# ===================================================================== #
 # Runner                                                                #
 # ===================================================================== #
 def register_uptake_plots(grouped_data: Dict,
@@ -3299,6 +3425,17 @@ def register_uptake_plots(grouped_data: Dict,
              write_uptake_correlation_sweep_table,
              mechanics_df_u100, output_dir, treatment=treatment,
              uptake_metric='U100')
+
+        # --- The sweep as one dot matrix ---------------------------------
+        def _matrix():
+            tables = {
+                'A': build_uptake_correlation_sweep_table(
+                    mechanics_df, treatment=treatment, uptake_metric='A'),
+                'U100': build_uptake_correlation_sweep_table(
+                    mechanics_df_u100, treatment=treatment, uptake_metric='U100'),
+            }
+            plot_uptake_correlation_matrix(tables, output_dir, treatment=treatment)
+        _try(f"Correlation matrix ({treatment})", _matrix)
 
         # --- Dilution check ----------------------------------------------
         # Tests whether the whole-trace-slope vs U100 correlation is a

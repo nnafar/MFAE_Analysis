@@ -40,6 +40,7 @@ from mfae.bulk.plots.uptake import register_uptake_plots
 from mfae.bulk.plots.dye_regions import run_dye_region_analysis
 from mfae.bulk.plots.cell_shape import plot_cell_size_and_solidity
 from mfae.bulk.plots.visco_panels import plot_prepulse_visco_fit_panels
+from mfae.bulk.plots import attrition_flow
 from mfae.bulk import utils
 from mfae.bulk import parts as bparts
 from mfae.bulk import layout as bl
@@ -552,6 +553,11 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
         attrition_df.to_csv(attrition_path, index=False)
         logger.info(f"Saved attrition tally: {attrition_path.name}  "
                     f"({len(attrition_df)} experiments)")
+        # The same counts as a flow figure, next to the table: condition ->
+        # analysed / excluded (and why) -> viscoelastic fit.
+        _try("Cell attrition flow", attrition_flow.plot_attrition_flow,
+             attrition_df, mechanics_df,
+             bl.table(out, 'attrition_flow'), r2_floor)
 
     # ------------------------------------------------------------------
     # Figure-data bundle: every value behind a Chapter 3 figure, written to

@@ -128,6 +128,9 @@ TABLES = {
                   "one row per trap: metadata, fate, every fitted parameter and fit-quality flag"),
     'attrition': ("attrition_per_experiment.csv",
                   "per experiment: cells found, analysed and excluded (with reason)"),
+    'attrition_flow': ("Cell_attrition_flow.pdf",
+                  "the same counts as a flow figure: condition -> analysed or excluded (and why) "
+                  "-> viscoelastic fit passed, failed or not fitted"),
 }
 
 FIGURE_DATA_NOTE = ("every value behind the figures (traces per channel, mechanics, attrition), "
@@ -543,7 +546,8 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         lines += [""]
     lines += [
         "Start with 0_Tables/mechanics_results_all_traps.csv (one row per trap) and",
-        "0_Tables/attrition_per_experiment.csv (which cells were analysed and why others were not).",
+        "0_Tables/attrition_per_experiment.csv (which cells were analysed and why others were not;",
+        "0_Tables/Cell_attrition_flow.pdf shows the same as a flow figure).",
         "Aspiration = no pulse; pulsed = electroporated. Pulse folders are named <voltage>_<duration>.",
         "Model-free = fits of the protrusion length L(t) without a material model (linear, power law);",
         "viscoelastic = Kelvin-Voigt / Jeffreys / Burgers fits. Uptake plateau = fitted amplitude A;",

@@ -433,11 +433,40 @@ def _sp_experiment_level_mw(rep_means_a: np.ndarray,
 
 # --- Geometry constants for panel rendering ---
 _SP_JITTER_WIDTH               = 0.18
+_SP_SWARM_HALFWIDTH            = 0.30   # widest a swarm may get (category = 1)
 _SP_CELL_MARKER_SIZE           = 18     # pt², one dot per cell (~4 pt across)
 _SP_CELL_ALPHA                 = 0.50
 _SP_REPLICATE_MARKER_SIZE      = 64     # pt², one per experiment (8 pt across)
 _SP_REPLICATE_OFFSET_HALFWIDTH = 0.18
 _SP_MEAN_BAR_HALFWIDTH         = 0.32
+
+
+def _sp_swarm_offsets(ax, values, panel_values, n_categories: int,
+                      log_axis: bool) -> np.ndarray:
+    """Beeswarm x offsets of one category's cell dots (see utils.beeswarm_offsets)."""
+    vals = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=float)
+    every = pd.to_numeric(pd.Series(panel_values), errors="coerce").to_numpy(dtype=float)
+    every = every[np.isfinite(every)]
+    use_log = log_axis and every.size and every.min() > 0
+    if use_log:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vals, every = np.log10(vals), np.log10(every)
+    out = np.zeros(len(vals))
+    ok = np.isfinite(vals)
+    if not ok.any() or every.size == 0:
+        return out
+    fig_w, fig_h = ax.figure.get_size_inches()
+    box = ax.get_position()
+    ax_w_pt = max(box.width * fig_w * 72.0, 1.0)
+    ax_h_pt = max(box.height * fig_h * 72.0, 1.0)
+    span = float(every.max() - every.min()) or 1.0
+    span *= 1.1                                          # axis margins
+    diam_pt = math.sqrt(_SP_CELL_MARKER_SIZE) * 1.1      # a little space between dots
+    y_diam = diam_pt / ax_h_pt * span
+    x_diam = diam_pt / ax_w_pt * (n_categories + 0.0)    # x runs over n categories
+    out[ok] = utils.beeswarm_offsets(vals[ok], y_diam, x_diam,
+                                     max_half=_SP_SWARM_HALFWIDTH)
+    return out
 
 
 def _sp_render_panel(ax,
@@ -465,11 +494,13 @@ def _sp_render_panel(ax,
         if cat_df.empty:
             continue
 
-        # Small cell-level dots
-        for _, row in cat_df.iterrows():
+        # Small cell-level dots, laid out as a beeswarm
+        offsets_cells = _sp_swarm_offsets(ax, cat_df[col], panel_df[col],
+                                          len(categories), log_axis)
+        for (_, row), x_off in zip(cat_df.iterrows(), offsets_cells):
             colour = date_colours.get((str(row["Treatment"]), int(row["Date"])), "#7f7f7f")
             marker = chip_markers.get(row["Chip_ID"], "o")
-            x = x_idx + rng.uniform(-_SP_JITTER_WIDTH, _SP_JITTER_WIDTH)
+            x = x_idx + x_off
             ax.scatter(x, row[col],
                        s=_SP_CELL_MARKER_SIZE, marker=marker,
                        facecolor=colour, edgecolor="none",

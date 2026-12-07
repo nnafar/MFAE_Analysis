@@ -726,7 +726,8 @@ Output/Bulk_Analysis_results/
 ├── README.txt
 ├── 0_Tables/              mechanics_results_all_traps.csv (one row per trap: fate, every fitted
 │                          parameter and fit-quality flag), attrition_per_experiment.csv (cells
-│                          found / analysed / excluded and why), Figure_Data/ (every plotted value)
+│                          found / analysed / excluded and why), Cell_attrition_flow.pdf (the same
+│                          as a flow figure), Figure_Data/ (every plotted value)
 ├── 1_Mechanics/           viscoelastic fits per cell and SuperPlots of their parameters (aspiration-only
 │                          cells; pulsed cells before the pulse), maximum protrusion length, cell size
 │                          and solidity, protrusion length before the pulse, trap-position and
@@ -859,6 +860,20 @@ With more, it compares each duration with the shortest one (`p_100us_vs_1ms`,
 `delta_100us_vs_1ms`, ...; `p_MannWhitney` and `Cliffs_delta` hold the first of these pairs). The
 correlation table (trap ID, pre-pulse mechanics, whole-trace slope against uptake) has a row for
 every pulse present; a pulse with fewer than three cells gets its `n` and no ρ or p.
+
+### Overview figures
+
+Three figures give the whole picture at a glance; the numbers stay in the tables next to them.
+
+| File | Shows |
+|---|---|
+| `0_Tables/Cell_attrition_flow.pdf` | where the n of every plot comes from, as a flow from left to right: each condition (`No pulse`, `50 V, 1 ms`, ...; treatment and pressure added when there are several) → analysed (intact, ruptured after the pulse) or excluded (ruptured before the pulse, not viable, arrived after the pulse, detection failure) → viscoelastic fit with R² ≥ 0.85, R² < 0.85, or not fitted (record too short). Band width = number of cells; every node is labelled with its count. Small groups get a minimum height so their label fits, so a very small node is drawn a little larger than its share. |
+| `4_Combined/Figures/Conditions_compared/Uptake_vs_mechanics_correlation_matrix_<treatment>.pdf` | the whole uptake correlation sweep in one figure: rows = predictors (body volume, protrusion length, whole-trace slope, trap ID, pre-pulse E, E1, η1, η2, τ; region in brackets), columns = plateau A and uptake at 100 s, for each pulse (and pooled). Dot area = \|Spearman ρ\|, red = positive, blue = negative, filled = p < 0.05, open = not significant, blank = fewer than 3 cells. The p values are not corrected for the number of tests; ρ, p and n are in `4_Combined/Tables/Uptake_plateau_correlations_<treatment>.csv` and `Uptake_at_100s_correlations_<treatment>.csv`. |
+
+In every SuperPlot the cell dots are laid out as a **beeswarm**: each dot is moved sideways only as
+far as needed not to overlap the others, so the width of the swarm shows where the values cluster.
+With many cells in one cohort the swarm is squeezed to stay inside its column, and dots may then
+overlap.
 
 ### Dye timing per region
 

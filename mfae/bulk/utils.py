@@ -529,6 +529,44 @@ SYMBOL_SIZE = 7.0
 SYMBOL_AREA = SYMBOL_SIZE ** 2
 
 
+def beeswarm_offsets(y, y_diam: float, x_diam: float, max_half: float) -> np.ndarray:
+    """
+    Horizontal offsets that lay points out as a beeswarm: each point sits as
+    close to the centre line as it can without overlapping the points already
+    placed (lowest value first), so the width of the swarm shows where values
+    cluster. `y` is in the units the axis is drawn in (log10 of the value on a
+    log axis); `y_diam` and `x_diam` are one dot's diameter in y units and in
+    x data units. A swarm wider than +/- max_half is squeezed to fit, letting
+    dots overlap, rather than running into the next category.
+    """
+    y = np.asarray(y, dtype=float)
+    out = np.zeros(len(y))
+    if len(y) == 0 or not (y_diam > 0 and x_diam > 0):
+        return out
+    yn = y / y_diam                                   # in dot diameters
+    placed_x: List[float] = []
+    placed_y: List[float] = []
+    for i in np.argsort(yn, kind="stable"):
+        near = [(px, py) for px, py in zip(placed_x, placed_y) if abs(py - yn[i]) < 1.0]
+        candidates = [0.0]
+        for px, py in near:
+            dx = np.sqrt(max(0.0, 1.0 - (py - yn[i]) ** 2))
+            candidates += [px - dx, px + dx]
+        best = 0.0
+        for cx in sorted(candidates, key=abs):
+            if all((cx - px) ** 2 + (yn[i] - py) ** 2 >= 0.999 for px, py in near):
+                best = cx
+                break
+        out[i] = best
+        placed_x.append(best)
+        placed_y.append(yn[i])
+    out *= x_diam
+    widest = np.max(np.abs(out))
+    if widest > max_half:
+        out *= max_half / widest
+    return out
+
+
 def get_scatter_kwargs(cell_type: str, protocol: str,
                        fate: str = 'intact',
                        size: float = SYMBOL_AREA,
