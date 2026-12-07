@@ -37,6 +37,7 @@ import warnings
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
+import re
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -46,7 +47,7 @@ from scipy.interpolate import interp1d
 # Grammar helpers, palette, save-plot wrapper, and the shared p-value
 # helper come from the same modules the main plotter imports from, so
 # the two files stay in lockstep on style.
-from mfae.bulk import utils
+from mfae.bulk import utils, parts
 from mfae.bulk.plots import common as bp
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,29 @@ logger = logging.getLogger(__name__)
 _TREATMENT_ORDER = utils.TREATMENT_ORDER   # this run's treatments, WT first (utils.set_treatments)
 
 _EP_PULSE_ORDER = utils.DURATION_ORDER   # kept for old callers; plots use the durations present
+
+
+def _arm(voltage, duration_label, pressure=None) -> str:
+    """Pulse condition '50V_1ms' (or the bare duration when the voltage is unknown)."""
+    if utils._num(voltage) is None:
+        return str(duration_label)
+    return utils.condition_key(voltage, duration_label, pressure)
+
+
+def _arm_sort_key(key: str):
+    """Weakest first: shortest pulse, then lowest voltage, then lowest pressure."""
+    if utils.is_condition_key(key):
+        return utils._condition_sort_key(key)
+    return (_duration_sort_key(key), 0.0, 0.0)
+
+
+def _arm_label(key: str) -> str:
+    """'50V_1ms' -> '50 V, 1 ms'."""
+    m = re.fullmatch(r"([\d.]+)V_([\d.]+)\s*(us|µs|ms|s)(?:_([\d.]+)Pa)?", str(key))
+    if not m:
+        return str(key)
+    unit = 'µs' if m.group(3) in ('us', 'µs') else m.group(3)
+    return f"{m.group(1)} V, {m.group(2)} {unit}" + (f", {m.group(4)} Pa" if m.group(4) else "")
 
 
 def _duration_sort_key(label: str) -> float:
@@ -160,10 +184,15 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
     asp = asp.dropna(subset=['Actin_Body_PostPulse_F0Norm', 'Actin_Prot_PostPulse_F0Norm'], how='all')
     if not asp.empty:
         df = pd.concat([asp, df], ignore_index=True)
+    # One block per pulse condition (voltage, length, and pressure when there
+    # are several), so 50, 100 and 150 V at 1 ms stay apart.
+    df['Arm'] = [_ASP_DUR if f == _ASP_FATE else _arm(v, d, p) for f, v, d, p in
+                 zip(df['Fate_Status'], df.get('Voltage_V', pd.Series(np.nan, index=df.index)),
+                     df['Duration_label'], df.get('Pressure_Pa', pd.Series(np.nan, index=df.index)))]
 
     durations_present = sorted(
-        (d for d in df['Duration_label'].dropna().astype(str).unique() if d != _ASP_DUR),
-        key=_duration_sort_key)
+        (d for d in df['Arm'].dropna().astype(str).unique() if d != _ASP_DUR),
+        key=_arm_sort_key)
     if not durations_present:
         logger.warning(
             "Paired actin (by fate) plot skipped: no pulse durations in EP cohort.")
@@ -196,6 +225,7 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
     positions: Dict[Tuple[str, str, str], Tuple[float, float]] = {}
     xticks: list = []
     xticklabels: list = []
+    block_labels: list = []      # (centre, label) written once under each pre/post pair
     cursor = 0.0
     for treatment in treatments_present:
         last_fate = None
@@ -208,17 +238,17 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
             xticks.extend([p_pre, p_post])
             # Compact two-line label so ticks don't collide.
             if fate == _ASP_FATE:
-                block = "No\npulse"
-                xticklabels.extend([f"{block}\nbefore", f"{block}\nafter"])
+                block_labels.append((cursor + 0.5, "No pulse"))
+                xticklabels.extend(["before", "after"])
             else:
-                block = f"{_FATE_TICK_LABEL[fate]}\n{dur}"
-                xticklabels.extend([f"{block}\npre", f"{block}\npost"])
+                block_labels.append((cursor + 0.5, f"{_arm_label(dur)}\n{_FATE_TICK_LABEL[fate]}"))
+                xticklabels.extend(["pre", "post"])
             cursor += 2.6  # duration-block width
         cursor += 1.6 + 2.4  # extra gap between treatments
 
     # Figure size scales with the number of columns.
     n_cols = len(xticks)
-    fig_w = max(9.0, 0.55 * n_cols + 2.0)
+    fig_w = max(9.0, 0.8 * n_cols + 2.0)
     fig, axes = plt.subplots(
         2, 1, figsize=(fig_w, 7.6), squeeze=False, sharex=True,
     )
@@ -240,7 +270,7 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
             for fate, dur in _blocks(treatment):
                 if True:
                     pts = df.loc[
-                        (df['Duration_label'] == dur)
+                        (df['Arm'] == dur)
                         & (df['Treatment'] == treatment)
                         & (df['Fate_Status'] == fate),
                         [pre_col, post_col],
@@ -394,6 +424,10 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
     bottom_ax = axes[1, 0]
     bottom_ax.set_xticks(xticks)
     bottom_ax.set_xticklabels(xticklabels, fontsize=7.0)
+    for centre, text in block_labels:
+        bottom_ax.annotate(text, xy=(centre, 0), xycoords=('data', 'axes fraction'),
+                           xytext=(0, -18), textcoords='offset points',
+                           ha='center', va='top', fontsize=7.0)
     if xticks:
         bottom_ax.set_xlim(min(xticks) - 0.7, max(xticks) + 0.7)
 
@@ -537,14 +571,18 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
     # -----------------------------------------------------------------
     # 1. Generate standalone ASP Baseline PDF
     # -----------------------------------------------------------------
+    # The aspiration-only control is drawn in every around-pulse figure, so
+    # the separate baseline trace (Thesis_ASP_Actin_Baselines.pdf, which also
+    # took the name of the F0 SuperPlot) is only made with --extras.
     try:
-        plot_thesis_actin_asp_baselines(
-            grouped_data=grouped_data,
-            output_dir=output_dir,
-            title_fontsize=title_fontsize,
-            label_fontsize=label_fontsize,
-            legend_fontsize=legend_fontsize,
-        )
+        if not parts.SKIP_EXTRAS:
+            plot_thesis_actin_asp_baselines(
+                grouped_data=grouped_data,
+                output_dir=output_dir,
+                title_fontsize=title_fontsize,
+                label_fontsize=label_fontsize,
+                legend_fontsize=legend_fontsize,
+            )
     except Exception as e:
         logger.error(f"Failed to generate ASP baseline plot: {e}")
 
@@ -593,7 +631,7 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
                 fate, duration = _ASP_FATE, _ASP_DUR
             else:
                 fate = fate_map.get(key)
-                duration = meta.duration_label
+                duration = _arm(meta.voltage, meta.duration_label, meta.pressure)
             if fate is None:
                 continue
             treatment = meta.treatment
@@ -644,7 +682,7 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
                     (t_pulse_zero[valid], intensity[valid] / f0_scalar)
                 )
 
-    durations = sorted(durations_seen, key=_duration_sort_key)
+    durations = sorted(durations_seen, key=_arm_sort_key)
     if not durations:
         logger.warning(
             "Actin-around-pulse (by fate) plot skipped: no valid EP durations."
@@ -733,7 +771,7 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
             logger.info(f"  Skipping {dur} (by fate): no valid actin traces.")
             continue
 
-        fig.suptitle(f"{dur}", fontsize=title_fontsize, y=0.98)
+        fig.suptitle(_arm_label(dur), fontsize=title_fontsize, y=0.98)
         axes[0, 0].legend(frameon=False, fontsize=legend_fontsize, loc='best')
         plt.tight_layout()
 

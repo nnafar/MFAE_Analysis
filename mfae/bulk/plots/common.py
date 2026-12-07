@@ -1906,16 +1906,21 @@ def plot_asp_actin_f0_boxplots(mechanics_df: pd.DataFrame, output_dir: Path) -> 
     """
     logger.info("Generating: ASP Actin F0 SuperPlot...")
 
-    df = mechanics_df[
-        (mechanics_df['Condition_Type'] == 'ASP') &
-        mechanics_df['Best_Model'].notna() &
-        mechanics_df['E_Pa'].notna() &
-        (mechanics_df['Visco_R2_Flag'] == True)
-    ].copy()
-
-    if df.empty:
-        logger.info("  No fitted ASP data — skipping.")
+    # F0 is measured before aspiration, so every cell has one whatever
+    # happened later: aspiration-only and pulsed cells, each condition its
+    # own group (fates pooled).
+    f0 = [c for c in ('F0_Body', 'F0_Prot') if c in mechanics_df.columns]
+    if not f0:
+        logger.info("  No actin F0 column — skipping.")
         return
+    df = mechanics_df[mechanics_df[f0].notna().any(axis=1)
+                      & mechanics_df['Condition_Type'].isin(['ASP', 'EP'])].copy()
+    if df.empty:
+        logger.info("  No actin F0 values — skipping.")
+        return
+    df['Category'] = df.apply(_condition_category_label, axis=1,
+                              baseline=asp_baseline_treatment(df))
+    categories = _prepulse_category_order(df)
 
     panels: List[Tuple[str, str, str]] = [
         ('F0_Body', r'$F_{0,\mathrm{body}}$ (ADU)', 'Cell-Body Actin Baseline'),
@@ -1927,8 +1932,9 @@ def plot_asp_actin_f0_boxplots(mechanics_df: pd.DataFrame, output_dir: Path) -> 
         df=df,
         panels=panels,
         output_pdf=output_dir / "Thesis_ASP_Actin_F0_Boxplots.pdf",
-        category_col='Treatment',
-        figsize=(15, 5.5),
+        category_col='Category',
+        categories=categories,
+        figsize=(max(15, 4 + 2.2 * len(categories)), 5.5),
         grid_shape=(1, 3),
     )
 
@@ -1984,6 +1990,19 @@ def _prepulse_new_category_label(row: pd.Series, baseline: Optional[str] = utils
         include_voltage=True,
         pressure_pa=row.get('Pressure_Pa'),
     )
+
+
+def _condition_category_label(row: pd.Series, baseline: Optional[str] = utils.REFERENCE_TREATMENT) -> str:
+    """Like _prepulse_new_category_label, fates pooled: 'No pulse', '50 V, 1 ms', ...;
+    a treatment other than the baseline is added in brackets."""
+    treatment = str(row.get('Treatment', ''))
+    if str(row.get('Condition_Type', '')).upper() == 'ASP':
+        label = format_condition_label(condition_type='ASP')
+        return label if treatment == str(baseline) else f"{label} ({treatment})"
+    label = format_condition_label(condition_type='EP', voltage_v=row.get('Voltage_V'),
+                                   duration_label=row.get('Duration_label'), with_fate=False,
+                                   include_voltage=True, pressure_pa=row.get('Pressure_Pa'))
+    return label if treatment == str(baseline) else f"{label} ({treatment})"
 
 
 def _prepulse_category_order(df: pd.DataFrame) -> List[str]:

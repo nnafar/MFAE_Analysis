@@ -152,8 +152,11 @@ def test_figures_draw_any_treatments(tmp_path, caplog):
 @pytest.fixture
 def restore_durations():
     saved = list(utils.DURATION_ORDER)
+    saved_conditions = list(utils.PULSE_CONDITIONS)
+    utils.PULSE_CONDITIONS[:] = []
     yield
     utils.DURATION_ORDER[:] = saved
+    utils.PULSE_CONDITIONS[:] = saved_conditions
 
 
 def test_durations_are_ordered_longest_first(restore_durations):
@@ -269,6 +272,19 @@ def test_correlation_rows_for_every_pulse_present(restore_durations):
     for predictor in ('Trap ID', 'Pre-pulse E'):
         arms = set(sweep.loc[sweep['Predictor'] == predictor, 'Duration_label'])
         assert arms == {'5ms', '100us'}
+
+
+def test_uptake_groups_by_voltage_as_well(restore_durations):
+    """50, 100 and 150 V at 1 ms are three groups, not one '1 ms' group."""
+    from mfae.bulk.plots import uptake as up
+    df = pd.concat([_uptake_df(['1ms']).assign(Voltage_V=v, Pressure_Pa=1100)
+                    for v in (50, 100, 150)], ignore_index=True)
+    table = up.build_uptake_kinetics_table(df)
+    for v in (50, 100, 150):
+        assert (table[f'{v}V_1ms_n'] == 10).all()
+    assert list(up.PULSE_ORDER) == ['50V_1ms', '100V_1ms', '150V_1ms']
+    assert up.CONDITION_LABEL['150V_1ms'] == '150 V, 1 ms'
+    assert up.PULSE_LATEX['50V_1ms'] == r'\SI{50}{\volt}, \SI{1}{\milli\second}'
 
 
 def test_symbols_are_large_enough():

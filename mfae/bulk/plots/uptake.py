@@ -120,28 +120,86 @@ class _LiveOrder:
 
 
 def _pretty_duration(label: str) -> str:
+    """'5ms' -> '5 ms'; a pulse condition '50V_1ms' -> '50 V, 1 ms' ('..., 1100 Pa')."""
+    c = re.fullmatch(r"([\d.]+)V_([\d.]+\s*(?:us|µs|ms|s))(?:_([\d.]+)Pa)?", str(label))
+    if c:
+        return (f"{c.group(1)} V, {_pretty_duration(c.group(2))}"
+                + (f", {c.group(3)} Pa" if c.group(3) else ""))
     m = re.fullmatch(r"([\d.]+)\s*(us|µs|ms|s)", str(label))
     return f"{m.group(1)} {'µs' if m.group(2) in ('us', 'µs') else m.group(2)}" if m else str(label)
 
 
 class _ConditionLabels(dict):
-    """'ASP' -> 'ASP', any pulse -> 'EP 5 ms', 'EP 100 µs', ..."""
+    """'ASP' -> 'ASP', a pulse condition -> '50 V, 1 ms', a bare duration -> 'EP 5 ms'."""
     def __missing__(self, key):
+        if utils.is_condition_key(key):
+            return _pretty_duration(key)
         return f"EP {_pretty_duration(key)}"
 
     def get(self, key, default=None):
         return self[key]
 
 
-# No pulse first, then the run's pulses from the longest to the shortest
-# (utils.set_durations); any duration works.
-CONDITION_ORDER = _LiveOrder(lambda: ['ASP'] + list(utils.DURATION_ORDER))
+# No pulse first, then the run's pulse conditions, strongest first
+# (utils.PULSE_CONDITIONS: voltage and duration, and pressure when there are
+# several), so 50, 100 and 150 V at 1 ms are separate groups.
+CONDITION_ORDER = _LiveOrder(lambda: ['ASP'] + _pulse_arms_strongest_first())
 CONDITION_LABEL = _ConditionLabels({'ASP': 'ASP'})
+
+
+def _arm_of(row) -> Optional[str]:
+    """Pulse condition of a pulsed row ('50V_1ms'), registered in utils.PULSE_CONDITIONS."""
+    dl = row.get('Duration_label')
+    if dl is None or str(dl) in ('', 'nan'):
+        return None
+    if utils._num(row.get('Voltage_V')) is None:
+        # no voltage in this table: group by the pulse length alone
+        utils.duration_rank(str(dl))
+        return str(dl)
+    key = utils.condition_key(row.get('Voltage_V'), dl, row.get('Pressure_Pa'))
+    utils.condition_rank(key)               # make sure it has a place
+    return key
+
+
+def _pulse_arms_strongest_first() -> list:
+    """The run's pulse conditions, or its pulse lengths when no voltage is known."""
+    return list(utils.PULSE_CONDITIONS) or list(utils.DURATION_ORDER)
+
+
+def _arm_series(df: pd.DataFrame) -> pd.Series:
+    """Pulse condition of every row (NaN for rows that are not pulsed)."""
+    if df is None or len(df) == 0:
+        return pd.Series(dtype=object)
+    out = pd.Series(np.nan, index=df.index, dtype=object)
+    ep = df['Condition_Type'] == 'EP' if 'Condition_Type' in df.columns else pd.Series(True, index=df.index)
+    for i in df.index[ep]:
+        out[i] = _arm_of(df.loc[i])
+    return out
+
+
+def _ensure_arms(*frames) -> None:
+    """Register the pulse conditions of every DataFrame given (for PULSE_ORDER)."""
+    for f in frames:
+        if isinstance(f, pd.DataFrame) and 'Duration_label' in f.columns:
+            _arm_series(f.drop_duplicates(
+                [c for c in ('Condition_Type', 'Voltage_V', 'Duration_label', 'Pressure_Pa')
+                 if c in f.columns]))
+
+
+def _registers_arms(func):
+    """Decorator: register the pulse conditions of the DataFrames passed in."""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        _ensure_arms(*args, *kwargs.values())
+        return func(*args, **kwargs)
+    return wrapper
 
 
 def _condition_key(row: pd.Series) -> Optional[str]:
     """
-    Bucket a mechanics_df row into ASP or its pulse duration for the
+    Bucket a mechanics_df row into ASP or its pulse condition for the
     uptake plots.  Rows that don't fit any bucket return None and are
     skipped upstream.  EP fate (intact vs ruptured_post) is preserved
     alongside via the 'Fate_Status' column and handled at the marker
@@ -151,10 +209,7 @@ def _condition_key(row: pd.Series) -> Optional[str]:
     if ct == 'ASP':
         return 'ASP'
     if ct == 'EP':
-        dl = row.get('Duration_label')
-        if dl is not None and str(dl) not in ('', 'nan'):
-            utils.duration_rank(str(dl))        # make sure it has a place
-            return str(dl)
+        return _arm_of(row)
     return None
 
 
@@ -287,19 +342,24 @@ _FLAG_TO_REGION: Dict[str, str] = {
 }
 
 class _PulseLatex(dict):
-    """'100us' -> \\SI{100}{\\micro\\second}, '5ms' -> \\SI{5}{\\milli\\second}, any duration."""
+    """'100us' -> \\SI{100}{\\micro\\second}, '5ms' -> \\SI{5}{\\milli\\second}, any duration;
+    a condition '50V_1ms' -> \\SI{50}{\\volt}, \\SI{1}{\\milli\\second}."""
     _UNITS = {'us': r'\micro\second', 'µs': r'\micro\second', 'ms': r'\milli\second', 's': r'\second'}
 
     def __missing__(self, key):
+        c = re.fullmatch(r"([\d.]+)V_([\d.]+\s*(?:us|µs|ms|s))(?:_([\d.]+)Pa)?", str(key))
+        if c:
+            return (r'\SI{' + c.group(1) + r'}{\volt}, ' + self[c.group(2)]
+                    + (r', \SI{' + c.group(3) + r'}{\pascal}' if c.group(3) else ''))
         m = re.fullmatch(r"([\d.]+)\s*(us|µs|ms|s)", str(key))
         if not m:
             return str(key)
         return r'\SI{' + m.group(1) + '}{' + self._UNITS[m.group(2)] + '}'
 
 
-# Pulse arms, shortest first, as they appear in the thesis table: the run's
-# pulse durations (utils.set_durations), any number of them.
-PULSE_ORDER = _LiveOrder(utils.pulses_shortest_first)
+# Pulse arms, weakest first (shortest, then lowest voltage), as they appear in
+# the thesis table: the run's pulse conditions (utils.PULSE_CONDITIONS).
+PULSE_ORDER = _LiveOrder(lambda: list(reversed(_pulse_arms_strongest_first())))
 PULSE_LATEX: Dict[str, str] = _PulseLatex()
 
 # Descriptors summarised per region: (column suffix, printed name, dp).
@@ -383,6 +443,7 @@ def apply_runaway_gate(df: pd.DataFrame,
     return df.loc[~flag_runaway_fits(df, region, rule=rule)]
 
 
+@_registers_arms
 def select_uptake_cohort(df: pd.DataFrame,
                          region: str,
                          duration_label: str,
@@ -414,7 +475,7 @@ def select_uptake_cohort(df: pd.DataFrame,
     membership = (
         (df['Treatment'] == treatment)
         & (df['Condition_Type'] == 'EP')
-        & (df['Duration_label'] == duration_label)
+        & (_arm_series(df) == duration_label)
         & df['Fate_Status'].isin(list(fate_states))
     )
     candidates = df.loc[membership]
@@ -551,6 +612,7 @@ def _read_uptake_at_reference_time(grouped_data: Dict,
     return found, short_record
 
 
+@_registers_arms
 def measure_uptake_at_reference_time(grouped_data: Dict,
                                      mechanics_df: pd.DataFrame,
                                      region: str,
@@ -874,6 +936,7 @@ FONT_TICK          = utils.PLOT_STYLE["fontsize_tick_pt"]
 FONT_LEGEND        = utils.PLOT_STYLE["fontsize_legend_pt"]
 FONT_LEGEND_HEADER = utils.PLOT_STYLE["fontsize_legend_pt"]
 FONT_BRACKET       = utils.PLOT_STYLE["fontsize_annot_pt"]
+@_registers_arms
 def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
                                        mechanics_df: pd.DataFrame,
                                        output_dir: Path,
@@ -1200,6 +1263,7 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
 # ===================================================================== #
 # 1b. Supplementary: mean uptake trace split by fit-quality subset      #
 # ===================================================================== #
+@_registers_arms
 def plot_thesis_mean_uptake_by_fit_subset(grouped_data: Dict,
                                           mechanics_df: pd.DataFrame,
                                           output_dir: Path,
@@ -1282,7 +1346,7 @@ def plot_thesis_mean_uptake_by_fit_subset(grouped_data: Dict,
         duration_labels = tuple(PULSE_ORDER)
     membership: Dict[Tuple[str, str, str], set] = {}
     for duration in duration_labels:
-        arm = ok[ok['Duration_label'] == duration]
+        arm = ok[_arm_series(ok) == duration]
         for region_key, canonical in (('Body', 'Body'),
                                       ('Prot', 'Protrusion')):
             flag_col = f'{REGION_PREFIX[canonical]}_R2_Flag'
@@ -1331,7 +1395,7 @@ def plot_thesis_mean_uptake_by_fit_subset(grouped_data: Dict,
             row = row_lookup.get(key)
             if row is None:
                 continue
-            duration = row.get('Duration_label')
+            duration = _arm_of(row)
             if duration not in duration_labels:
                 continue
 
@@ -1470,6 +1534,7 @@ def plot_thesis_mean_uptake_by_fit_subset(grouped_data: Dict,
 # ===================================================================== #
 # 2. Fitted amplitude vs Trap_ID (scatter)                              #
 # ===================================================================== #
+@_registers_arms
 def plot_thesis_uptake_amplitude_per_trap(mechanics_df: pd.DataFrame,
                                             output_dir: Path,
                                             treatment: str = 'WT',
@@ -1632,6 +1697,7 @@ def plot_thesis_uptake_amplitude_per_trap(mechanics_df: pd.DataFrame,
 # ===================================================================== #
 # 3. Pre-pulse mechanics vs uptake / protrusion length                  #
 # ===================================================================== #
+@_registers_arms
 def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
                                       output_dir: Path,
                                       treatment: str = 'WT',
@@ -1847,6 +1913,7 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
 # ===================================================================== #
 # 3b. MI whole-trace mechanics vs uptake / protrusion length            #
 # ===================================================================== #
+@_registers_arms
 def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
                                      output_dir: Path,
                                      treatment: str = 'WT',
@@ -2064,6 +2131,7 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
 # ===================================================================== #
 # 3c. Uptake amplitude vs pre-pulse protrusion length                   #
 # ===================================================================== #
+@_registers_arms
 def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
                                        output_dir: Path,
                                        treatment: str = 'WT',
@@ -2257,6 +2325,7 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
 # ===================================================================== #
 # 4. Per-cell multipanel: raw uptake + best-fit overlay                 #
 # ===================================================================== #
+@_registers_arms
 def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
                                             mechanics_df: pd.DataFrame,
                                             output_dir: Path,
@@ -2407,7 +2476,8 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
                     continue
                 if meta.condition_type != 'EP':
                     continue
-                if getattr(meta, 'duration_label', None) != protocol:
+                if utils.condition_key(meta.voltage, meta.duration_label,
+                                       meta.pressure) != protocol:
                     continue
                 key = (meta.full_path.name, trap.trap_id)
                 row = row_lookup.get(key)
@@ -2565,6 +2635,7 @@ def plot_thesis_uptake_bestfit_multipanel(grouped_data: Dict,
 # ===================================================================== #
 # 6. Uptake-kinetics summary table (not a figure)                       #
 # ===================================================================== #
+@_registers_arms
 def build_uptake_kinetics_table(mechanics_df: pd.DataFrame,
                                 treatment: str = 'WT',
                                 fate_states: Tuple[str, ...] = (
@@ -2926,6 +2997,7 @@ def write_uptake_kinetics_table(mechanics_df: pd.DataFrame,
 # rows do not redefine their own gating.
 CorrelationRow = Tuple[str, str, str, str]  # (predictor, x_col, y_col, region)
 
+@_registers_arms
 def build_uptake_correlation_sweep_table(
         mechanics_df: pd.DataFrame,
         grouped_data: Optional[Dict] = None,
@@ -3021,7 +3093,7 @@ def build_uptake_correlation_sweep_table(
             else:
                 sub = df[(df['Treatment'] == treatment)
                          & (df['Condition_Type'] == 'EP')
-                         & (df['Duration_label'] == arm)
+                         & (_arm_series(df) == arm)
                          & df['Fate_Status'].isin(list(fate_states))]
             return sub
 
@@ -3072,7 +3144,7 @@ def build_uptake_correlation_sweep_table(
     # cells now simply gets rho = p = NaN and its n.) ----------------------
     ep_here = df[(df['Treatment'] == treatment) & (df['Condition_Type'] == 'EP')]
     arms_present = [a for a in PULSE_ORDER
-                    if (ep_here['Duration_label'] == a).any()]
+                    if (_arm_series(ep_here) == a).any()]
     for arm in arms_present:
         sub = _uptake_cohort('Protrusion', arm=arm)
         rows.append(_spearman_row('Trap ID', 'Trap_ID',
@@ -3198,6 +3270,7 @@ _MATRIX_ALPHA = 0.05
 _MATRIX_MAX_AREA = 150.0          # pt², dot area at |rho| = 1
 
 
+@_registers_arms
 def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
                                    output_dir: Path,
                                    treatment: str = 'WT') -> Optional[Path]:
@@ -3303,6 +3376,7 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
 # ===================================================================== #
 # Runner                                                                #
 # ===================================================================== #
+@_registers_arms
 def register_uptake_plots(grouped_data: Dict,
                             mechanics_df: pd.DataFrame,
                             output_dir: Path,

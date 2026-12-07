@@ -19,7 +19,7 @@ from mfae.bulk import loader as bfh
 from mfae.bulk import mechanics as bm
 from mfae.bulk.plots import common as bp
 from mfae.bulk import utils
-from mfae.bulk.plots.actin_by_fate import register_by_fate_actin_plots
+from mfae.bulk.plots.actin_by_fate import register_by_fate_actin_plots, _arm_label
 from mfae.bulk.plots.uptake import (
     apply_runaway_gate,
     REGION_PREFIX,
@@ -2447,98 +2447,108 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
     drop in the trace mixes actin content changes with geometric dilution.
     The comparison remains valid across matched conditions.
     """
-    # Restrict to ASP intact cells only — mechanics_df is the filter.
+    # Aspiration-only cells over the whole recording, and every pulse
+    # condition up to its pulse: before the pulse those cells are only
+    # aspirated, so their curves should overlap the aspiration-only one.
     if mechanics_df is None or mechanics_df.empty:
         logger.warning("Actin trace plot skipped: empty mechanics_df.")
         return
 
-    asp_pass = mechanics_df.loc[
-        (mechanics_df['Condition_Type'] == 'ASP')
-        & (mechanics_df['Fate_Status'] == 'intact')
+    keep = mechanics_df.loc[
+        ((mechanics_df['Condition_Type'] == 'ASP') & (mechanics_df['Fate_Status'] == 'intact'))
+        | ((mechanics_df['Condition_Type'] == 'EP')
+           & mechanics_df['Fate_Status'].isin(['intact', 'ruptured_post']))
     ]
-    accepted = set(zip(asp_pass['Experiment_Folder'], asp_pass['Trap_ID']))
+    accepted = set(zip(keep['Experiment_Folder'], keep['Trap_ID']))
     if not accepted:
-        logger.warning("Actin trace plot skipped: no ASP intact cells in mechanics_df.")
+        logger.warning("Actin trace plot skipped: no cells in mechanics_df.")
         return
 
-    # Collect per-condition traces
-    by_treatment: Dict[str, Dict[str, list]] = {
-        t: {'Body': [], 'Prot': []} for t in _TREATMENT_ORDER
-    }
+    groups: Dict[Tuple[str, str], Dict[str, list]] = {}
     max_t_seen: float = 0.0
-
     for gk, traps in grouped_data.items():
-        if not traps or traps[0].metadata.condition_type != 'ASP':
-            continue
-        for trap in traps:
-            key = (trap.metadata.full_path.name, trap.trap_id)
-            if key not in accepted:
+        for trap in traps or []:
+            meta = trap.metadata
+            key = (meta.full_path.name, trap.trap_id)
+            if key not in accepted or meta.treatment not in _TREATMENT_ORDER:
                 continue
-            treatment = trap.metadata.treatment
-            if treatment not in by_treatment:
-                continue
+            if meta.condition_type == 'ASP':
+                cond, t_pulse = 'ASP', None
+            else:
+                cond = utils.condition_key(meta.voltage, meta.duration_label, meta.pressure)
+                ad = getattr(trap, 'actin_data', {}) or {}
+                t_raw = np.asarray(ad.get('Time_s', []), dtype=float)
+                if not (0 < meta.pulse_frame < t_raw.size):
+                    continue
+                t_pulse = float(t_raw[meta.pulse_frame] - t_raw[0])
             for region in ('Body', 'Prot'):
                 t, y = _actin_f0_trace(trap, region)
                 if t is None:
                     continue
-                by_treatment[treatment][region].append((t, y))
-                if len(t) and t[-1] > max_t_seen:
+                if t_pulse is not None:
+                    m = t < t_pulse
+                    t, y = t[m], y[m]
+                    if t.size < 5:
+                        continue
+                groups.setdefault((meta.treatment, cond), {'Body': [], 'Prot': []})[region].append((t, y))
+                if cond == 'ASP' and len(t) and t[-1] > max_t_seen:
                     max_t_seen = float(t[-1])
+                elif cond != 'ASP':
+                    max_t_seen = max(max_t_seen, float(t[-1]))
 
-    # Apply the same cross-condition duration cap the mechanics pipeline uses.
     t_cap = global_asp_dur if global_asp_dur is not None else max_t_seen
-    if t_cap <= 0:
-        logger.warning("Actin trace plot skipped: no valid duration.")
+    if t_cap <= 0 or not groups:
+        logger.warning("Actin trace plot skipped: no valid traces.")
         return
-
-    # Interpolate each trace onto a common grid, then aggregate.
     common_t = np.linspace(0.0, t_cap, 60)
 
-    def _aggregate(traces):
-        if not traces:
-            return None, None
+    def _aggregate(traces, need_long):
         stack = []
         for t, y in traces:
-            if t[-1] < t_cap * 0.5:
+            if need_long and t[-1] < t_cap * 0.5:
                 continue   # too short to contribute
-            f = interp1d(t, y, bounds_error=False, fill_value=np.nan,
-                         assume_sorted=True)
+            f = interp1d(t, y, bounds_error=False, fill_value=np.nan, assume_sorted=True)
             stack.append(f(common_t))
         if not stack:
-            return None, None
+            return None, None, 0
         arr = np.vstack(stack)
-        return np.nanmean(arr, axis=0), np.nanstd(arr, axis=0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            mu, sd = np.nanmean(arr, axis=0), np.nanstd(arr, axis=0)
+        n_here = np.sum(np.isfinite(arr), axis=0)
+        mu[n_here < 3] = np.nan
+        return mu, sd, len(stack)
 
-    # ---- Draw --------------------------------------------------------------
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.0), sharey=True)
+    def _order(k):
+        t, c = k
+        rank = -999 if c == 'ASP' else -utils.condition_rank(c)
+        return (_TREATMENT_ORDER.index(t), rank)
+
+    fig, axes = plt.subplots(1, 2, figsize=(8.0, 3.2), sharey=True)
     region_titles = {'Body': 'Body', 'Prot': 'Protrusion'}
-
+    several_treatments = len({t for t, _ in groups}) > 1
     for ax, region in zip(axes, ('Body', 'Prot')):
-        for treatment in _TREATMENT_ORDER:
-            traces = by_treatment[treatment][region]
-            mu, sd = _aggregate(traces)
-            n = len(traces)
+        for (treatment, cond) in sorted(groups, key=_order):
+            mu, sd, n = _aggregate(groups[(treatment, cond)][region], cond == 'ASP')
             if mu is None:
                 continue
-            colour = _TREATMENT_COLOR[treatment]
-            t_idx = _TREATMENT_ORDER.index(treatment)
-            ls = utils.get_group_linestyle(t_idx)
-            mk = utils.get_group_marker(t_idx)
-            ax.plot(common_t, mu, color=colour, lw=1.8, ls=ls,
-                    marker=mk, markevery=max(1, len(common_t)//10),
-                    markersize=utils.SYMBOL_SIZE, label=f"{treatment} (n={n})")
-            ax.fill_between(common_t, mu - sd, mu + sd,
-                            color=colour, alpha=0.18, linewidth=0)
+            colour = utils.get_style_color(treatment, cond)
+            label = "No pulse" if cond == 'ASP' else f"{_arm_label(cond)}, before pulse"
+            if several_treatments:
+                label = f"{treatment}: {label}"
+            ax.plot(common_t, mu, color=colour, lw=1.6, ls='-' if cond == 'ASP' else '--',
+                    marker=utils.protocol_marker(cond), markevery=max(1, len(common_t) // 10),
+                    markersize=utils.SYMBOL_SIZE * 0.8, label=f"{label} (n={n})")
+            ax.fill_between(common_t, mu - sd, mu + sd, color=colour, alpha=0.12, linewidth=0)
 
         ax.axhline(1.0, color='0.6', lw=0.8, ls='--', zorder=0)
         ax.set_title(region_titles[region], fontsize=10)
         ax.set_xlabel("Time from aspiration onset (s)")
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
-        plt.setp(ax.get_xticklabels(), rotation=30, ha='right')
 
     axes[0].set_ylabel(r"Actin intensity $I(t)/F_0$")
-    axes[0].legend(frameon=False, fontsize=8, loc='best')
+    axes[1].legend(frameon=False, fontsize=7, loc='center left', bbox_to_anchor=(1.02, 0.5))
 
     plt.tight_layout()
     utils.save_plot_pdf(output_dir / "Thesis_ASP_Actin_Trace_by_Condition.pdf")

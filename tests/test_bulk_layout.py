@@ -57,11 +57,11 @@ def test_rename_outputs_keeps_both_files_when_two_names_meet(tmp_path):
     d = tmp_path / "1_Aspiration_Mechanics" / "All_treatments"
     d.mkdir(parents=True)
     (d / "Thesis_ASP_Actin_F0_Boxplots.pdf").write_text("a")
-    (d / "Thesis_ASP_Actin_Baselines.pdf").write_text("b")
+    (d / "Thesis_ASP_Actin_F0_Boxplot.pdf").write_text("b")
     (tmp_path / "0_Tables" / "Figure_Data").mkdir(parents=True)
     (tmp_path / "0_Tables" / "Figure_Data" / "Mechanics.csv").write_text("x")
     done = bl.rename_outputs(tmp_path)
-    assert sorted(p.name for p in d.iterdir()) == ["Actin_baseline_by_treatment.pdf", "Actin_baseline_by_treatment_2.pdf"]
+    assert sorted(p.name for p in d.iterdir()) == ["Actin_baseline_by_condition.pdf", "Actin_baseline_by_condition_2.pdf"]
     assert len(done) == 2 and (tmp_path / "0_Tables" / "Figure_Data" / "Mechanics.csv").exists()
 
 
@@ -134,7 +134,7 @@ def test_every_output_has_a_category(old):
     ("Thesis_EP_Actin_Around_Pulse_5ms.pdf", "actin"),
     ("Thesis_ASP_Actin_Baselines.pdf", "actin"),
     ("Thesis_MI_Parameter_Boxplots.pdf", "combined"),
-    ("Thesis_Fate_PrePulse_Visco_Boxplots.pdf", "combined"),
+    ("Thesis_Fate_PrePulse_Visco_Boxplots.pdf", "mechanics"),
     ("Thesis_ASP_Actin_vs_E.pdf", "combined"),
     ("Thesis_Uptake_vs_ProtLength_WT_U100.pdf", "combined"),
     ("spatial_heatmap_EP-pre_50V_1ms_(ruptured)_Body.png", "combined"),
@@ -152,7 +152,7 @@ def test_sort_into_categories_splits_tables_and_figures(tmp_path):
             f"1_Mechanics/{S}/Aspiration_WT/Viscoelastic_fit_per_cell_WT.pdf",
         out['asp_all'] / "Thesis_ASP_Visco_Parameter_Boxplots.pdf":
             f"1_Mechanics/{C}/Viscoelastic_parameters_by_treatment.pdf",
-        out['asp_all'] / "Thesis_ASP_Actin_Baselines.pdf": f"3_Actin/{C}/Actin_baseline_by_treatment.pdf",
+        out['asp_all'] / "Thesis_ASP_Actin_Baselines.pdf": f"3_Actin/{C}/Actin_over_time_aspiration_only.pdf",
         out['pre_by_pulse']['ASP'] / "Thesis_MI_Boxplot_ASP.pdf":
             f"1_Mechanics/{S}/Aspiration_pooled/Max_protrusion_length_per_trap_aspiration.pdf",
         out['at_by_pulse']['5ms'] / "Thesis_Fate_Pie_WT_5ms.pdf": f"2_Electroporation/{S}/100V_5ms/Fate_pie_WT_5ms.pdf",

@@ -55,7 +55,8 @@ CATEGORIES = {
     'mechanics':       ("1_Mechanics",       "Mechanics of the cells: viscoelastic fits of the protrusion "
                                              "length (aspiration-only cells, and pulsed cells before the "
                                              "pulse), maximum protrusion length, cell size and solidity, "
-                                             "protrusion length over time before the pulse."),
+                                             "protrusion length over time before the pulse, intact vs "
+                                             "ruptured before the pulse."),
     'electroporation': ("2_Electroporation", "What the pulse did: cell fate (intact / ruptured) per "
                                              "condition and trap, dye uptake over time, uptake fits and "
                                              "kinetics, and where the dye enters first (onset and half-rise "
@@ -63,8 +64,7 @@ CATEGORIES = {
     'actin':           ("3_Actin",           "Actin: baseline per treatment, actin over time, around the "
                                              "pulse, and before vs after it."),
     'combined':        ("4_Combined",        "Model-free fits of the protrusion length (linear, power law) "
-                                             "and everything relating two of the categories: mechanics by "
-                                             "fate, uptake vs mechanics, actin vs mechanics, protrusion "
+                                             "and everything relating two of the categories: uptake vs mechanics, actin vs mechanics, protrusion "
                                              "length around the pulse and over the whole recording, trap "
                                              "position and parameter correlations."),
 }
@@ -73,8 +73,6 @@ CATEGORIES = {
 # keyword fallback in category_of(). Cross-category figures go to 'combined'.
 CATEGORY_RULES = [
     # combined first where a name would otherwise match a single category
-    ("Viscoelastic_parameters_before_pulse_by_fate", 'combined'),
-    ("Protrusion_length_before_pulse_by_fate",       'combined'),
     ("Protrusion_length_whole_recording",            'combined'),
     ("Protrusion_length_around_pulse",               'combined'),
     ("Actin_vs_viscoelastic",                        'combined'),
@@ -154,8 +152,9 @@ FIGURE_DATA_NOTE = ("every value behind the figures (traces per channel, mechani
 # cohort part of the old name, cleaned by _cohort().
 RENAMES = [
     # 1_Aspiration_Mechanics
-    (r"^Thesis_ASP_Actin_(?:F0_Boxplots?|Baselines)$",   "Actin_baseline_by_treatment"),
-    (r"^Thesis_ASP_Actin_Trace_by_Condition$",           "Actin_over_time_by_treatment"),
+    (r"^Thesis_ASP_Actin_F0_Boxplots?$",                 "Actin_baseline_by_condition"),
+    (r"^Thesis_ASP_Actin_Baselines$",                    "Actin_over_time_aspiration_only"),
+    (r"^Thesis_ASP_Actin_Trace_by_Condition$",           "Actin_over_time_by_condition"),
     (r"^Thesis_ASP_Actin_vs_E$",                         "Actin_vs_viscoelastic_parameters"),
     (r"^Thesis_ASP_BodyVolume_vs_E$",                    "Body_volume_vs_stiffness_E"),
     (r"^Thesis_ASP_ProtLength_vs_Mechanics$",            "Max_protrusion_length_vs_viscoelastic_parameters"),
@@ -255,8 +254,8 @@ CORE_FIGURES = {
     "Q4 actin upon the pulse, aspiration-only control": (
         "Actin_around_pulse_by_fate",
         "Actin_before_vs_after_pulse_by_fate",
-        "Actin_over_time_by_treatment",
-        "Actin_baseline_by_treatment",
+        "Actin_over_time_by_condition",
+        "Actin_baseline_by_condition",
     ),
     "Q5 relations: trap number, protrusion length, viscoelastic parameters, cell area": (
         "Parameter_correlation_matrix",
@@ -336,8 +335,9 @@ PLOT_NOTES = [
     ("Body_volume_vs_stiffness_E",        "cell body volume against stiffness E (control)"),
     ("Max_protrusion_length_vs_viscoelastic", "maximum protrusion length against fitted parameters"),
     ("Actin_vs_viscoelastic",             "actin baseline F0 (ADU) against the viscoelastic parameters, aspiration-only cells"),
-    ("Actin_baseline_by_treatment",       "actin baseline (F0) per treatment"),
-    ("Actin_over_time_by_treatment",      "actin intensity over time per treatment"),
+    ("Actin_baseline_by_condition",       "actin baseline (F0, before aspiration) per treatment and condition"),
+    ("Actin_over_time_by_condition",      "actin over time from aspiration onset; pulsed cells up to their pulse"),
+    ("Actin_over_time_aspiration_only",   "actin over time of the aspiration-only cells (extra)"),
     ("Actin_around_pulse",                "actin intensity aligned to the pulse"),
     ("Actin_before_vs_after_pulse",       "actin before vs after the pulse, paired per cell"),
     ("Viscoelastic_model_chosen_counts",  "how often each viscoelastic model fitted best"),

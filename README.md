@@ -831,8 +831,16 @@ quality, per-condition boxplots, ...); the log says how many figures were left o
 | 1. Mechanics before the pulse. Aspiration-only and pulsed cells overlap, because no pulse has been applied yet; intact vs ruptured | `Protrusion_length_before_pulse_by_fate`, `Viscoelastic_parameters_before_pulse_by_fate`, `Viscoelastic_parameters_by_treatment`, `Viscoelastic_fit_per_cell` |
 | 2. Dye uptake per region, mono- or bi-exponential, aspiration-only control | `Uptake_over_time_by_condition`, `Uptake_over_time_body_and_protrusion`, `Uptake_over_time_by_region`, `Uptake_fit_parameters_by_region`, `Uptake_fit_per_cell`, `Dye_region_onset_t50` |
 | 3. Mechanics after the pulse: does the pulse change the creep rate? | `Creep_rate_before_vs_after_pulse`, `Protrusion_length_around_pulse`, `Protrusion_length_whole_recording_by_pulse_and_fate`, `Power_law_parameters_whole_recording`, `Model-free_fit_per_cell_whole_recording` |
-| 4. Actin upon the pulse, aspiration-only control | `Actin_around_pulse_by_fate`, `Actin_before_vs_after_pulse_by_fate`, `Actin_over_time_by_treatment`, `Actin_baseline_by_treatment` |
+| 4. Actin upon the pulse, aspiration-only control | `Actin_around_pulse_by_fate`, `Actin_before_vs_after_pulse_by_fate`, `Actin_over_time_by_condition`, `Actin_baseline_by_condition` |
 | 5. Relations between trap number, protrusion length, viscoelastic parameters and cell size | `Parameter_correlation_matrix`, `Uptake_vs_mechanics_correlation_matrix` |
+
+Every figure keeps the pulse conditions apart: voltage and pulse length (and pressure when the
+pulsed experiments use more than one), so 50, 100 and 150 V at 1 ms are three groups, never one
+"1 ms" group. Before-the-pulse figures (protrusion length, viscoelastic parameters) are in
+`1_Mechanics/`. `Viscoelastic_parameters_by_treatment` is the exception: it is the fit of the
+whole aspiration of the aspiration-only cells (0 V), compared between treatments; the pulsed cells
+have no such fit, so their parameters before the pulse are in
+`Viscoelastic_parameters_before_pulse_by_fate`, per condition.
 
 How the new numbers are made:
 
