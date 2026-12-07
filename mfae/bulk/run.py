@@ -41,6 +41,7 @@ from mfae.bulk.plots.dye_regions import run_dye_region_analysis
 from mfae.bulk.plots.cell_shape import plot_cell_size_and_solidity
 from mfae.bulk.plots.visco_panels import plot_prepulse_visco_fit_panels
 from mfae.bulk.plots import attrition_flow
+from mfae.bulk.plots import paper
 from mfae.bulk import utils
 from mfae.bulk import parts as bparts
 from mfae.bulk import layout as bl
@@ -126,6 +127,11 @@ def _parse_args(argv=None):
              + "; ".join(f"{k} = {v}" for k, v in bparts.PARTS.items())
              + ". Results go to <YYMMDD>_<parts>/ so a full run of the day is kept.",
     )
+    parser.add_argument(
+        "--extras", action="store_true",
+        help="Also make the figures outside the central questions (per-trap boxplots, fate pies, "
+             "model-free winner figures, scatter grids, ...). Off by default; tables are always written.",
+    )
     return parser.parse_args(argv)
 
 
@@ -196,13 +202,13 @@ def main(argv=None) -> int:
         logger.info(f"\n{'#' * 60}\nSETUP: {setup_dir.name}  ({setup_dir})"
                     + (f"\n  + controls from {controls.name}/" if extra else "") + f"\n{'#' * 60}")
         run_setup(setup_dir, extra, results_root=output_root_dir / RESULTS_FOLDER,
-                  parts=chosen)
+                  parts=chosen, extras=args.extras)
     return 0
 
 
 def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
               results_root: Optional[Path] = None,
-              parts: Optional[List[str]] = None) -> Path:
+              parts: Optional[List[str]] = None, extras: bool = False) -> Path:
     """
     Bulk analysis of one setup: the experiments directly in `output_root_dir`,
     plus the aspiration-only experiments in `control_dirs` (shared controls).
@@ -222,6 +228,8 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
     # present are known (see mfae/bulk/layout.py and the README.txt
     # written at the end).
     chosen = bparts.select(parts)
+    bparts.set_skip_extras(not extras)
+    del paper.SKIPPED_EXTRAS[:]
     suffix = "" if bparts.all_selected() else "_".join(chosen)
     results_dir = new_run_dir(results_root / setup, suffix=suffix)
     # Working caches (pickled trap data); removed when the run ends.
@@ -230,6 +238,10 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
         _run(output_root_dir, results_dir, cache_root, control_dirs or [])
     finally:
         shutil.rmtree(cache_root, ignore_errors=True)
+        bparts.set_skip_extras(False)
+        if paper.SKIPPED_EXTRAS:
+            logger.info(f"{len(paper.SKIPPED_EXTRAS)} figure(s) outside the central questions were "
+                        "not made (add --extras to make them; the tables are complete).")
         if results_dir.is_dir():
             try:
                 renamed = bl.rename_outputs(results_dir)

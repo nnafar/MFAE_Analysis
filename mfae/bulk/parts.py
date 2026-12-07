@@ -36,6 +36,17 @@ _ALIASES: Dict[str, str] = {
 
 _selected: Set[str] = set(PARTS)
 
+# Figures outside the central questions (layout.CORE_FIGURES) are left out of a
+# bulk run unless --extras is given; the tables are always written. Only a
+# bulk run turns this on (run_setup), so other figures (single experiments,
+# tests, interactive use) are never affected.
+SKIP_EXTRAS = False
+
+
+def set_skip_extras(on: bool) -> None:
+    global SKIP_EXTRAS
+    SKIP_EXTRAS = bool(on)
+
 
 def parse(names: Optional[Iterable[str]]) -> List[str]:
     """

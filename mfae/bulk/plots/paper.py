@@ -347,7 +347,26 @@ if not hasattr(mfig.Figure, '_mfae_original_savefig'):
     mfig.Figure._mfae_original_savefig = _orig
 
 
+SKIPPED_EXTRAS: list = []        # figures not written in this run (not core, no --extras)
+
+
+def _is_skipped_extra(target) -> bool:
+    """A figure outside the central questions, in a run without --extras."""
+    if not isinstance(target, (str, bytes)) and not hasattr(target, '__fspath__'):
+        return False                              # a buffer (e.g. the inline display)
+    from pathlib import Path
+    from mfae.bulk import layout as bl, parts as bparts
+    name = Path(str(target)).name
+    if not bparts.SKIP_EXTRAS or Path(name).suffix.lower() not in bl.FIGURE_SUFFIXES:
+        return False
+    return not bl.is_core(name)
+
+
 def _savefig(self, *args, **kwargs):
+    target = args[0] if args else kwargs.get('fname')
+    if target is not None and _is_skipped_extra(target):
+        SKIPPED_EXTRAS.append(str(target))
+        return None
     apply(self)
     if ENABLED:
         # larger text must not be cut off at the edge of the canvas

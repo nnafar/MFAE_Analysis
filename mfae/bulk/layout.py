@@ -219,6 +219,57 @@ RENAMES = [
 _COMPILED = [(re.compile(p, re.IGNORECASE), r) for p, r in RENAMES]
 
 
+# --------------------------------------------------------------------------
+# Core figures: the ones that answer the central questions of the bulk
+# analysis. Every other figure is made only with --extras (parts.EXTRAS);
+# tables (.csv, .tex) are always written. Prefixes of the plain file names.
+# --------------------------------------------------------------------------
+CORE_FIGURES = {
+    "Q0 overview": (
+        "Cell_attrition_flow",
+    ),
+    "Q1 mechanics before the pulse (aspiration-only and pulsed overlaid; intact vs ruptured)": (
+        "Protrusion_length_before_pulse_by_fate",
+        "Viscoelastic_parameters_before_pulse_by_fate",
+        "Viscoelastic_parameters_by_treatment",
+        "Viscoelastic_fit_per_cell",
+    ),
+    "Q2 dye uptake per region, mono/bi-exponential fits, aspiration-only control": (
+        "Uptake_over_time_by_condition",
+        "Uptake_over_time_body_and_protrusion",
+        "Uptake_over_time_tip_and_pole",
+        "Uptake_fit_parameters",
+        "Uptake_fit_per_cell",
+        "Dye_region_onset",
+    ),
+    "Q3 mechanics after the pulse: creep rate before vs after, power law over the whole recording": (
+        "Creep_rate_before_vs_after_pulse",
+        "Protrusion_length_around_pulse",
+        "Protrusion_length_whole_recording_by_pulse_and_fate",
+        "Power_law_parameters_whole_recording",
+        "Model-free_fit_per_cell_whole_recording",
+    ),
+    "Q4 actin upon the pulse, aspiration-only control": (
+        "Actin_around_pulse_by_fate",
+        "Actin_before_vs_after_pulse_by_fate",
+        "Actin_over_time_by_treatment",
+        "Actin_baseline_by_treatment",
+    ),
+    "Q5 relations: trap number, protrusion length, viscoelastic parameters, cell area": (
+        "Parameter_correlation_matrix",
+        "Uptake_vs_mechanics_correlation_matrix",
+    ),
+}
+_CORE_PREFIXES = tuple(p.lower() for group in CORE_FIGURES.values() for p in group)
+FIGURE_SUFFIXES = {".pdf", ".png", ".svg", ".jpg", ".jpeg", ".tif", ".tiff", ".eps"}
+
+
+def is_core(filename: str) -> bool:
+    """True when a figure file (old or plain name) answers one of the central questions."""
+    stem = Path(plain_name(Path(str(filename)).name)).stem.lower()
+    return stem.startswith(_CORE_PREFIXES)
+
+
 def _cohort(text: str) -> str:
     """Cohort part of an old name, in plain words: 'EP-pre_100V_1ms_(intact)' -> '100V_1ms_intact'."""
     t = str(text)
