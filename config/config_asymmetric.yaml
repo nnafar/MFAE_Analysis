@@ -12,7 +12,8 @@
 # Each listed folder gets its own results folder: Output/Asymmetric_Efield/,
 # Output/Aspiration/. A listed folder holding Symmetric_Efield/, Asymmetric_Efield/
 # and Aspiration/ fills each of those results folders. Already analysed
-# experiments are skipped when you run it again (--redo analyses them again). Pulsed or aspiration-only (ep / asp) and
+# experiments are skipped when you run it again (--redo analyses them again).
+# Pulsed or aspiration-only (ep / asp) and
 # the pulse frame are read from each experiment's name (0V = aspiration only).
 #
 # Only some experiments / traps:
