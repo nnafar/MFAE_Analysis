@@ -511,6 +511,22 @@ starting at the first trap without a tag. Above the movie it shows the trap, the
 its frames, the current tag with its meaning, and the pipeline's hint. Every change is saved
 immediately, so you can stop at any time and continue later.
 
+**Which experiments.** `--only TEXT` takes every experiment whose name contains TEXT, so it can be a
+whole name, as above, or part of one: `--only LifeAct` reviews every LifeAct experiment, `--only Chip1`
+every Chip1 experiment. Without `--only`, every analysed experiment in `Output/` is reviewed, in all
+setups (Asymmetric, Symmetric, Aspiration), sorted by name, starting at the first trap without a tag:
+
+| To review | Run |
+|---|---|
+| Everything | Terminal: `python run_experiment.py --review`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_experiment.py --args "--review" --wdir` |
+| Every experiment whose name contains a text | Terminal: `python run_experiment.py --review --only LifeAct`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_experiment.py --args "--review --only LifeAct" --wdir` |
+| One setup only | Terminal: `python run_experiment.py --review --output-dir C:/GitHub/MFAE_Analysis/Output/Asymmetric_Efield`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_experiment.py --args "--review --output-dir C:/GitHub/MFAE_Analysis/Output/Asymmetric_Efield" --wdir` |
+
+`--only` matches the experiment name, not the setup folder, so to review one setup point
+`--output-dir` at its folder (change the path if your `Output` folder is elsewhere). Tagged traps
+are skipped, so a long review can be done in several sittings: quit with Q or Esc and run the same
+line again later.
+
 Beside the movie is the trap's **dye-uptake kymograph** (`2_Dye_Uptake/Data/Kymographs`; dye
 intensity along the cell over time, channel on the left as in the movie; colour categories as in the
 figures, each step doubling the intensity, so faint uptake shows too). A white line follows the
@@ -902,6 +918,7 @@ symmetric microscope.
 | One experiment, by its folder (or `.czi` file) | Terminal: `python run_experiment.py config/config_asymmetric.yaml --data-folder M:/tnw/bn/gk/NN/2_Data-Analysis/MFAE/Asymmetric_Efield/5ms_100V/260114_MDAMB231_WT_Chip1_Experiment4-1100Pa-100V-5ms-frame10`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_experiment.py --args "config/config_asymmetric.yaml --data-folder M:/tnw/bn/gk/NN/2_Data-Analysis/MFAE/Asymmetric_Efield/5ms_100V/260114_MDAMB231_WT_Chip1_Experiment4-1100Pa-100V-5ms-frame10" --wdir` |
 | Analyse with the kymograph tip tracker (this run only) | Terminal: `python run_experiment.py config/config_symmetric.yaml --batch --redo --tip-tracking kymograph`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_experiment.py --args "config/config_symmetric.yaml --batch --redo --tip-tracking kymograph" --wdir` |
 | Review the movies and tag the cells (no config or raw data needed) | Terminal: `python run_experiment.py --review --only Experiment4`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_experiment.py --args "--review --only Experiment4" --wdir` |
+| Review and tag every analysed experiment | Terminal: `python run_experiment.py --review`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_experiment.py --args "--review" --wdir` |
 
 **Redo:** see [Redoing an analysis](#5-redoing-an-analysis). **Pool:** see
 [Pooling experiments](#6-pooling-experiments-bulk-analysis).
@@ -933,7 +950,7 @@ symmetric microscope.
 | `--output-dir PATH` | Write results somewhere other than `Output/` |
 | `--show-config` | Print every setting the run would use, and which file set it |
 | `--init-config FILE` | Create a new config from a template in `config/pipeline/` (or `--from OTHER.yaml`) |
-| `--review` | Watch the tracking movies and tag each trap's cell; with `--only TEXT`, `--traps N[,N...]` (see [Tagging the cells](#tagging-the-cells-review)) |
+| `--review` | Watch the tracking movies and tag each trap's cell (all analysed experiments; narrow with `--only TEXT` or `--output-dir`); `--traps N[,N...]` for single traps (see [Tagging the cells](#tagging-the-cells-review)) |
 | `--export-traps N[,N...]\|all` | Developer export for this run: these traps' images to `Run_Info/Trap_images/` (see [For developers](#10-for-developers)) |
 | `--debug` | Show detailed log messages |
 
