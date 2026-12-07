@@ -251,6 +251,14 @@ TREATMENT_ALIASES: Dict[str, Tuple[str, ...]] = {
 }
 _ALIAS_OF = {key: name for name, keys in TREATMENT_ALIASES.items() for key in keys}
 
+# Cell-type names that mean the same thing (typos and spellings), by name key.
+CELL_TYPE_ALIASES: Dict[str, Tuple[str, ...]] = {
+    'MDAMB231': ('mdamb231', 'mdamv231', 'mda-mb-231', 'mda_mb_231'),
+}
+_CELL_ALIAS_OF = {key: name for name, keys in CELL_TYPE_ALIASES.items() for key in keys}
+_ALIASES_BY_FIELD = {'treatment': (TREATMENT_ALIASES, _ALIAS_OF),
+                     'cell_type': (CELL_TYPE_ALIASES, _CELL_ALIAS_OF)}
+
 
 def name_key(value: str) -> str:
     """
@@ -279,7 +287,8 @@ def unify_names(metas: List[ExperimentMetadata]) -> None:
       experiments (ties: _spelling_rank, e.g. Chip1 over Chip01 and CHIP 1).
     * Treatment names with the same meaning are one treatment
       (TREATMENT_ALIASES): WT = Wildtype = Wild Type, CytD = CytochalasinD,
-      shown as 'WT' and 'CytD'.
+      shown as 'WT' and 'CytD'. Likewise for cell types (CELL_TYPE_ALIASES):
+      MDAMV231 (a typo) = MDA-MB-231 = MDAMB231, shown as 'MDAMB231'.
     * When more than one cell type is loaded, the cell type is put in front of
       the treatment ("HeLa WT", "MDAMB231 WT"), so every figure and table that
       groups by treatment keeps the cell types apart. `treatment_name` keeps
@@ -287,15 +296,17 @@ def unify_names(metas: List[ExperimentMetadata]) -> None:
     The log lists every merge.
     """
     for attr in NAME_FIELDS:
-        def key(v, attr=attr):
+        groups, alias_of = _ALIASES_BY_FIELD.get(attr, ({}, {}))
+
+        def key(v, alias_of=alias_of):
             k = name_key(v)
-            return _ALIAS_OF.get(k, k) if attr == 'treatment' else k
+            return alias_of.get(k, k)
         spellings: Dict[str, Dict[str, int]] = {}
         for m in metas:
             v = getattr(m, attr)
             spellings.setdefault(key(v), {}).setdefault(v, 0)
             spellings[key(v)][v] += 1
-        chosen = {k: (k if attr == 'treatment' and k in TREATMENT_ALIASES
+        chosen = {k: (k if k in groups
                       else sorted(c.items(), key=_spelling_rank)[0][0])
                   for k, c in spellings.items()}
         for k, c in spellings.items():

@@ -43,6 +43,7 @@ from mfae.bulk.plots.visco_panels import plot_prepulse_visco_fit_panels
 from mfae.bulk.plots import attrition_flow
 from mfae.bulk.plots import paper
 from mfae.bulk.plots import questions
+from mfae.bulk import setup_compare
 from mfae.bulk import utils
 from mfae.bulk import parts as bparts
 from mfae.bulk import layout as bl
@@ -133,6 +134,11 @@ def _parse_args(argv=None):
         help="Also make the figures outside the central questions (per-trap boxplots, fate pies, "
              "model-free winner figures, scatter grids, ...). Off by default; tables are always written.",
     )
+    parser.add_argument(
+        "--compare-only", action="store_true",
+        help="Only compare the setups (e.g. symmetric vs asymmetric) on the conditions they share, "
+             "from the latest full bulk run of each setup; nothing is analysed again.",
+    )
     return parser.parse_args(argv)
 
 
@@ -198,12 +204,33 @@ def main(argv=None) -> int:
             logger.warning(msg)            # a folder was named explicitly but is not there
         else:
             logger.info(msg)
+    results_root = output_root_dir / RESULTS_FOLDER
+    pulsed_setups = [d for d in setups if d != controls]
+    if args.compare_only:
+        # Compare the latest full run of each setup, without analysing again.
+        runs = {}
+        for d in pulsed_setups:
+            name = ALL_EXPERIMENTS if d == output_root_dir else d.name
+            folder = results_root / name
+            runs[name] = setup_compare.latest_full_run(folder) if folder.is_dir() else None
+        if setup_compare.run(runs, results_root) is None and len([r for r in runs.values() if r]) < 2:
+            logger.info("Setup comparison needs a bulk run of at least two setups first.")
+        return 0
+    runs = {}
     for setup_dir in setups:
         extra = [controls] if controls is not None and setup_dir != controls else []
         logger.info(f"\n{'#' * 60}\nSETUP: {setup_dir.name}  ({setup_dir})"
                     + (f"\n  + controls from {controls.name}/" if extra else "") + f"\n{'#' * 60}")
-        run_setup(setup_dir, extra, results_root=output_root_dir / RESULTS_FOLDER,
-                  parts=chosen, extras=args.extras)
+        run_dir = run_setup(setup_dir, extra, results_root=results_root,
+                            parts=chosen, extras=args.extras)
+        if run_dir is not None and setup_dir in pulsed_setups:
+            runs[Path(run_dir).parent.name] = Path(run_dir)
+    # Setups compared on the conditions they share (does nothing with one setup,
+    # and only lists the conditions while no condition is shared).
+    try:
+        setup_compare.run(runs, results_root)
+    except Exception as e:
+        logger.error(f"Setup comparison failed: {e}")
     return 0
 
 

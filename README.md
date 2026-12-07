@@ -700,6 +700,7 @@ Spyder (IPython console):
 | Results stored somewhere other than `Output/` | Terminal: `python run_bulk_analysis.py --output-root D:/MFAE_Output`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--output-root D:/MFAE_Output" --wdir` |
 | Only some parts, e.g. uptake and actin ([details](#rerunning-some-parts)) | Terminal: `python run_bulk_analysis.py --parts uptake actin`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--parts uptake actin" --wdir` |
 | Every figure, not only those for the central questions ([details](#the-central-questions)) | Terminal: `python run_bulk_analysis.py --extras`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--extras" --wdir` |
+| Compare the setups again from their latest runs, without analysing again ([details](#comparing-setups)) | Terminal: `python run_bulk_analysis.py --compare-only`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--compare-only" --wdir` |
 
 It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
 voltage, duration from the experiment names; upper / lower case ignored, any treatment: see
@@ -857,6 +858,27 @@ How the new numbers are made:
   check), cell body area and solidity and actin F0, pooled over aspiration-only and pulsed cells
   (all are measured before the pulse). A filled dot is p < 0.05 after Benjamini-Hochberg
   correction over the whole matrix. The numbers are in `Parameter_correlation_matrix.csv`.
+
+### Comparing setups
+
+The setups (e.g. `Symmetric_Efield/` and `Asymmetric_Efield/`) are analysed separately and never
+pooled. After they are all analysed, the bulk run compares them, but **only on matched
+conditions**: pulsed cells with the same cell type, treatment, pressure, voltage and pulse
+length in at least two setups. A difference between setups is then never a difference between
+conditions. The aspiration-only controls are shared by all setups, so they are not compared.
+
+Results go to `Output/Bulk_Analysis_results/Setup_comparison/<YYMMDD>/`:
+
+| File | What it shows |
+|---|---|
+| `Setup_conditions.csv` | every pulsed condition, cells per setup, and whether it is matched |
+| `Setup_comparison_stats.csv` | per matched condition: n and median per setup, and p (Fisher's exact test for the ruptured fraction, Mann-Whitney otherwise; chi² / Kruskal-Wallis for more than two setups) |
+| `Setup_comparison.pdf` | setups side by side per matched condition: ruptured fraction, E before the pulse (should not differ, a check), change in creep rate, uptake plateau of tip, protrusion, body pole and body (intact cells) |
+
+While no condition is matched yet, only `Setup_conditions.csv` is written and the log lists the
+conditions of each setup. Once you have analysed the matching experiments, either run the bulk
+analysis as usual or, to compare the latest runs without fitting everything again, run
+`python run_bulk_analysis.py --compare-only`.
 
 ### Figure style
 
@@ -1083,7 +1105,8 @@ work, not only `WT` and `CytD`:
   is `TREATMENT_ALIASES` in `mfae/bulk/loader.py`, add your own there). Otherwise the spelling used
   by most experiments is shown, and the log lists every merge. Different numbers stay different
   (`Chip1` and `Chip10`), and so do different words (`Blebb` and `Blebbistatin`, unless you add
-  them to the list).
+  them to the list). Cell types work the same way: `MDAMV231` (a typo) = `MDA-MB-231` =
+  `MDAMB231`, shown as `MDAMB231` (`CELL_TYPE_ALIASES`, same file).
 - **Any treatment.** WT stays blue (circles) and CytD red (squares); every other treatment gets
   its own colour family and marker (see [Colours and markers](#colours-and-markers)). Figures list WT first, then CytD, then the others
   alphabetically. Statistics compare each treatment with WT (with no WT: the first treatment in
@@ -1179,6 +1202,7 @@ symmetric microscope.
 | `--export-traps N[,N...]\|all` | Developer export for this run: these traps' images to `Run_Info/Trap_images/` (see [For developers](#10-for-developers)) |
 | `--debug` | Show detailed log messages |
 | `--extras` | Bulk analysis: also draw the figures outside the [central questions](#the-central-questions) |
+| `--compare-only` | Bulk analysis: only [compare the setups](#comparing-setups) from their latest runs |
 
 ### 9.3 Configs and settings
 
