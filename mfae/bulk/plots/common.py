@@ -344,7 +344,8 @@ def format_condition_label(condition_type: str,
                            fate_status: Optional[str] = None,
                            with_fate: bool = False,
                            include_voltage: bool = True,
-                           pre_post: bool = False) -> str:
+                           pre_post: bool = False,
+                           pressure_pa: Optional[float] = None) -> str:
     """
     Chapter 3 label convention:
 
@@ -374,9 +375,11 @@ def format_condition_label(condition_type: str,
             dur_disp = f"{m.group(1)} {'µs' if m.group(2) == 'us' else m.group(2)}"
         
         if include_voltage and voltage_v is not None:
-            base = f"{int(voltage_v)} V, {dur_disp}"
+            base = f"{float(voltage_v):g} V, {dur_disp}"
         else:
             base = f"{dur_disp}"
+        # the aspiration pressure, when this run's pulses use several
+        base += utils.pressure_text(pressure_pa)
 
     if with_fate and fate_disp:
         return f"{base} ({fate_disp})"
@@ -1939,7 +1942,7 @@ def _prepulse_visco_category_label(row: pd.Series) -> str:
     ct = row.get('Condition_Type')
     if ct == 'ASP':
         return f"ASP {row.get('Treatment', '?')}"
-    base = f"EP-pre {row.get('Voltage_V')}V {row.get('Duration_label')}"
+    base = f"EP-pre {row.get('Voltage_V')}V {row.get('Duration_label')}{utils.pressure_text(row.get('Pressure_Pa')).replace(', ', ' ').replace(' Pa', 'Pa')}"
     if row.get('Fate_Status') == "ruptured_post":
         return f"{base} (ruptured)"
     return f"{base} (intact)"
@@ -1978,7 +1981,8 @@ def _prepulse_new_category_label(row: pd.Series, baseline: Optional[str] = utils
         duration_label=row.get('Duration_label'),
         fate_status=row.get('Fate_Status'),
         with_fate=True,
-        include_voltage=True
+        include_voltage=True,
+        pressure_pa=row.get('Pressure_Pa'),
     )
 
 
@@ -2004,8 +2008,10 @@ def _prepulse_category_order(df: pd.DataFrame) -> List[str]:
         volt = pd.to_numeric(ep.get('Voltage_V', pd.Series(np.nan, index=ep.index)), errors='coerce')
         fate_rank = ep.get('Fate_Status', pd.Series('', index=ep.index)).map(
             {'intact': 0, 'ruptured_post': 1}).fillna(2)
+        press = pd.to_numeric(ep.get('Pressure_Pa', pd.Series(np.nan, index=ep.index)), errors='coerce')
         keyed = pd.DataFrame({'c': ep['Category'], 'd': dur.fillna(np.inf), 'v': volt.fillna(np.inf),
-                              'f': fate_rank}).drop_duplicates('c').sort_values(['d', 'v', 'f'])
+                              'p': press.fillna(0), 'f': fate_rank}
+                             ).drop_duplicates('c').sort_values(['d', 'v', 'p', 'f'])
         ordered += [c for c in keyed['c'] if c not in ordered]
 
     for c in present:                       # safety net

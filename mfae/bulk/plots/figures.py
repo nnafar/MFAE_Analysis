@@ -551,10 +551,76 @@ _MI_MODEL_UTILS_COLOR = {
     'Power-Law': utils.MFA_COLORS['medium_blue'],
 }
 
+_BUCKET_RX = re.compile(r"(\d+(?:\.\d+)?)V (\d+(?:\.\d+)?(?:us|µs|ms|s))(?: (\d+(?:\.\d+)?)Pa)?",
+                        re.IGNORECASE)
+
+
+def _pulse_tag(voltage, duration_label, pressure=None) -> str:
+    """'50V 1ms' in bucket labels, '50V 1ms 1100Pa' when the pulses use several pressures."""
+    try:
+        v = f"{float(voltage):g}"
+    except (TypeError, ValueError):
+        v = str(voltage)
+    tag = f"{v}V {duration_label}"
+    if utils.SPLIT_BY_PRESSURE:
+        try:
+            tag += f" {float(pressure):g}Pa"
+        except (TypeError, ValueError):
+            pass
+    return tag
+
+
+def _bucket_parts(bucket_label: str):
+    """(voltage, duration_label, pressure or None) of a bucket label, or None."""
+    m = _BUCKET_RX.search(str(bucket_label))
+    if not m:
+        return None
+    return float(m.group(1)), m.group(2), (float(m.group(3)) if m.group(3) else None)
+
+
+def _bucket_sort_key(bucket_label: str):
+    """No pulse first, then the pulses shortest first, lowest voltage, lowest pressure, intact first."""
+    if bucket_label == 'ASP':
+        return (0, 0.0, 0.0, 0.0, 0)
+    parts = _bucket_parts(bucket_label)
+    rupt = 1 if '(ruptured)' in str(bucket_label).lower() else 0
+    post = 1 if str(bucket_label).startswith('EP-post') else 0
+    if parts is None:
+        return (2 + post, float('inf'), 0.0, 0.0, rupt)
+    v, d, pr = parts
+    return (1 + post, utils.duration_sort_key(d), v, pr or 0.0, rupt)
+
+
+def _bucket_display(bucket_label: str) -> str:
+    """'EP-pre 50V 1ms (intact)' -> '50 V, 1 ms (Intact)'; 'ASP' -> 'No pulse'."""
+    if bucket_label == 'ASP':
+        return bp.format_condition_label(condition_type='ASP')
+    parts = _bucket_parts(bucket_label)
+    if parts is None:
+        return str(bucket_label)
+    v, d, pr = parts
+    low = str(bucket_label).lower()
+    fate = 'ruptured_post' if '(ruptured)' in low else ('intact' if '(intact)' in low else None)
+    text = bp.format_condition_label(condition_type='EP', voltage_v=v, duration_label=d,
+                                     pressure_pa=pr, fate_status=fate, with_fate=fate is not None)
+    return f"{text}, after the pulse" if str(bucket_label).startswith('EP-post') else text
+
+
+def _condition_key_label(key: str, fate: Optional[str] = None) -> str:
+    """utils.condition_key ('50V_1ms', '50V_1ms_1100Pa') -> '50 V, 1 ms' (+ ' (Intact)')."""
+    m = utils._CONDITION_RX.match(str(key))
+    if not m:
+        return str(key)
+    return bp.format_condition_label(condition_type='EP', voltage_v=float(m.group(1)),
+                                     duration_label=m.group(2),
+                                     pressure_pa=float(m.group(3)) if m.group(3) else None,
+                                     fate_status=fate, with_fate=fate is not None)
+
+
 def _condition_bucket(meta: bfh.ExperimentMetadata) -> str:
     if meta.condition_type == "ASP":
         return "ASP"
-    return f"EP-pre {meta.voltage}V {meta.duration_label}"
+    return f"EP-pre {_pulse_tag(meta.voltage, meta.duration_label, meta.pressure)}"
 
 def _condition_bucket_fate(meta: bfh.ExperimentMetadata, fate_status: str) -> str:
     """
@@ -565,7 +631,7 @@ def _condition_bucket_fate(meta: bfh.ExperimentMetadata, fate_status: str) -> st
     """
     if meta.condition_type == "ASP":
         return "ASP"
-    base = f"EP-pre {meta.voltage}V {meta.duration_label}"
+    base = f"EP-pre {_pulse_tag(meta.voltage, meta.duration_label, meta.pressure)}"
     if fate_status == "ruptured_post":
         return f"{base} (ruptured)"
     return f"{base} (intact)"
@@ -573,7 +639,7 @@ def _condition_bucket_fate(meta: bfh.ExperimentMetadata, fate_status: str) -> st
 def _row_bucket(row: pd.Series) -> str:
     if row.get('Condition_Type') == 'ASP':
         return "ASP"
-    return f"EP-pre {row.get('Voltage_V')}V {row.get('Duration_label')}"
+    return f"EP-pre {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
 
 def _row_bucket_fate(row: pd.Series) -> str:
     """
@@ -584,7 +650,7 @@ def _row_bucket_fate(row: pd.Series) -> str:
     """
     if row.get('Condition_Type') == 'ASP':
         return "ASP"
-    base = f"EP-pre {row.get('Voltage_V')}V {row.get('Duration_label')}"
+    base = f"EP-pre {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
     if row.get('Fate_Status') == "ruptured_post":
         return f"{base} (ruptured)"
     return f"{base} (intact)"
@@ -619,6 +685,12 @@ def _parse_bucket_to_style(bucket_label: str) -> Tuple[str, str]:
     label = str(bucket_label).lower()
     # Fate
     fate = 'ruptured_post' if '(ruptured)' in label else 'intact'
+    # Voltage + duration (+ pressure): the pulse condition, so pulses of one
+    # duration at different voltages get their own shade and marker
+    parts = _bucket_parts(bucket_label)
+    if parts is not None:
+        v, d, pr = parts
+        return (utils.condition_key(v, d.replace('µs', 'us'), pr), fate)
     # Protocol
     if '100us' in label:
         protocol = '100us'
@@ -866,7 +938,7 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
     if not bucketed_traces:
         return
 
-    ep_buckets = sorted(k for k in bucketed_traces.keys() if k != "ASP")
+    ep_buckets = sorted((k for k in bucketed_traces.keys() if k != "ASP"), key=_bucket_sort_key)
     ordered_buckets = (["ASP"] if "ASP" in bucketed_traces else []) + ep_buckets
 
     # Infer cell_type from the grouped_data cohort so the marker follows
@@ -939,7 +1011,7 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
                                           is_baseline=is_baseline,
                                           protocol=protocol)
         ax.plot(c_t, c_mean, markevery=bp.markevery_from(c_t),
-                label=f'{bucket} (n={n_start})', **lkw)
+                label=f'{_bucket_display(bucket)} (n={n_start})', **lkw)
         ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
                         color=colour, alpha=bp.TRACE_BAND_ALPHA,
                         linewidth=0)
@@ -1245,7 +1317,7 @@ def _trap_bucket_wholetrace(trap: bfh.TrapData) -> str:
         return 'ASP'
     is_post = bool(getattr(trap, 'post_pulse_entry', False))
     prefix = 'EP-post' if is_post else 'EP-whole'
-    return f"{prefix} {meta.voltage}V {meta.duration_label}"
+    return f"{prefix} {_pulse_tag(meta.voltage, meta.duration_label, meta.pressure)}"
 
 def _mi_whole_winner_r2(row: pd.Series) -> float:
     m = row.get('MI_Whole_Best_Model')
@@ -1260,7 +1332,7 @@ def _row_bucket_wholetrace(row: pd.Series) -> str:
         return 'ASP'
     is_post = bool(row.get('Post_Pulse_Entry_Flag', False))
     prefix = 'EP-post' if is_post else 'EP-whole'
-    return f"{prefix} {row.get('Voltage_V')}V {row.get('Duration_label')}"
+    return f"{prefix} {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
 
 def _row_bucket_wholetrace_fate(row: pd.Series) -> str:
     """
@@ -1273,7 +1345,7 @@ def _row_bucket_wholetrace_fate(row: pd.Series) -> str:
         return 'ASP'
     is_post = bool(row.get('Post_Pulse_Entry_Flag', False))
     prefix = 'EP-post' if is_post else 'EP-whole'
-    base = f"{prefix} {row.get('Voltage_V')}V {row.get('Duration_label')}"
+    base = f"{prefix} {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
     if row.get('Fate_Status') == "ruptured_post":
         return f"{base} (ruptured)"
     return f"{base} (intact)"
@@ -1290,8 +1362,8 @@ def _wholetrace_bucket_color(bucket: str,
     return 'gray'
 
 def _wholetrace_bucket_order(buckets_present: list) -> list:
-    ep_whole = sorted(b for b in buckets_present if b.startswith('EP-whole'))
-    ep_post  = sorted(b for b in buckets_present if b.startswith('EP-post'))
+    ep_whole = sorted((b for b in buckets_present if b.startswith('EP-whole')), key=_bucket_sort_key)
+    ep_post  = sorted((b for b in buckets_present if b.startswith('EP-post')), key=_bucket_sort_key)
     return (['ASP'] if 'ASP' in buckets_present else []) + ep_whole + ep_post
 
 def plot_thesis_mi_wholetrace_parameter_boxplots(mechanics_df: pd.DataFrame,
@@ -1552,7 +1624,7 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
                                           is_baseline=is_baseline,
                                           protocol=protocol)
         ax.plot(c_t, c_mean, markevery=bp.markevery_from(c_t),
-                label=f'{bucket} (n={n_start})', **lkw)
+                label=f'{_bucket_display(bucket)} (n={n_start})', **lkw)
         ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
                         color=colour, alpha=bp.TRACE_BAND_ALPHA,
                         linewidth=0)
@@ -3500,7 +3572,9 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
                 if fate_row.empty:
                     continue
                 fate = fate_row['Fate_Status'].iloc[0]
-                dl   = meta.duration_label
+                # one panel per pulse condition (voltage + duration, and
+                # pressure when the pulses use several), not per duration
+                dl   = utils.condition_key(meta.voltage, meta.duration_label, meta.pressure)
                 ep_durations_present.add(dl)
                 traces.setdefault((dl, fate), []).append((t_zeroed, L))
 
@@ -3515,16 +3589,22 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
             traces[(dl, 'asp_baseline')] = asp_all
     traces.pop(('__ALL_ASP__', 'asp_baseline'), None)
 
-    durations = sorted(ep_durations_present, key=_duration_sort_key)
+    durations = sorted(ep_durations_present, key=utils._condition_sort_key)
     if not durations:
         logger.warning("Whole-trace plot skipped: no EP durations present.")
         return
 
     # ---- Draw --------------------------------------------------------------
+    # one panel per pulse condition, at most three in a row
     n_panels = len(durations)
-    fig, axes = plt.subplots(1, n_panels, figsize=(4.2 * n_panels, 3.4),
-                              sharey=True, squeeze=False)
-    axes = axes[0]
+    n_cols = min(n_panels, 3)
+    n_rows = int(np.ceil(n_panels / n_cols))
+    fig, axes_grid = plt.subplots(n_rows, n_cols, figsize=(2.9 * n_cols, 2.5 * n_rows),
+                                  sharey=True, squeeze=False)
+    axes = list(axes_grid.ravel())
+    for ax in axes[n_panels:]:
+        ax.set_visible(False)
+    axes = axes[:n_panels]
 
     def _aggregate(trace_list, t_grid):
         """Interpolate each (t, L) trace to t_grid, return mean and SD."""
@@ -3576,12 +3656,9 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
         ep_colour = bp.PULSE_TRACE_PALETTE.get(('EP', str(dl)), bp.PULSE_100US_COLOUR)
 
         nopulse_label   = bp.format_condition_label(condition_type='ASP')
-        ep_intact_label = bp.format_condition_label(
-            condition_type='EP', voltage_v=100,
-            duration_label=str(dl), fate_status='intact', with_fate=True)
-        ep_rupt_label   = bp.format_condition_label(
-            condition_type='EP', voltage_v=100,
-            duration_label=str(dl), fate_status='ruptured_post', with_fate=True)
+        # the panel title names the pulse; the legend only the fate
+        ep_intact_label = 'Intact'
+        ep_rupt_label   = 'Ruptured'
 
         plot_order = [
             ('asp_baseline',  bp.NO_PULSE_COLOUR, 'baseline',      True,  nopulse_label),
@@ -3606,14 +3683,18 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
                             color=colour, alpha=bp.TRACE_BAND_ALPHA,
                             linewidth=0)
 
-        ax.set_title(f"{dl} pulse")
-        ax.set_xlabel("Time from aspiration entry (s)")
+        ax.set_title(_condition_key_label(dl))
+        if ax in axes_grid[-1] or n_rows == 1:
+            ax.set_xlabel("Time from aspiration entry (s)")
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
         plt.setp(ax.get_xticklabels(), rotation=30, ha='right')
 
-    axes[0].set_ylabel(r"Protrusion length $L(t)$ (µm)")
-    axes[0].legend(frameon=False, loc='lower right')
+    for row in axes_grid:
+        row[0].set_ylabel(r"Protrusion length $L(t)$ (µm)")
+    for ax in axes:                     # each panel has its own pulse condition
+        if ax.get_legend_handles_labels()[0]:
+            ax.legend(frameon=False, loc='lower right', fontsize=7, handlelength=1.8)
 
     plt.tight_layout()
     utils.save_plot_pdf(output_dir / "Thesis_EP_WholeTrace_by_Fate.pdf")
@@ -3683,27 +3764,16 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     asp_pairs = set(zip(visco_pass.loc[asp_mask, 'Experiment_Folder'],
                         visco_pass.loc[asp_mask, 'Trap_ID']))
  
-    durations = sorted(
-        mechanics_df.loc[mechanics_df['Condition_Type'] == 'EP', 'Duration_label']
-                    .dropna().unique(),
-        key=_duration_sort_key,
-    )
-    if not durations:
+    # Every pulse condition present (voltage + duration, and pressure when
+    # the pulses use several), each split into intact and ruptured.
+    ep_all = mechanics_df.loc[mechanics_df['Condition_Type'] == 'EP']
+    if ep_all.empty:
         logger.warning("Combined pre-pulse trace skipped: no EP durations.")
         return
-    target_dur = durations[0]
- 
-    intact_mask = ((visco_pass['Condition_Type'] == 'EP')
-                   & (visco_pass['Duration_label'] == target_dur)
-                   & (visco_pass['Fate_Status'] == 'intact'))
-    ep_intact_pairs = set(zip(visco_pass.loc[intact_mask, 'Experiment_Folder'],
-                              visco_pass.loc[intact_mask, 'Trap_ID']))
- 
-    rupt_mask = ((visco_pass['Condition_Type'] == 'EP')
-                 & (visco_pass['Duration_label'] == target_dur)
-                 & (visco_pass['Fate_Status'] == 'ruptured_post'))
-    ep_rupt_pairs = set(zip(visco_pass.loc[rupt_mask, 'Experiment_Folder'],
-                            visco_pass.loc[rupt_mask, 'Trap_ID']))
+    ep_vis = visco_pass.loc[visco_pass['Condition_Type'] == 'EP']
+    fate_of = {(r.Experiment_Folder, r.Trap_ID): r.Fate_Status
+               for r in ep_vis[['Experiment_Folder', 'Trap_ID', 'Fate_Status']].itertuples(index=False)
+               if r.Fate_Status in ('intact', 'ruptured_post')}
  
     # -----------------------------------------------------------------
     # Per-cell trace extraction.
@@ -3718,7 +3788,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     #   3. Truncate to the shared global_pre_dur window, which is now
     #      measured from cell entry.
     # -----------------------------------------------------------------
-    traces: Dict[str, list] = {'asp': [], 'intact': [], 'ruptured': []}
+    traces: Dict[object, list] = {'asp': []}
     for gk, traps in grouped_data.items():
         if not traps:
             continue
@@ -3739,9 +3809,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
                 if len(t) > 0:
                     traces['asp'].append((t, L))
  
-            elif (meta.condition_type == 'EP'
-                  and meta.duration_label == target_dur
-                  and (key in ep_intact_pairs or key in ep_rupt_pairs)):
+            elif meta.condition_type == 'EP' and key in fate_of:
                 pf = meta.pulse_frame
                 times = np.asarray(trap.protrusion_data.get('Time_s', []),
                                     dtype=float)
@@ -3766,10 +3834,8 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
                 if len(t) == 0:
                     continue
  
-                if key in ep_intact_pairs:
-                    traces['intact'].append((t, L))
-                elif key in ep_rupt_pairs:
-                    traces['ruptured'].append((t, L))
+                ck = utils.condition_key(meta.voltage, meta.duration_label, meta.pressure)
+                traces.setdefault((ck, fate_of[key]), []).append((t, L))
  
     # -----------------------------------------------------------------
     # Aggregation grid.
@@ -3809,27 +3875,23 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     if global_pre_dur is not None:
         ax.axvspan(0, float(global_pre_dur), color='0.92', alpha=0.5, zorder=0)
 
-    dur_key   = str(target_dur)
-    ep_colour = bp.PULSE_TRACE_PALETTE.get(('EP', dur_key), bp.PULSE_100US_COLOUR)
-
-    nopulse_label   = bp.format_condition_label(condition_type='ASP')
-    ep_intact_label = bp.format_condition_label(
-        condition_type='EP', voltage_v=100, duration_label=dur_key,
-        fate_status='intact', with_fate=True)
-    ep_rupt_label   = bp.format_condition_label(
-        condition_type='EP', voltage_v=100, duration_label=dur_key,
-        fate_status='ruptured_post', with_fate=True)
-
-    plot_order = [
-        ('asp',      bp.NO_PULSE_COLOUR, 'baseline',       True,  nopulse_label),
-        ('intact',   ep_colour,          'intact',         False, ep_intact_label),
-        ('ruptured', ep_colour,          'ruptured_post',  False, ep_rupt_label),
-    ]
+    nopulse_label = bp.format_condition_label(condition_type='ASP')
+    # (traces key, colour, fate, is_baseline, label, protocol): no pulse, then
+    # the pulses shortest first, lowest voltage first; intact before ruptured.
+    # Every condition has its own shade and marker (utils.condition_key).
+    ep_keys = sorted({k[0] for k in traces if k != 'asp'}, key=utils._condition_sort_key)
+    plot_order = [('asp', bp.NO_PULSE_COLOUR, 'baseline', bool(ep_keys), nopulse_label, 'ASP')]
+    for ck in ep_keys:
+        colour = bp.PULSE_TRACE_PALETTE.get(('EP', ck), bp.PULSE_100US_COLOUR)
+        for fate in ('intact', 'ruptured_post'):
+            if (ck, fate) in traces:
+                plot_order.append(((ck, fate), colour, fate, False,
+                                   _condition_key_label(ck, fate), ck))
 
     SMALL_COHORT_N = 3
 
-    for key, colour, fate, is_baseline, base_label in plot_order:
-        trace_list = traces[key]
+    for key, colour, fate, is_baseline, base_label, protocol in plot_order:
+        trace_list = traces.get(key, [])
         n = len(trace_list)
         if n == 0:
             continue
@@ -3838,7 +3900,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
                                          fate=fate,
                                          treatment=base_treatment,
                                          is_baseline=is_baseline,
-                                         protocol='ASP' if is_baseline else dur_key)
+                                         protocol=protocol)
 
         if n < SMALL_COHORT_N:
             per_cell_kwargs = {
@@ -3909,35 +3971,36 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
     asp_pairs = set(zip(mi_pass.loc[asp_mask, 'Experiment_Folder'],
                         mi_pass.loc[asp_mask, 'Trap_ID']))
 
-    def _ep_pairs(volt, dur: str, fate: str) -> set:
-        m = mi_pass.loc[
-            (mi_pass['Condition_Type'] == 'EP')
-            & (pd.to_numeric(mi_pass['Voltage_V'], errors='coerce') == volt)
-            & (mi_pass['Duration_label'] == dur)
-            & (mi_pass['Fate_Status'] == fate)
-        ]
+    def _ep_pairs(ck: str, fate: str) -> set:
+        m = mi_pass.loc[(mi_pass['Condition_Type'] == 'EP') & (mi_pass['Fate_Status'] == fate)]
+        keys = [utils.condition_key(v, d, pr) for v, d, pr in
+                zip(m['Voltage_V'], m['Duration_label'],
+                    m['Pressure_Pa'] if 'Pressure_Pa' in m.columns else [None] * len(m))]
+        m = m[[k == ck for k in keys]]
         return set(zip(m['Experiment_Folder'], m['Trap_ID']))
 
     # cohort tuples: (key, pairs, pulse_colour, fate, label, protocol):
-    # no pulse, then every pulse present (shortest first; for one duration
-    # the lowest voltage first), intact and ruptured.
+    # no pulse, then every pulse condition present (shortest first; for one
+    # duration the lowest voltage first; pressure when the pulses use
+    # several), intact and ruptured. Each condition has its own shade and marker.
     nopulse_label = bp.format_condition_label(condition_type='ASP')
     cohort_defs = [('asp', asp_pairs, bp.NO_PULSE_COLOUR, 'baseline', nopulse_label, 'ASP')]
-    ep_rows = mi_pass.loc[mi_pass['Condition_Type'] == 'EP', ['Voltage_V', 'Duration_label']].dropna()
-    pulses_here = sorted({(float(v), str(d)) for v, d in ep_rows.itertuples(index=False)},
-                         key=lambda vd: (_duration_sort_key(vd[1]), vd[0]))
-    for volt, dur in pulses_here:
-        v_int = int(volt) if float(volt).is_integer() else volt
+    ep_rows = mi_pass.loc[mi_pass['Condition_Type'] == 'EP']
+    pulses_here = sorted({utils.condition_key(v, d, pr) for v, d, pr in
+                          zip(ep_rows['Voltage_V'], ep_rows['Duration_label'],
+                              ep_rows['Pressure_Pa'] if 'Pressure_Pa' in ep_rows.columns
+                              else [None] * len(ep_rows))
+                          if pd.notna(v) and pd.notna(d)},
+                         key=utils._condition_sort_key)
+    for ck in pulses_here:
         for fate, short in (('intact', 'int'), ('ruptured_post', 'rup')):
             cohort_defs.append((
-                f"{v_int}V_{dur}_{short}",
-                _ep_pairs(volt, dur, fate),
-                bp.PULSE_TRACE_PALETTE[('EP', dur)],
+                f"{ck}_{short}",
+                _ep_pairs(ck, fate),
+                bp.PULSE_TRACE_PALETTE[('EP', ck)],
                 fate,
-                bp.format_condition_label(condition_type='EP', voltage_v=v_int,
-                                          duration_label=dur, fate_status=fate,
-                                          with_fate=True),
-                dur))
+                _condition_key_label(ck, fate),
+                ck))
 
     pair_to_cohort: Dict[Tuple[str, int], str] = {}
     traces: Dict[str, list] = {c[0]: [] for c in cohort_defs}
@@ -4670,9 +4733,9 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
             if meta.condition_type == 'ASP':
                 cond_key = 'ASP'
             elif meta.condition_type == 'EP':
-                cond_key = f"EP_{int(meta.voltage)}V_{meta.duration_label}"
-                cond_meta[cond_key] = (int(meta.voltage), str(meta.duration_label),
-                                       float(getattr(meta, 'duration', 0.0) or 0.0))
+                ck = utils.condition_key(meta.voltage, meta.duration_label, meta.pressure)
+                cond_key = f"EP_{ck}"
+                cond_meta[cond_key] = ck
             else:
                 continue
             per_cond_traces.setdefault(cond_key, {'Body': [], 'Prot': [], 'Total': []})
@@ -4745,18 +4808,18 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
 
     # ASP first, then pulses by duration and voltage; each pulse its shade
     # of the pulse palette and its marker (utils.protocol_marker).
-    ep_keys = sorted(cond_meta, key=lambda k: (cond_meta[k][2], cond_meta[k][0]))
+    ep_keys = sorted(cond_meta, key=lambda k: utils._condition_sort_key(cond_meta[k]))
     conditions = (['ASP'] if 'ASP' in per_cond_traces else []) + ep_keys
     cond_colour = {'ASP': utils.MFA_COLORS['light_grey']}
     cond_edge = {'ASP': '0.4'}
     cond_label = {'ASP': 'ASP (no pulse)'}
     cond_marker = {'ASP': utils.protocol_marker('ASP')}
     for k in ep_keys:
-        v, d, _ = cond_meta[k]
-        c = bp.PULSE_TRACE_PALETTE[('EP', d)]
+        ck = cond_meta[k]
+        c = bp.PULSE_TRACE_PALETTE[('EP', ck)]
         cond_colour[k] = cond_edge[k] = c
-        cond_marker[k] = utils.protocol_marker(d)
-        cond_label[k] = f"EP {v} V, {bp.format_condition_label(condition_type='EP', duration_label=d)}"
+        cond_marker[k] = utils.protocol_marker(ck)
+        cond_label[k] = f"EP {_condition_key_label(ck)}"
 
     fig, axes = plt.subplots(1, 3, figsize=(11.5, 3.4), sharex=True)
 

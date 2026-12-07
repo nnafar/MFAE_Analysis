@@ -18,6 +18,7 @@ import gc
 import os
 import time
 import logging
+import re
 import sys
 import tkinter as tk
 from typing import List, Dict, Any, Tuple, Optional, Union, TYPE_CHECKING
@@ -440,10 +441,81 @@ def duration_rank(protocol: Any) -> int:
     return DURATION_ORDER.index(p)
 
 
+# Pulse conditions of this run: voltage and duration, and the aspiration
+# pressure when the pulsed experiments use more than one ('50V_1ms',
+# '50V_1ms_1100Pa'). Several voltages of one duration (50, 100, 150 V at 1 ms)
+# then get their own shade and marker; with one voltage per duration they
+# look exactly as the durations do. Strongest first (longest, then highest
+# voltage, then highest pressure), like DURATION_ORDER.
+PULSE_CONDITIONS: List[str] = []
+SPLIT_BY_PRESSURE = False
+_CONDITION_RX = re.compile(r"^(\d+(?:\.\d+)?)V_(\d+(?:\.\d+)?(?:us|µs|ms|s))(?:_(\d+(?:\.\d+)?)Pa)?$",
+                           re.IGNORECASE)
+
+
+def _num(x) -> Optional[float]:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if np.isfinite(v) else None
+
+
+def condition_key(voltage: Any, duration_label: Any, pressure: Any = None) -> str:
+    """'50V_1ms', or '50V_1ms_1100Pa' when this run's pulses use several pressures."""
+    v = _num(voltage)
+    key = f"{v:g}V_{duration_label}" if v is not None else f"{voltage}V_{duration_label}"
+    p = _num(pressure)
+    if SPLIT_BY_PRESSURE and p is not None:
+        key += f"_{p:g}Pa"
+    return key
+
+
+def is_condition_key(label: Any) -> bool:
+    return bool(_CONDITION_RX.match(str(label)))
+
+
+def _condition_sort_key(key: str):
+    m = _CONDITION_RX.match(str(key))
+    if not m:
+        return (float('inf'), float('inf'), float('inf'))
+    return (duration_sort_key(m.group(2)), float(m.group(1)), float(m.group(3) or 0))
+
+
+def set_pulse_conditions(conditions) -> None:
+    """
+    This run's pulse conditions as (voltage, duration_label, pressure)
+    tuples: fixes whether pressure is part of a condition, and the order,
+    shades and markers of the conditions.
+    """
+    global SPLIT_BY_PRESSURE
+    conds = [c for c in conditions if c is not None]
+    pressures = {_num(c[2]) for c in conds if len(c) > 2 and _num(c[2]) is not None}
+    SPLIT_BY_PRESSURE = len(pressures) > 1
+    keys = {condition_key(*c) for c in conds}
+    PULSE_CONDITIONS[:] = sorted(keys, key=_condition_sort_key, reverse=True)
+
+
+def condition_rank(key: Any) -> int:
+    """Place of a pulse condition, strongest = 0 (unknown conditions are added)."""
+    k = str(key)
+    if k not in PULSE_CONDITIONS:
+        PULSE_CONDITIONS[:] = sorted(PULSE_CONDITIONS + [k], key=_condition_sort_key, reverse=True)
+    return PULSE_CONDITIONS.index(k)
+
+
+def pressure_text(pressure: Any) -> str:
+    """', 1100 Pa' when conditions are split by pressure, else ''."""
+    p = _num(pressure)
+    return f", {p:g} Pa" if SPLIT_BY_PRESSURE and p is not None else ""
+
+
 def protocol_marker(protocol: Any) -> str:
     """Marker of a condition: aspiration only a circle, pulses by length (square, triangle, ...)."""
     if str(protocol) in ('ASP', '0s', 'None'):
         return ASP_MARKER
+    if is_condition_key(protocol):
+        return PULSE_MARKERS[condition_rank(protocol) % len(PULSE_MARKERS)]
     return PULSE_MARKERS[duration_rank(protocol) % len(PULSE_MARKERS)]
 
 
@@ -478,8 +550,20 @@ def get_style_color(cell_type: str, protocol: str) -> str:
     shades, asp = _family_shades(cell_type)
     if str(protocol) in ('ASP', '0s', 'None'):
         return asp
-    n = max(len(DURATION_ORDER), duration_rank(protocol) + 1)
-    r = duration_rank(protocol)
+    if is_condition_key(protocol):
+        r = condition_rank(protocol)
+        n = max(len(PULSE_CONDITIONS), r + 1)
+        # Lines and dots need a visible shade: with more than three
+        # conditions the shades run from the family's darkest to its third
+        # (the fourth is nearly white), and markers tell them apart.
+        if n > len(shades) - 1:
+            import matplotlib.colors as mcolors
+            cmap = mcolors.LinearSegmentedColormap.from_list('_shades', list(shades[:3]))
+            return mcolors.to_hex(cmap(r / max(n - 1, 1)))
+        return shades[r]
+    else:
+        n = max(len(DURATION_ORDER), duration_rank(protocol) + 1)
+        r = duration_rank(protocol)
     if n <= len(shades):
         return shades[r]
     import matplotlib.colors as mcolors

@@ -53,7 +53,7 @@ def test_unknown_treatments_get_colours_and_other_durations_keep_their_label():
     ramp = common.treatment_ramp("LifeAct")
     assert len(ramp) == 6 and len(set(ramp)) == 6 and common.treatment_ramp("LifeAct") == ramp
     assert common.treatment_ramp("WT") == common.WT_DATE_RAMP                   # known ones unchanged
-    assert figures._parse_bucket_to_style('EP-whole 100V 1ms (ruptured)') == ('1ms', 'ruptured_post')
-    assert figures._parse_bucket_to_style('EP-pre 50V 1ms') == ('1ms', 'intact')
-    assert figures._parse_bucket_to_style('EP-pre 100V 5ms') == ('5ms', 'intact')
+    assert figures._parse_bucket_to_style('EP-whole 100V 1ms (ruptured)') == ('100V_1ms', 'ruptured_post')
+    assert figures._parse_bucket_to_style('EP-pre 50V 1ms') == ('50V_1ms', 'intact')
+    assert figures._parse_bucket_to_style('EP-pre 100V 5ms') == ('100V_5ms', 'intact')
     assert figures._parse_bucket_to_style('ASP') == ('ASP', 'intact')

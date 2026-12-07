@@ -842,7 +842,7 @@ marker or line style, so they stay apart for colour-blind readers and in black-a
 
 | What differs | Colour | Marker / line |
 |---|---|---|
-| Pulse condition | ColorBrewer blue-to-red scheme: no pulse dark navy, pulses blue, the longest pulse darkest (`#1065AB`, `#3A93C3`, `#8EC4DE`, `#D1E5F0`; shades in between when there are more than four durations) | no pulse ● circle; pulses ■ square, ▲ triangle, ◆ diamond, ▼, ... from the longest pulse to the shortest |
+| Pulse condition (voltage and duration; pressure too when the pulses use several) | ColorBrewer blue-to-red scheme: no pulse dark navy, pulses blue, the strongest pulse darkest (longest, then highest voltage; `#1065AB`, `#3A93C3`, `#8EC4DE`, ...; with more than three conditions the shades in between) | no pulse ● circle; pulses ■ square, ▲ triangle, ◆ diamond, ▼, ... from the strongest pulse to the weakest |
 | Treatment | WT blue end, CytD red end of the blue-to-red scheme; the next treatments purple and green (purple-to-green scheme), then further colours | WT ● circle, CytD ■ square, others ▲, ◆, ▼, ... |
 | Fate | the condition's colour | intact: solid line, filled marker; ruptured: dashed line, open marker |
 | Cell region | body, protrusion, total (and tip, pole) | body ■, protrusion ▲, total ●, tip ◆, pole ▼ |
@@ -851,6 +851,13 @@ marker or line style, so they stay apart for colour-blind readers and in black-a
 In figures that compare pulses the marker shows the pulse; in figures that compare treatments it
 shows the treatment. The palettes are `BLUE_TO_RED` and `PURPLE_TO_GREEN` in `mfae/bulk/utils.py`,
 the markers `PULSE_MARKERS`, `REGION_MARKERS` and `MODEL_MARKERS` there.
+
+**Several voltages or pressures.** A pulse condition is its voltage and duration (`50 V, 1 ms`,
+`100 V, 1 ms`, ...), so pulses of one duration at different voltages have their own shade,
+marker, line and SuperPlot column. When the pulsed experiments use more than one aspiration
+pressure, the pressure is part of the condition too (`50 V, 1 ms, 1100 Pa` and
+`50 V, 1 ms, 1900 Pa` are never pooled; the log says so at the start of the run). The
+whole-recording figure by fate has one panel per pulse condition.
 
 **Any pulse duration.** The figures, tables and statistics take whatever durations are in the
 experiment names (`100us`, `1ms`, `5ms`, `20ms`, ...), not only 5 ms and 100 µs. The uptake

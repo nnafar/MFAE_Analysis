@@ -105,3 +105,41 @@ def test_attrition_stack_keeps_small_nodes_readable():
     assert heights['b'] >= af.MIN_NODE_H - 1e-9
     assert heights['a'] > heights['c'] > heights['b']
     assert abs(sum(heights.values()) + 2 * 0.03 - 1.0) < 1e-9
+
+
+def test_pulse_conditions_get_own_shade_and_marker():
+    utils.set_treatments(['LifeAct'])
+    utils.set_durations(['1ms'])
+    utils.set_pulse_conditions([(50, '1ms', 1900), (100, '1ms', 1900), (150, '1ms', 1900)])
+    assert not utils.SPLIT_BY_PRESSURE
+    keys = ['50V_1ms', '100V_1ms', '150V_1ms']
+    assert utils.PULSE_CONDITIONS == ['150V_1ms', '100V_1ms', '50V_1ms']   # strongest first
+    colours = {utils.get_style_color('LifeAct', k) for k in keys}
+    markers = {utils.protocol_marker(k) for k in keys}
+    assert len(colours) == 3 and len(markers) == 3
+    assert utils.protocol_marker('ASP') not in markers
+
+
+def test_pulse_conditions_split_by_pressure_when_several():
+    from mfae.bulk.plots import figures, common
+    utils.set_pulse_conditions([(50, '1ms', 1100), (50, '1ms', 1900)])
+    try:
+        assert utils.SPLIT_BY_PRESSURE
+        assert utils.condition_key(50, '1ms', 1100) == '50V_1ms_1100Pa'
+        assert figures._pulse_tag(50, '1ms', 1100) == '50V 1ms 1100Pa'
+        assert figures._parse_bucket_to_style('EP-pre 50V 1ms 1900Pa (intact)') == ('50V_1ms_1900Pa', 'intact')
+        assert figures._bucket_display('EP-pre 50V 1ms 1100Pa (ruptured)') == '50 V, 1 ms, 1100 Pa (Ruptured)'
+        label = common._prepulse_new_category_label(pd.Series(dict(
+            Condition_Type='EP', Treatment='LifeAct', Voltage_V=50, Duration_label='1ms',
+            Pressure_Pa=1100, Fate_Status='intact')))
+        assert label == '50 V, 1 ms, 1100 Pa (Intact)'
+        assert utils.get_style_color('LifeAct', '50V_1ms_1100Pa') != utils.get_style_color('LifeAct', '50V_1ms_1900Pa')
+    finally:
+        utils.set_pulse_conditions([])
+
+
+def test_bucket_order_by_voltage_not_text():
+    from mfae.bulk.plots import figures
+    b = ['EP-pre 150V 1ms (intact)', 'EP-pre 50V 1ms (intact)', 'ASP', 'EP-pre 100V 1ms (intact)']
+    assert sorted(b, key=figures._bucket_sort_key) == [
+        'ASP', 'EP-pre 50V 1ms (intact)', 'EP-pre 100V 1ms (intact)', 'EP-pre 150V 1ms (intact)']

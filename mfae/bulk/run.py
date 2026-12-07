@@ -308,6 +308,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
 
     # --- Output folders for the conditions present --------------------------
     asp_treatments, pulses, all_treatments = set(), set(), set()
+    pulse_conditions = set()
     for gk, traps in all_grouped_data.items():
         if not traps:
             continue
@@ -317,10 +318,17 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
             asp_treatments.add(m.treatment)
         elif m.condition_type == 'EP':
             pulses.add((m.voltage, m.duration_label))
+            pulse_conditions.add((m.voltage, m.duration_label, m.pressure))
     # Colours, markers and order of every treatment of this run (WT first,
     # CytD next, then the others), the same in every figure.
     utils.set_treatments(all_treatments)
     utils.set_durations(d for _, d in pulses)    # shades and markers of the pulse durations
+    # ... and of every pulse condition (voltage, duration; pressure when the
+    # pulses use several), so 50 / 100 / 150 V at 1 ms differ in shade and marker
+    utils.set_pulse_conditions(pulse_conditions)
+    if utils.SPLIT_BY_PRESSURE:
+        logger.info("Pulsed experiments use several pressures: each pressure is its own "
+                    "condition in the figures (e.g. '50 V, 1 ms, 1100 Pa').")
     out = bl.build(results_dir, asp_treatments, pulses)
     # Phase folders under _staging/; at the end of the run every file is
     # moved to its category (1_Mechanics, 2_Electroporation, 3_Actin,
