@@ -367,7 +367,8 @@ def format_condition_label(condition_type: str,
         return f"{fate_disp} pre/post" if fate_disp else "pre/post"
 
     if str(condition_type).upper() == "ASP":
-        base = "No pulse"
+        # one control per pressure when the run uses several pressures
+        base = "No pulse" + utils.asp_pressure_text(pressure_pa)
     else:
         dur_disp = str(duration_label) if duration_label else ""
         m = re.fullmatch(r"([\d.]+)\s*(us|µs|ms|s)", dur_disp)
@@ -378,8 +379,9 @@ def format_condition_label(condition_type: str,
             base = f"{float(voltage_v):g} V, {dur_disp}"
         else:
             base = f"{dur_disp}"
-        # the aspiration pressure, when this run's pulses use several
-        base += utils.pressure_text(pressure_pa)
+        # the aspiration pressure, when this run uses several (then the
+        # aspiration-only controls are split by pressure as well)
+        base += utils.pressure_text(pressure_pa) or utils.asp_pressure_text(pressure_pa)
 
     if with_fate and fate_disp:
         return f"{base} ({fate_disp})"
@@ -1979,7 +1981,7 @@ def _prepulse_new_category_label(row: pd.Series, baseline: Optional[str] = utils
     ct = str(row.get('Condition_Type', '')).upper()
     treatment = str(row.get('Treatment', ''))
     if ct == 'ASP':
-        label = format_condition_label(condition_type='ASP')
+        label = format_condition_label(condition_type='ASP', pressure_pa=row.get('Pressure_Pa'))
         return label if treatment == str(baseline) else f"{label} ({treatment})"
     return format_condition_label(
         condition_type='EP',
@@ -1997,7 +1999,7 @@ def _condition_category_label(row: pd.Series, baseline: Optional[str] = utils.RE
     a treatment other than the baseline is added in brackets."""
     treatment = str(row.get('Treatment', ''))
     if str(row.get('Condition_Type', '')).upper() == 'ASP':
-        label = format_condition_label(condition_type='ASP')
+        label = format_condition_label(condition_type='ASP', pressure_pa=row.get('Pressure_Pa'))
         return label if treatment == str(baseline) else f"{label} ({treatment})"
     label = format_condition_label(condition_type='EP', voltage_v=row.get('Voltage_V'),
                                    duration_label=row.get('Duration_label'), with_fate=False,
@@ -2015,9 +2017,19 @@ def _prepulse_category_order(df: pd.DataFrame) -> List[str]:
     present = list(dict.fromkeys(df['Category']))
     ordered: List[str] = []
 
+    # aspiration-only groups first: lowest pressure first, the baseline
+    # treatment before the others ('No pulse, 1100 Pa', 'No pulse, 1900 Pa',
+    # 'No pulse, 1100 Pa (CytD)', ...)
+    asp = df[df['Condition_Type'] == 'ASP'] if 'Condition_Type' in df.columns else df.iloc[0:0]
+    if not asp.empty:
+        press = pd.to_numeric(asp.get('Pressure_Pa', pd.Series(np.nan, index=asp.index)), errors='coerce')
+        keyed = pd.DataFrame({'c': asp['Category'], 'p': press.fillna(0),
+                              'other': asp['Category'].str.contains(r'\(', regex=True)}
+                             ).drop_duplicates('c').sort_values(['other', 'p', 'c'])
+        ordered += [c for c in keyed['c'] if c not in ordered]
     nopulse = format_condition_label(condition_type='ASP')
-    if nopulse in present:
-        ordered.append(nopulse)
+    if nopulse in present and nopulse not in ordered:
+        ordered.insert(0, nopulse)
     ordered += sorted(c for c in present if c.startswith(f"{nopulse} (") and c not in ordered)
 
     ep = df[df['Condition_Type'] == 'EP']

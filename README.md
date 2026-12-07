@@ -836,7 +836,8 @@ quality, per-condition boxplots, ...); the log says how many figures were left o
 
 Every figure keeps the pulse conditions apart: voltage and pulse length (and pressure when the
 pulsed experiments use more than one), so 50, 100 and 150 V at 1 ms are three groups, never one
-"1 ms" group. Before-the-pulse figures (protrusion length, viscoelastic parameters) are in
+"1 ms" group. The aspiration-only controls are split by pressure in the same way, so each
+pulse is compared with the control at its own pressure. Before-the-pulse figures (protrusion length, viscoelastic parameters) are in
 `1_Mechanics/`. `Viscoelastic_parameters_by_treatment` is the exception: it is the fit of the
 whole aspiration of the aspiration-only cells (0 V), compared between treatments; the pulsed cells
 have no such fit, so their parameters before the pulse are in
@@ -935,6 +936,16 @@ marker, line and SuperPlot column. When the pulsed experiments use more than one
 pressure, the pressure is part of the condition too (`50 V, 1 ms, 1100 Pa` and
 `50 V, 1 ms, 1900 Pa` are never pooled; the log says so at the start of the run). The
 whole-recording figure by fate has one panel per pulse condition.
+
+**Aspiration-only controls by pressure.** When the run uses more than one aspiration pressure
+(aspiration-only and pulsed experiments together), the aspiration-only cells form one group per
+pressure (`No pulse, 1100 Pa`, `No pulse, 1900 Pa`), each with its own shade and marker. Each
+pulse is compared with the control at its own pressure: the whole-recording panels, the uptake
+and actin traces around the pulse take only that control, and the control's "pulse time" (where
+its creep-rate and actin windows and its uptake trace are aligned) is the median pulse time of
+the pulsed cells at the same pressure. Supplementary files carry the pressure
+(`Creep_rate_fits_per_cell_aspiration_1900Pa.pdf`). The log names the pressures and warns about
+a pulse pressure with no aspiration-only control.
 
 **Any pulse duration.** The figures, tables and statistics take whatever durations are in the
 experiment names (`100us`, `1ms`, `5ms`, `20ms`, ...), not only 5 ms and 100 µs. The uptake

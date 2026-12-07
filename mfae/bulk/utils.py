@@ -448,6 +448,7 @@ def duration_rank(protocol: Any) -> int:
 # look exactly as the durations do. Strongest first (longest, then highest
 # voltage, then highest pressure), like DURATION_ORDER.
 PULSE_CONDITIONS: List[str] = []
+PULSE_PRESSURES: List[float] = []
 SPLIT_BY_PRESSURE = False
 _CONDITION_RX = re.compile(r"^(\d+(?:\.\d+)?)V_(\d+(?:\.\d+)?(?:us|µs|ms|s))(?:_(\d+(?:\.\d+)?)Pa)?$",
                            re.IGNORECASE)
@@ -492,8 +493,85 @@ def set_pulse_conditions(conditions) -> None:
     conds = [c for c in conditions if c is not None]
     pressures = {_num(c[2]) for c in conds if len(c) > 2 and _num(c[2]) is not None}
     SPLIT_BY_PRESSURE = len(pressures) > 1
+    PULSE_PRESSURES[:] = sorted(pressures)
     keys = {condition_key(*c) for c in conds}
     PULSE_CONDITIONS[:] = sorted(keys, key=_condition_sort_key, reverse=True)
+
+
+# Aspiration-only (no pulse) cells: one group per aspiration pressure when the
+# run uses more than one pressure (aspiration-only and pulsed experiments
+# together), so every pulse can be read against the control at its own
+# pressure. Key 'ASP', or 'ASP_1900Pa' when split.
+ASP_PRESSURES: List[float] = []
+ASP_SPLIT_BY_PRESSURE = False
+ASP_MARKERS = ('o', '8', 'p', 'H')
+
+
+def set_asp_pressures(asp_pressures, all_pressures=()) -> None:
+    """This run's aspiration-only pressures, and every pressure used (to decide on the split)."""
+    global ASP_SPLIT_BY_PRESSURE
+    asp = sorted({_num(p) for p in asp_pressures if _num(p) is not None})
+    every = {_num(p) for p in list(asp_pressures) + list(all_pressures) if _num(p) is not None}
+    ASP_PRESSURES[:] = asp
+    ASP_SPLIT_BY_PRESSURE = len(every) > 1
+
+
+def asp_key(pressure: Any = None) -> str:
+    """'ASP', or 'ASP_1900Pa' when the aspiration-only cells are split by pressure."""
+    p = _num(pressure)
+    if ASP_SPLIT_BY_PRESSURE and p is not None:
+        return f"ASP_{p:g}Pa"
+    return 'ASP'
+
+
+def is_asp_key(key: Any) -> bool:
+    k = str(key)
+    return k in ('ASP', '0s', 'None') or bool(re.fullmatch(r"ASP_\d+(?:\.\d+)?Pa", k))
+
+
+def asp_pressure(key: Any) -> Optional[float]:
+    m = re.fullmatch(r"ASP_(\d+(?:\.\d+)?)Pa", str(key))
+    return float(m.group(1)) if m else None
+
+
+def asp_rank(key: Any) -> int:
+    """Place of an aspiration-only group among this run's pressures (lowest first)."""
+    p = asp_pressure(key)
+    if p is None:
+        return 0
+    if p not in ASP_PRESSURES:
+        ASP_PRESSURES[:] = sorted(ASP_PRESSURES + [p])
+    return ASP_PRESSURES.index(p)
+
+
+def control_key(condition: Any = None, pressure: Any = None) -> str:
+    """
+    The aspiration-only group a pulse condition is compared with: the one
+    at the pulse's pressure (from the condition key, the given pressure,
+    or the run's only pulse pressure); 'ASP' when the controls are not split.
+    """
+    if not ASP_SPLIT_BY_PRESSURE:
+        return 'ASP'
+    p = _num(pressure)
+    if p is None:
+        m = _CONDITION_RX.match(str(condition))
+        if m and m.group(3):
+            p = float(m.group(3))
+    if p is None and len(PULSE_PRESSURES) == 1:
+        p = PULSE_PRESSURES[0]
+    return asp_key(p)
+
+
+def asp_label(key: Any = 'ASP') -> str:
+    """'No pulse', or 'No pulse, 1900 Pa'."""
+    p = asp_pressure(key)
+    return "No pulse" if p is None else f"No pulse, {p:g} Pa"
+
+
+def asp_pressure_text(pressure: Any) -> str:
+    """', 1900 Pa' for an aspiration-only group when split by pressure, else ''."""
+    p = _num(pressure)
+    return f", {p:g} Pa" if ASP_SPLIT_BY_PRESSURE and p is not None else ""
 
 
 def condition_rank(key: Any) -> int:
@@ -512,8 +590,8 @@ def pressure_text(pressure: Any) -> str:
 
 def protocol_marker(protocol: Any) -> str:
     """Marker of a condition: aspiration only a circle, pulses by length (square, triangle, ...)."""
-    if str(protocol) in ('ASP', '0s', 'None'):
-        return ASP_MARKER
+    if is_asp_key(protocol):
+        return ASP_MARKERS[asp_rank(protocol) % len(ASP_MARKERS)]
     if is_condition_key(protocol):
         return PULSE_MARKERS[condition_rank(protocol) % len(PULSE_MARKERS)]
     return PULSE_MARKERS[duration_rank(protocol) % len(PULSE_MARKERS)]
@@ -548,8 +626,14 @@ def get_style_color(cell_type: str, protocol: str) -> str:
     if key in MFA_STYLE_COLOR:
         return MFA_STYLE_COLOR[key]
     shades, asp = _family_shades(cell_type)
-    if str(protocol) in ('ASP', '0s', 'None'):
-        return asp
+    if is_asp_key(protocol):
+        r = asp_rank(protocol)
+        if r == 0:
+            return asp
+        # further pressures: the aspiration shade lightened step by step
+        import matplotlib.colors as mcolors
+        rgb = np.array(mcolors.to_rgb(asp))
+        return mcolors.to_hex(np.clip(rgb + (1 - rgb) * min(0.25 * r, 0.6), 0, 1))
     if is_condition_key(protocol):
         r = condition_rank(protocol)
         n = max(len(PULSE_CONDITIONS), r + 1)

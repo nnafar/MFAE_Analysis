@@ -348,7 +348,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
 
     # --- Output folders for the conditions present --------------------------
     asp_treatments, pulses, all_treatments = set(), set(), set()
-    pulse_conditions = set()
+    pulse_conditions, asp_pressures = set(), set()
     for gk, traps in all_grouped_data.items():
         if not traps:
             continue
@@ -356,6 +356,7 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
         all_treatments.add(m.treatment)
         if m.condition_type == 'ASP':
             asp_treatments.add(m.treatment)
+            asp_pressures.add(m.pressure)
         elif m.condition_type == 'EP':
             pulses.add((m.voltage, m.duration_label))
             pulse_conditions.add((m.voltage, m.duration_label, m.pressure))
@@ -369,6 +370,17 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     if utils.SPLIT_BY_PRESSURE:
         logger.info("Pulsed experiments use several pressures: each pressure is its own "
                     "condition in the figures (e.g. '50 V, 1 ms, 1100 Pa').")
+    # Aspiration-only controls: one group per pressure when the run uses more
+    # than one pressure, so each pulse sits next to the control at its pressure.
+    utils.set_asp_pressures(asp_pressures, [c[2] for c in pulse_conditions])
+    if utils.ASP_SPLIT_BY_PRESSURE:
+        logger.info("Aspiration-only controls split by pressure: "
+                    + ", ".join(utils.asp_label(utils.asp_key(p)) for p in utils.ASP_PRESSURES) + ".")
+        missing = sorted({c[2] for c in pulse_conditions} - set(utils.ASP_PRESSURES))
+        if missing:
+            logger.warning("No aspiration-only control at "
+                           + ", ".join(f"{p:g} Pa" for p in missing)
+                           + ": pulses at that pressure have no matched control.")
     out = bl.build(results_dir, asp_treatments, pulses)
     # Phase folders under _staging/; at the end of the run every file is
     # moved to its category (1_Mechanics, 2_Electroporation, 3_Actin,

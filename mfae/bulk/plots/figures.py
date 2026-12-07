@@ -570,6 +570,16 @@ def _pulse_tag(voltage, duration_label, pressure=None) -> str:
     return tag
 
 
+def _asp_colour(base: str, key: str) -> str:
+    """The no-pulse colour; each further aspiration pressure a lighter shade of it."""
+    r = utils.asp_rank(key) if utils.ASP_SPLIT_BY_PRESSURE else 0
+    if r <= 0:
+        return base
+    import matplotlib.colors as mcolors
+    rgb = np.array(mcolors.to_rgb(base))
+    return mcolors.to_hex(rgb + (1 - rgb) * min(0.6, 0.25 * r))
+
+
 def _bucket_parts(bucket_label: str):
     """(voltage, duration_label, pressure or None) of a bucket label, or None."""
     m = _BUCKET_RX.search(str(bucket_label))
@@ -580,8 +590,8 @@ def _bucket_parts(bucket_label: str):
 
 def _bucket_sort_key(bucket_label: str):
     """No pulse first, then the pulses shortest first, lowest voltage, lowest pressure, intact first."""
-    if bucket_label == 'ASP':
-        return (0, 0.0, 0.0, 0.0, 0)
+    if utils.is_asp_key(bucket_label):
+        return (0, 0.0, 0.0, float(utils.asp_rank(bucket_label)), 0)
     parts = _bucket_parts(bucket_label)
     rupt = 1 if '(ruptured)' in str(bucket_label).lower() else 0
     post = 1 if str(bucket_label).startswith('EP-post') else 0
@@ -593,8 +603,9 @@ def _bucket_sort_key(bucket_label: str):
 
 def _bucket_display(bucket_label: str) -> str:
     """'EP-pre 50V 1ms (intact)' -> '50 V, 1 ms (Intact)'; 'ASP' -> 'No pulse'."""
-    if bucket_label == 'ASP':
-        return bp.format_condition_label(condition_type='ASP')
+    if utils.is_asp_key(bucket_label):
+        return bp.format_condition_label(condition_type='ASP',
+                                         pressure_pa=utils.asp_pressure(bucket_label))
     parts = _bucket_parts(bucket_label)
     if parts is None:
         return str(bucket_label)
@@ -619,7 +630,7 @@ def _condition_key_label(key: str, fate: Optional[str] = None) -> str:
 
 def _condition_bucket(meta: bfh.ExperimentMetadata) -> str:
     if meta.condition_type == "ASP":
-        return "ASP"
+        return utils.asp_key(meta.pressure)
     return f"EP-pre {_pulse_tag(meta.voltage, meta.duration_label, meta.pressure)}"
 
 def _condition_bucket_fate(meta: bfh.ExperimentMetadata, fate_status: str) -> str:
@@ -630,7 +641,7 @@ def _condition_bucket_fate(meta: bfh.ExperimentMetadata, fate_status: str) -> st
     mechanics can be compared between the two outcomes.
     """
     if meta.condition_type == "ASP":
-        return "ASP"
+        return utils.asp_key(meta.pressure)
     base = f"EP-pre {_pulse_tag(meta.voltage, meta.duration_label, meta.pressure)}"
     if fate_status == "ruptured_post":
         return f"{base} (ruptured)"
@@ -638,7 +649,7 @@ def _condition_bucket_fate(meta: bfh.ExperimentMetadata, fate_status: str) -> st
 
 def _row_bucket(row: pd.Series) -> str:
     if row.get('Condition_Type') == 'ASP':
-        return "ASP"
+        return utils.asp_key(row.get('Pressure_Pa'))
     return f"EP-pre {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
 
 def _row_bucket_fate(row: pd.Series) -> str:
@@ -649,7 +660,7 @@ def _row_bucket_fate(row: pd.Series) -> str:
     since there is no pulse under aspiration alone.
     """
     if row.get('Condition_Type') == 'ASP':
-        return "ASP"
+        return utils.asp_key(row.get('Pressure_Pa'))
     base = f"EP-pre {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
     if row.get('Fate_Status') == "ruptured_post":
         return f"{base} (ruptured)"
@@ -680,7 +691,7 @@ def _parse_bucket_to_style(bucket_label: str) -> Tuple[str, str]:
     so a mistyped bucket surfaces as a plot in the WT-ASP colour rather
     than a crash.
     """
-    if bucket_label == 'ASP':
+    if utils.is_asp_key(bucket_label):
         return ('ASP', 'intact')
     label = str(bucket_label).lower()
     # Fate
@@ -750,7 +761,7 @@ def _bucket_to_folder_key(bucket_label: str) -> str:
     folder key used by ``output_dir_map``. Returns one of 'ASP', '100us', '5ms',
     '10ms', '100ms', '1ms', or '' (unknown -> caller falls back to combined).
     """
-    if bucket_label == 'ASP':
+    if utils.is_asp_key(bucket_label):
         return 'ASP'
     for tok in ('100us', '5ms', '10ms', '100ms', '1ms'):
         if tok in bucket_label:
@@ -938,8 +949,9 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
     if not bucketed_traces:
         return
 
-    ep_buckets = sorted((k for k in bucketed_traces.keys() if k != "ASP"), key=_bucket_sort_key)
-    ordered_buckets = (["ASP"] if "ASP" in bucketed_traces else []) + ep_buckets
+    ep_buckets = sorted((k for k in bucketed_traces.keys() if not utils.is_asp_key(k)), key=_bucket_sort_key)
+    ordered_buckets = sorted((k for k in bucketed_traces if utils.is_asp_key(k)),
+                             key=_bucket_sort_key) + ep_buckets
 
     # Infer cell_type from the grouped_data cohort so the marker follows
     # the (Treatment) axis. Colour follows (protocol) via the bucket parser
@@ -996,14 +1008,14 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
         # Colour routing follows the reference: NO_PULSE for ASP,
         # PULSE_TRACE_PALETTE for EP, fate drives linestyle.
         protocol, fate = _parse_bucket_to_style(bucket)
-        if bucket == 'ASP':
-            colour = bp.NO_PULSE_COLOUR
+        if utils.is_asp_key(bucket):
+            colour = _asp_colour(bp.NO_PULSE_COLOUR, bucket)
             fate_key = 'baseline'
         else:
             colour = bp.PULSE_TRACE_PALETTE.get(('EP', protocol),
                                                  bp.PULSE_100US_COLOUR)
             fate_key = fate
-        is_baseline = (bucket == 'ASP') and (len(ep_buckets) > 0)
+        is_baseline = utils.is_asp_key(bucket) and (len(ep_buckets) > 0)
 
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                           fate=fate_key,
@@ -1078,8 +1090,7 @@ def plot_thesis_mi_parameter_boxplots(mechanics_df: pd.DataFrame,
     df['Winner_Slope']   = df.apply(_mi_winner_slope, axis=1)
 
     buckets_present = df['Bucket'].unique().tolist()
-    ep_buckets = sorted(b for b in buckets_present if b != 'ASP')
-    order = (['ASP'] if 'ASP' in buckets_present else []) + ep_buckets
+    order = sorted(buckets_present, key=_bucket_sort_key)
 
     fig_w = max(12, 2.4 * len(order) + 4)
     fig, axes = plt.subplots(1, 2, figsize=(fig_w, 6))
@@ -1314,7 +1325,7 @@ def _pulse_time_from_entry(trap: bfh.TrapData) -> float:
 def _trap_bucket_wholetrace(trap: bfh.TrapData) -> str:
     meta = trap.metadata
     if meta.condition_type == 'ASP':
-        return 'ASP'
+        return utils.asp_key(meta.pressure)
     is_post = bool(getattr(trap, 'post_pulse_entry', False))
     prefix = 'EP-post' if is_post else 'EP-whole'
     return f"{prefix} {_pulse_tag(meta.voltage, meta.duration_label, meta.pressure)}"
@@ -1329,7 +1340,7 @@ def _mi_whole_winner_r2(row: pd.Series) -> float:
 
 def _row_bucket_wholetrace(row: pd.Series) -> str:
     if row.get('Condition_Type') == 'ASP':
-        return 'ASP'
+        return utils.asp_key(row.get('Pressure_Pa'))
     is_post = bool(row.get('Post_Pulse_Entry_Flag', False))
     prefix = 'EP-post' if is_post else 'EP-whole'
     return f"{prefix} {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
@@ -1342,7 +1353,7 @@ def _row_bucket_wholetrace_fate(row: pd.Series) -> str:
     as 'ASP' regardless of fate.
     """
     if row.get('Condition_Type') == 'ASP':
-        return 'ASP'
+        return utils.asp_key(row.get('Pressure_Pa'))
     is_post = bool(row.get('Post_Pulse_Entry_Flag', False))
     prefix = 'EP-post' if is_post else 'EP-whole'
     base = f"{prefix} {_pulse_tag(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))}"
@@ -1353,8 +1364,8 @@ def _row_bucket_wholetrace_fate(row: pd.Series) -> str:
 def _wholetrace_bucket_color(bucket: str,
                               ep_whole_index: int,
                               ep_post_index: int) -> str:
-    if bucket == 'ASP':
-        return MI_ASP_COLOR
+    if utils.is_asp_key(bucket):
+        return _asp_colour(MI_ASP_COLOR, bucket)
     if bucket.startswith('EP-whole'):
         return MI_EP_COLOR_RAMP[ep_whole_index % len(MI_EP_COLOR_RAMP)] if MI_EP_COLOR_RAMP else 'red'
     if bucket.startswith('EP-post'):
@@ -1364,7 +1375,8 @@ def _wholetrace_bucket_color(bucket: str,
 def _wholetrace_bucket_order(buckets_present: list) -> list:
     ep_whole = sorted((b for b in buckets_present if b.startswith('EP-whole')), key=_bucket_sort_key)
     ep_post  = sorted((b for b in buckets_present if b.startswith('EP-post')), key=_bucket_sort_key)
-    return (['ASP'] if 'ASP' in buckets_present else []) + ep_whole + ep_post
+    asp = sorted((b for b in buckets_present if utils.is_asp_key(b)), key=_bucket_sort_key)
+    return asp + ep_whole + ep_post
 
 def plot_thesis_mi_wholetrace_parameter_boxplots(mechanics_df: pd.DataFrame,
                                                    output_dir: Path) -> None:
@@ -1609,14 +1621,14 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
         # Colour routing matches the reference: NO_PULSE for ASP,
         # PULSE_TRACE_PALETTE for EP-whole/EP-post, fate drives linestyle.
         protocol, fate = _parse_bucket_to_style(bucket)
-        if bucket == 'ASP':
-            colour = bp.NO_PULSE_COLOUR
+        if utils.is_asp_key(bucket):
+            colour = _asp_colour(bp.NO_PULSE_COLOUR, bucket)
             fate_key = 'baseline'
         else:
             colour = bp.PULSE_TRACE_PALETTE.get(('EP', protocol),
                                                  bp.PULSE_100US_COLOUR)
             fate_key = fate
-        is_baseline = (bucket == 'ASP') and has_ep
+        is_baseline = utils.is_asp_key(bucket) and has_ep
 
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                           fate=fate_key,
@@ -1830,7 +1842,7 @@ def plot_thesis_mechanics_vs_uptake_mi(mechanics_df: pd.DataFrame, output_dir: P
         if len(sub_df) < 5:
             continue
 
-        bucket_colour = MI_ASP_COLOR if bucket == 'ASP' else (
+        bucket_colour = _asp_colour(MI_ASP_COLOR, bucket) if utils.is_asp_key(bucket) else (
             MI_EP_COLOR_RAMP[0] if MI_EP_COLOR_RAMP else utils.MFA_COLORS['medium_red']
         )
 
@@ -1986,7 +1998,7 @@ def plot_thesis_spatial_mechanics_uptake(mechanics_df: pd.DataFrame, output_dir:
         # spatial trends in the electroporated cells; ASP is covered by the
         # mean I(t) uptake trace (which shows dye uptake in ASP is
         # essentially flat and only appears after a pulse).
-        if bucket == 'ASP':
+        if utils.is_asp_key(bucket):
             continue
         if len(sub_df) < 5:
             continue
@@ -1995,8 +2007,8 @@ def plot_thesis_spatial_mechanics_uptake(mechanics_df: pd.DataFrame, output_dir:
         fig = plt.figure(figsize=(22, 7))
         fig.suptitle(f"Protrusion Spatial Trends: {bucket}", fontweight='bold', y=0.98, fontsize=14)
         
-        if bucket == 'ASP':
-            color = MI_ASP_COLOR
+        if utils.is_asp_key(bucket):
+            color = _asp_colour(MI_ASP_COLOR, bucket)
         else:
             color = MI_EP_COLOR_RAMP[0] if MI_EP_COLOR_RAMP else 'red'
             
@@ -2473,7 +2485,7 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
             if key not in accepted or meta.treatment not in _TREATMENT_ORDER:
                 continue
             if meta.condition_type == 'ASP':
-                cond, t_pulse = 'ASP', None
+                cond, t_pulse = utils.asp_key(meta.pressure), None
             else:
                 cond = utils.condition_key(meta.voltage, meta.duration_label, meta.pressure)
                 ad = getattr(trap, 'actin_data', {}) or {}
@@ -2491,9 +2503,9 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
                     if t.size < 5:
                         continue
                 groups.setdefault((meta.treatment, cond), {'Body': [], 'Prot': []})[region].append((t, y))
-                if cond == 'ASP' and len(t) and t[-1] > max_t_seen:
+                if utils.is_asp_key(cond) and len(t) and t[-1] > max_t_seen:
                     max_t_seen = float(t[-1])
-                elif cond != 'ASP':
+                elif not utils.is_asp_key(cond):
                     max_t_seen = max(max_t_seen, float(t[-1]))
 
     t_cap = global_asp_dur if global_asp_dur is not None else max_t_seen
@@ -2521,7 +2533,7 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
 
     def _order(k):
         t, c = k
-        rank = -999 if c == 'ASP' else -utils.condition_rank(c)
+        rank = -999 + utils.asp_rank(c) if utils.is_asp_key(c) else -utils.condition_rank(c)
         return (_TREATMENT_ORDER.index(t), rank)
 
     fig, axes = plt.subplots(1, 2, figsize=(8.0, 3.2), sharey=True)
@@ -2529,14 +2541,15 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
     several_treatments = len({t for t, _ in groups}) > 1
     for ax, region in zip(axes, ('Body', 'Prot')):
         for (treatment, cond) in sorted(groups, key=_order):
-            mu, sd, n = _aggregate(groups[(treatment, cond)][region], cond == 'ASP')
+            is_asp = utils.is_asp_key(cond)
+            mu, sd, n = _aggregate(groups[(treatment, cond)][region], is_asp)
             if mu is None:
                 continue
             colour = utils.get_style_color(treatment, cond)
-            label = "No pulse" if cond == 'ASP' else f"{_arm_label(cond)}, before pulse"
+            label = utils.asp_label(cond) if is_asp else f"{_arm_label(cond)}, before pulse"
             if several_treatments:
                 label = f"{treatment}: {label}"
-            ax.plot(common_t, mu, color=colour, lw=1.6, ls='-' if cond == 'ASP' else '--',
+            ax.plot(common_t, mu, color=colour, lw=1.6, ls='-' if is_asp else '--',
                     marker=utils.protocol_marker(cond), markevery=max(1, len(common_t) // 10),
                     markersize=utils.SYMBOL_SIZE * 0.8, label=f"{label} (n={n})")
             ax.fill_between(common_t, mu - sd, mu + sd, color=colour, alpha=0.12, linewidth=0)
@@ -3527,11 +3540,9 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
                 continue
 
             if meta.condition_type == 'ASP' and key in asp_pairs:
-                # ASP is used as baseline for every EP pulse condition
-                for dl in ep_durations_present.copy():
-                    traces.setdefault((dl, 'asp_baseline'), []).append((t_zeroed, L))
-                # Also keep for later assignment once we know all durations
-                traces.setdefault(('__ALL_ASP__', 'asp_baseline'), []).append((t_zeroed, L))
+                # the baseline of every pulse condition at the same pressure;
+                # assigned once all conditions are known
+                traces.setdefault((utils.asp_key(meta.pressure), '__asp__'), []).append((t_zeroed, L))
             elif meta.condition_type == 'EP' and key in ep_pairs:
                 fate_row = ep_pass.loc[
                     (ep_pass['Experiment_Folder'] == meta.full_path.name)
@@ -3551,11 +3562,11 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
                     pulse_times.setdefault(dl, []).append(pt)
 
     # Fill in ASP baseline for durations that appeared after ASP was collected
-    asp_all = traces.get(('__ALL_ASP__', 'asp_baseline'), [])
+    asp_by_key = {k: v for (k, kind), v in traces.items() if kind == '__asp__'}
+    for k in asp_by_key:
+        traces.pop((k, '__asp__'))
     for dl in ep_durations_present:
-        if (dl, 'asp_baseline') not in traces:
-            traces[(dl, 'asp_baseline')] = asp_all
-    traces.pop(('__ALL_ASP__', 'asp_baseline'), None)
+        traces[(dl, 'asp_baseline')] = asp_by_key.get(utils.control_key(dl), [])
 
     durations = sorted(ep_durations_present, key=utils._condition_sort_key)
     if not durations:
@@ -3623,7 +3634,7 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
         # dashed + open marker for ruptured. New-convention labels.
         ep_colour = bp.PULSE_TRACE_PALETTE.get(('EP', str(dl)), bp.PULSE_100US_COLOUR)
 
-        nopulse_label   = bp.format_condition_label(condition_type='ASP')
+        nopulse_label   = utils.asp_label(utils.control_key(dl))
         # the panel title names the pulse; the legend only the fate
         ep_intact_label = 'Intact'
         ep_rupt_label   = 'Ruptured'
@@ -3756,7 +3767,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     #   3. Truncate to the shared global_pre_dur window, which is now
     #      measured from cell entry.
     # -----------------------------------------------------------------
-    traces: Dict[object, list] = {'asp': []}
+    traces: Dict[object, list] = {}   # aspiration-only: 'ASP' / 'ASP_<p>Pa'; pulses: (ck, fate)
     for gk, traps in grouped_data.items():
         if not traps:
             continue
@@ -3775,7 +3786,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
                     m = t <= global_pre_dur
                     t, L = t[m], L[m]
                 if len(t) > 0:
-                    traces['asp'].append((t, L))
+                    traces.setdefault(utils.asp_key(meta.pressure), []).append((t, L))
  
             elif meta.condition_type == 'EP' and key in fate_of:
                 pf = meta.pulse_frame
@@ -3843,12 +3854,13 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
     if global_pre_dur is not None:
         ax.axvspan(0, float(global_pre_dur), color='0.92', alpha=0.5, zorder=0)
 
-    nopulse_label = bp.format_condition_label(condition_type='ASP')
-    # (traces key, colour, fate, is_baseline, label, protocol): no pulse, then
+    # (traces key, colour, fate, is_baseline, label, protocol): no pulse (one
+    # per aspiration pressure when the run uses several), then
     # the pulses shortest first, lowest voltage first; intact before ruptured.
     # Every condition has its own shade and marker (utils.condition_key).
-    ep_keys = sorted({k[0] for k in traces if k != 'asp'}, key=utils._condition_sort_key)
-    plot_order = [('asp', bp.NO_PULSE_COLOUR, 'baseline', bool(ep_keys), nopulse_label, 'ASP')]
+    ep_keys = sorted({k[0] for k in traces if isinstance(k, tuple)}, key=utils._condition_sort_key)
+    plot_order = [(a, _asp_colour(bp.NO_PULSE_COLOUR, a), 'baseline', bool(ep_keys), utils.asp_label(a), a)
+                  for a in sorted((k for k in traces if not isinstance(k, tuple)), key=utils.asp_rank)]
     for ck in ep_keys:
         colour = bp.PULSE_TRACE_PALETTE.get(('EP', ck), bp.PULSE_100US_COLOUR)
         for fate in ('intact', 'ruptured_post'):
@@ -3936,8 +3948,12 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
     asp_mask = ((mi_pass['Condition_Type'] == 'ASP')
                 & (mi_pass['Treatment'] == bp.base_treatment(mechanics_df))
                 & (mi_pass['Fate_Status'] == 'intact'))
-    asp_pairs = set(zip(mi_pass.loc[asp_mask, 'Experiment_Folder'],
-                        mi_pass.loc[asp_mask, 'Trap_ID']))
+    asp_rows = mi_pass.loc[asp_mask]
+    asp_of = [utils.asp_key(p) for p in (asp_rows['Pressure_Pa'] if 'Pressure_Pa' in asp_rows.columns
+                                         else [None] * len(asp_rows))]
+    asp_pairs: Dict[str, set] = {}
+    for a, f, t in zip(asp_of, asp_rows['Experiment_Folder'], asp_rows['Trap_ID']):
+        asp_pairs.setdefault(a, set()).add((f, t))
 
     def _ep_pairs(ck: str, fate: str) -> set:
         m = mi_pass.loc[(mi_pass['Condition_Type'] == 'EP') & (mi_pass['Fate_Status'] == fate)]
@@ -3951,8 +3967,8 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
     # no pulse, then every pulse condition present (shortest first; for one
     # duration the lowest voltage first; pressure when the pulses use
     # several), intact and ruptured. Each condition has its own shade and marker.
-    nopulse_label = bp.format_condition_label(condition_type='ASP')
-    cohort_defs = [('asp', asp_pairs, bp.NO_PULSE_COLOUR, 'baseline', nopulse_label, 'ASP')]
+    cohort_defs = [(a, asp_pairs[a], _asp_colour(bp.NO_PULSE_COLOUR, a), 'baseline', utils.asp_label(a), a)
+                   for a in sorted(asp_pairs, key=utils.asp_rank)]
     ep_rows = mi_pass.loc[mi_pass['Condition_Type'] == 'EP']
     pulses_here = sorted({utils.condition_key(v, d, pr) for v, d, pr in
                           zip(ep_rows['Voltage_V'], ep_rows['Duration_label'],
@@ -4042,7 +4058,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
         sd_masked = sd[mask]
         # No-pulse cohort reads as baseline (dimmed) so the EP cohorts
         # visually dominate the comparison.
-        is_baseline = (cohort_key == 'asp')
+        is_baseline = utils.is_asp_key(cohort_key)
         lkw = bp.build_trace_line_kwargs(pulse_colour=colour,
                                           fate=fate, treatment=bp.base_treatment(mechanics_df),
                                           is_baseline=is_baseline, protocol=protocol)
@@ -4699,7 +4715,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
 
             # Bucket: ASP, or one bucket per pulse (voltage, duration)
             if meta.condition_type == 'ASP':
-                cond_key = 'ASP'
+                cond_key = utils.asp_key(meta.pressure)
             elif meta.condition_type == 'EP':
                 ck = utils.condition_key(meta.voltage, meta.duration_label, meta.pressure)
                 cond_key = f"EP_{ck}"
@@ -4777,11 +4793,12 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
     # ASP first, then pulses by duration and voltage; each pulse its shade
     # of the pulse palette and its marker (utils.protocol_marker).
     ep_keys = sorted(cond_meta, key=lambda k: utils._condition_sort_key(cond_meta[k]))
-    conditions = (['ASP'] if 'ASP' in per_cond_traces else []) + ep_keys
-    cond_colour = {'ASP': utils.MFA_COLORS['light_grey']}
-    cond_edge = {'ASP': '0.4'}
-    cond_label = {'ASP': 'ASP (no pulse)'}
-    cond_marker = {'ASP': utils.protocol_marker('ASP')}
+    asp_keys = sorted((k for k in per_cond_traces if utils.is_asp_key(k)), key=utils.asp_rank)
+    conditions = asp_keys + ep_keys
+    cond_colour = {k: _asp_colour(utils.MFA_COLORS['light_grey'], k) for k in asp_keys}
+    cond_edge = {k: _asp_colour('0.4', k) for k in asp_keys}
+    cond_label = {k: utils.asp_label(k) for k in asp_keys}
+    cond_marker = {k: utils.protocol_marker(k) for k in asp_keys}
     for k in ep_keys:
         ck = cond_meta[k]
         c = bp.PULSE_TRACE_PALETTE[('EP', ck)]

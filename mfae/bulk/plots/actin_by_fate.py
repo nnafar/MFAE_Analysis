@@ -186,12 +186,13 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
         df = pd.concat([asp, df], ignore_index=True)
     # One block per pulse condition (voltage, length, and pressure when there
     # are several), so 50, 100 and 150 V at 1 ms stay apart.
-    df['Arm'] = [_ASP_DUR if f == _ASP_FATE else _arm(v, d, p) for f, v, d, p in
+    # the aspiration-only control: one block per pressure when the run uses several
+    df['Arm'] = [utils.asp_key(p) if f == _ASP_FATE else _arm(v, d, p) for f, v, d, p in
                  zip(df['Fate_Status'], df.get('Voltage_V', pd.Series(np.nan, index=df.index)),
                      df['Duration_label'], df.get('Pressure_Pa', pd.Series(np.nan, index=df.index)))]
 
     durations_present = sorted(
-        (d for d in df['Arm'].dropna().astype(str).unique() if d != _ASP_DUR),
+        (d for d in df['Arm'].dropna().astype(str).unique() if not utils.is_asp_key(d)),
         key=_arm_sort_key)
     if not durations_present:
         logger.warning(
@@ -201,8 +202,8 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
     def _blocks(treatment):
         """(fate, duration) blocks of one treatment: control first, then fate x pulse."""
         out = []
-        if ((df['Treatment'] == treatment) & (df['Fate_Status'] == _ASP_FATE)).any():
-            out.append((_ASP_FATE, _ASP_DUR))
+        here = df.loc[(df['Treatment'] == treatment) & (df['Fate_Status'] == _ASP_FATE), 'Arm']
+        out += [(_ASP_FATE, a) for a in sorted(set(here.astype(str)), key=utils.asp_rank)]
         out += [(f, d) for f in _FATE_ORDER for d in durations_present]
         return out
 
@@ -238,10 +239,13 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
             xticks.extend([p_pre, p_post])
             # Compact two-line label so ticks don't collide.
             if fate == _ASP_FATE:
-                block_labels.append((cursor + 0.5, "No pulse"))
+                block_labels.append((cursor + 0.5, utils.asp_label(dur).replace(', ', '\n', 1)))
                 xticklabels.extend(["before", "after"])
             else:
-                block_labels.append((cursor + 0.5, f"{_arm_label(dur)}\n{_FATE_TICK_LABEL[fate]}"))
+                # '50 V, 1 ms' on one line, the pressure (if any) and fate below
+                parts = _arm_label(dur).split(', ')
+                head = ', '.join(parts[:2])
+                block_labels.append((cursor + 0.5, '\n'.join([head] + parts[2:] + [_FATE_TICK_LABEL[fate]])))
                 xticklabels.extend(["pre", "post"])
             cursor += 2.6  # duration-block width
         cursor += 1.6 + 2.4  # extra gap between treatments
@@ -281,7 +285,7 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
 
                     # Grammar routing: colour follows (treatment, dur);
                     # fate encoded via linestyle / marker fill.
-                    proto = 'ASP' if fate == _ASP_FATE else dur
+                    proto = dur   # an aspiration-only block's dur is its asp key
                     lkw = utils.get_line_kwargs(
                         treatment, proto,
                         fate='intact' if fate == _ASP_FATE else fate,
@@ -613,7 +617,14 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
     traces: Dict[Tuple[str, str, str, str], list] = {}
     durations_seen: set = set()
     from mfae.bulk import mechanics as bm
-    control_t = bm.typical_pulse_time(grouped_data)
+    control_times: Dict[str, Optional[float]] = {}
+
+    def control_t(meta):
+        """Typical pulse time at this aspiration-only cell's pressure."""
+        k = utils.asp_key(getattr(meta, 'pressure', None))
+        if k not in control_times:
+            control_times[k] = bm.typical_pulse_time(grouped_data, getattr(meta, 'pressure', None))
+        return control_times[k]
 
     for gk, traps in grouped_data.items():
         if not traps:
@@ -627,8 +638,9 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
             meta = trap.metadata
             key = (meta.full_path.name, trap.trap_id)
             if cond_type == 'ASP':
-                # Aspiration-only control, drawn in every pulse panel.
-                fate, duration = _ASP_FATE, _ASP_DUR
+                # Aspiration-only control, drawn in every pulse panel at
+                # its pressure (all of them when the controls are not split).
+                fate, duration = _ASP_FATE, utils.asp_key(getattr(meta, 'pressure', None))
             else:
                 fate = fate_map.get(key)
                 duration = _arm(meta.voltage, meta.duration_label, meta.pressure)
@@ -649,8 +661,8 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
             pf = meta.pulse_frame
             if 0 < pf < len(t_raw):
                 t_pulse_zero = t_raw - t_raw[pf]
-            elif cond_type == 'ASP' and control_t:
-                t_pulse_zero = t_raw - t_raw[0] - control_t
+            elif cond_type == 'ASP' and control_t(meta):
+                t_pulse_zero = t_raw - t_raw[0] - control_t(meta)
             else:
                 continue
 
@@ -727,7 +739,7 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
 
             for treatment in _TREATMENT_ORDER:
                 for fate in (_ASP_FATE,) + tuple(_FATE_ORDER):
-                    d_key = _ASP_DUR if fate == _ASP_FATE else dur
+                    d_key = utils.control_key(dur) if fate == _ASP_FATE else dur
                     mu, sd, n = _agg(
                         traces.get((treatment, fate, d_key, region), [])
                     )
@@ -738,7 +750,7 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
                             treatment, 'ASP', size=utils.SYMBOL_SIZE)
                         lkw['color'] = '0.45'
                         lkw['markerfacecolor'] = '0.45'
-                        label = f"{treatment} aspiration only (n={n})"
+                        label = f"{treatment} aspiration only{utils.asp_pressure_text(utils.asp_pressure(d_key))} (n={n})"
                     else:
                         any_data_this_dur = True
                         lkw = utils.get_line_kwargs(

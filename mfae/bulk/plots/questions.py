@@ -62,7 +62,8 @@ def _cohort(mechanics_df: pd.DataFrame, need: List[str]) -> pd.DataFrame:
 
 def _colour_marker(row: pd.Series):
     if row['Condition_Type'] == 'ASP':
-        return utils.get_style_color(str(row['Treatment']), 'ASP'), utils.protocol_marker('ASP')
+        a = utils.asp_key(row.get('Pressure_Pa'))
+        return utils.get_style_color(str(row['Treatment']), a), utils.protocol_marker(a)
     key = utils.condition_key(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))
     return utils.get_style_color(str(row['Treatment']), key), utils.protocol_marker(key)
 
@@ -311,6 +312,7 @@ def _pulse_panels(grouped_data) -> List[tuple]:
     keys = sorted(metas, key=lambda k: dr._pulse_sort_key(metas[k]))
     return [(bp.format_condition_label(condition_type='EP', voltage_v=metas[k].voltage,
                                        duration_label=metas[k].duration_label,
+                                       pressure_pa=getattr(metas[k], 'pressure', None),
                                        include_voltage=True), k) for k in keys]
 
 
@@ -322,18 +324,25 @@ def plot_uptake_by_region(grouped_data, output_dir: Path, treatment: str) -> Opt
     """
     from mfae.bulk import mechanics as bm
     from mfae.bulk.plots import dye_regions as dr
-    control_t = bm.typical_pulse_time(grouped_data)
-    panels = [(bp.format_condition_label(condition_type='ASP'), dr.ASP_PULSE)] + _pulse_panels(grouped_data)
-    data = [(lab, dr.mean_region_traces(grouped_data, treatment, key, control_t=control_t))
+    # one control panel per aspiration pressure (one in all when not split)
+    asp_keys = sorted({utils.asp_key(getattr(trap.metadata, 'pressure', None))
+                       for traps in grouped_data.values() for trap in traps or []
+                       if trap.metadata.condition_type == 'ASP'
+                       and trap.metadata.treatment == treatment}, key=utils.asp_rank)
+    panels = [(utils.asp_label(a), a) for a in asp_keys] + _pulse_panels(grouped_data)
+    data = [(lab, dr.mean_region_traces(
+                grouped_data, treatment, key,
+                control_t=bm.typical_pulse_time(grouped_data, utils.asp_pressure(key))
+                if utils.is_asp_key(key) else None))
             for lab, key in panels]
-    data = [(lab, d) for lab, d in data if d]
-    if not data or all(lab == panels[0][0] for lab, _ in data):
+    data = [(lab, k, d) for (lab, d), (_l, k) in zip(data, panels) if d]
+    if not data or all(utils.is_asp_key(k) for _l, k, _d in data):
         logger.warning(f"Uptake by region skipped for {treatment}: no pulsed cells with dye traces.")
         return None
     rows, cols = _grid(len(data), 3)
     fig, axes = plt.subplots(rows, cols, figsize=(3.0 * cols, 2.5 * rows),
                              sharex=True, sharey=True, squeeze=False)
-    for ax, (lab, d) in zip(axes.flat, data):
+    for ax, (lab, _k, d) in zip(axes.flat, data):
         for R in dr.DYE_REGIONS:
             if R not in d:
                 continue
@@ -500,13 +509,13 @@ def scatter_grid(panels: List[dict], out_path: Path, note: str = '',
 
 def _arm_of_row(row) -> str:
     if row.get('Condition_Type') == 'ASP':
-        return 'ASP'
+        return utils.asp_key(row.get('Pressure_Pa'))
     return utils.condition_key(row.get('Voltage_V'), row.get('Duration_label'), row.get('Pressure_Pa'))
 
 
 def _arm_label(arm: str) -> str:
     from mfae.bulk.plots.actin_by_fate import _arm_label as lab
-    return 'No pulse' if arm == 'ASP' else lab(arm)
+    return utils.asp_label(arm) if utils.is_asp_key(arm) else lab(arm)
 
 
 def plot_parameter_correlation_scatter(mechanics_df: pd.DataFrame, output_dir: Path) -> Optional[Path]:
@@ -566,7 +575,16 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
         return []
     keep = {(f, int(t)): (r['Category'], r['Fate_Status'])
             for f, t, r in zip(df['Experiment_Folder'], df['Trap_ID'], df.to_dict('records'))}
-    control_t = bm.typical_pulse_time(grouped_data)
+    times = {}
+
+    def control_t(meta):
+        """Typical pulse time at this aspiration-only cell's pressure."""
+        p = getattr(meta, 'pressure', None)
+        k = utils.asp_key(p)
+        if k not in times:
+            times[k] = bm.typical_pulse_time(grouped_data, p)
+        return times[k]
+
     cells = {}
     for traps in grouped_data.values():
         for trap in traps or []:
@@ -582,8 +600,8 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
                 continue
             if 0 < meta.pulse_frame < n:
                 ta = t - t[meta.pulse_frame]
-            elif meta.condition_type == 'ASP' and control_t:
-                ta = t - t[0] - control_t
+            elif meta.condition_type == 'ASP' and control_t(meta):
+                ta = t - t[0] - control_t(meta)
             else:
                 continue
             fit = bm.creep_fits(ta, y)
@@ -623,8 +641,10 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
                              f"equal windows, first {bm.CREEP_SKIP_S:g} s after the pulse left out.",
                  ha='center', va='top', fontsize=6.5)
         arm = _arm_of_row(df[df['Category'] == cat].iloc[0])
-        tag = 'aspiration' if arm == 'ASP' else arm
-        fate_tag = '' if arm == 'ASP' else ('_' + ('ruptured' if '(Ruptured)' in cat else 'intact'))
+        is_asp = utils.is_asp_key(arm)
+        p = utils.asp_pressure(arm)
+        tag = (f"aspiration_{p:g}Pa" if p is not None else 'aspiration') if is_asp else arm
+        fate_tag = '' if is_asp else ('_' + ('ruptured' if '(Ruptured)' in cat else 'intact'))
         out = Path(output_dir) / f"Creep_rate_fits_per_cell_{tag}{fate_tag}.pdf"
         out.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(out, bbox_inches='tight')

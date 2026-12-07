@@ -5,7 +5,7 @@ Mechanics fitting module for bulk MFAE analysis.
 
 import math
 import logging
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -13,6 +13,7 @@ from scipy.ndimage import median_filter
 from scipy.optimize import curve_fit
 
 from mfae.bulk import loader as bfh
+from mfae.bulk import utils
 
 logger = logging.getLogger(__name__)
 
@@ -1441,19 +1442,26 @@ def _apply_actin_summaries(row: dict,
     row['Actin_Prot_PrePulse_F0Norm']  = _mean_norm(prot, slice(0, pf),  f0_prot)
     row['Actin_Prot_PostPulse_F0Norm'] = _mean_norm(prot, slice(pf, n),  f0_prot)
 
-def typical_pulse_time(grouped_data: Dict) -> Optional[float]:
+def typical_pulse_time(grouped_data: Dict, pressure: Any = None) -> Optional[float]:
     """Median time of the pulse after the start of aspiration, over pulsed cells.
 
     Aspirated cells without a pulse frame get their creep-rate windows around
-    this time, so they serve as a control for the pulse.
+    this time, so they serve as a control for the pulse. With a pressure, and
+    the aspiration-only controls split by pressure, only the pulsed cells at
+    that pressure count (all of them if none was pulsed at it).
     """
-    times = []
+    want = utils._num(pressure) if utils.ASP_SPLIT_BY_PRESSURE else None
+    times, here = [], []
     for traps in grouped_data.values():
         for trap in traps:
             meta = trap.metadata
             t = np.asarray(trap.protrusion_data.get('Time_s', []), dtype=float)
             if meta.condition_type == 'EP' and 0 < meta.pulse_frame < len(t):
                 times.append(float(t[meta.pulse_frame] - t[0]))
+                if want is not None and utils._num(getattr(meta, 'pressure', None)) == want:
+                    here.append(times[-1])
+    if here:
+        return float(np.median(here))
     return float(np.median(times)) if times else None
 
 
@@ -1473,10 +1481,19 @@ def run_all_mechanics(grouped_data: Dict,
         f"(r_eff = {r_eff:.3f} um, C = {C}, R² floor = {r2_floor}) ..."
     )
 
-    control_pulse_time_s = typical_pulse_time(grouped_data)
+    control_times: Dict = {}
+
+    def _control_time(meta):
+        """The typical pulse time at this cell's pressure (aspiration-only cells)."""
+        p = getattr(meta, 'pressure', None) if meta.condition_type == 'ASP' else None
+        k = utils.asp_key(p)
+        if k not in control_times:
+            control_times[k] = typical_pulse_time(grouped_data, p)
+        return control_times[k]
 
     for key, traps in grouped_data.items():
         for trap in traps:
+            control_pulse_time_s = _control_time(trap.metadata)
             try:
                 row = _run_trap_mechanics(
                     trap, r_eff, C, r2_floor=r2_floor,

@@ -54,11 +54,17 @@ MIN_TRACES = 3
 
 
 def _pulse_label(meta) -> str:
-    return f"{meta.voltage}V_{meta.duration_label}"
+    """'100V_5ms'; '100V_5ms_1100Pa' when this run's pulses use several pressures."""
+    label = f"{meta.voltage}V_{meta.duration_label}"
+    p = utils._num(getattr(meta, 'pressure', None))
+    if utils.SPLIT_BY_PRESSURE and p is not None:
+        label += f"_{p:g}Pa"
+    return label
 
 
-def _pulse_sort_key(meta) -> Tuple[float, float]:
-    return (float(meta.voltage), float(meta.duration))
+def _pulse_sort_key(meta) -> Tuple[float, float, float]:
+    return (float(meta.voltage), float(meta.duration),
+            utils._num(getattr(meta, 'pressure', None)) or 0.0)
 
 
 def dye_region_table(grouped_data: Dict) -> pd.DataFrame:
@@ -133,7 +139,8 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
     to their pulse frame if the folder gives one, else to control_t seconds
     after the start of the recording (the typical pulse time).
     """
-    is_ctrl = pulse == ASP_PULSE
+    is_ctrl = utils.is_asp_key(pulse)
+    ctrl_p = utils.asp_pressure(pulse)   # 'ASP_1900Pa': only the controls at 1900 Pa
     per_region: Dict[str, List[Tuple[np.ndarray, np.ndarray]]] = {R: [] for R in DYE_REGIONS}
     for _key, traps in (grouped_data.items() if grouped_data is not None else []):
         for trap in traps or []:
@@ -143,6 +150,8 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
                 continue
             if is_ctrl:
                 if ctype != 'ASP':
+                    continue
+                if ctrl_p is not None and utils._num(getattr(meta, 'pressure', None)) != ctrl_p:
                     continue
             elif ctype != 'EP' or _pulse_label(meta) != pulse or trap.fate_status != fate:
                 continue

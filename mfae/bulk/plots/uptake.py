@@ -132,6 +132,8 @@ def _pretty_duration(label: str) -> str:
 class _ConditionLabels(dict):
     """'ASP' -> 'ASP', a pulse condition -> '50 V, 1 ms', a bare duration -> 'EP 5 ms'."""
     def __missing__(self, key):
+        if utils.is_asp_key(key):      # 'ASP_1900Pa' -> 'ASP, 1900 Pa'
+            return f"ASP{utils.asp_pressure_text(utils.asp_pressure(key))}"
         if utils.is_condition_key(key):
             return _pretty_duration(key)
         return f"EP {_pretty_duration(key)}"
@@ -143,7 +145,14 @@ class _ConditionLabels(dict):
 # No pulse first, then the run's pulse conditions, strongest first
 # (utils.PULSE_CONDITIONS: voltage and duration, and pressure when there are
 # several), so 50, 100 and 150 V at 1 ms are separate groups.
-CONDITION_ORDER = _LiveOrder(lambda: ['ASP'] + _pulse_arms_strongest_first())
+def _asp_keys() -> list:
+    """The aspiration-only groups: one per pressure when they are split, else 'ASP'."""
+    if utils.ASP_SPLIT_BY_PRESSURE and utils.ASP_PRESSURES:
+        return [utils.asp_key(p) for p in utils.ASP_PRESSURES]
+    return ['ASP']
+
+
+CONDITION_ORDER = _LiveOrder(lambda: _asp_keys() + _pulse_arms_strongest_first())
 CONDITION_LABEL = _ConditionLabels({'ASP': 'ASP'})
 
 
@@ -207,7 +216,9 @@ def _condition_key(row: pd.Series) -> Optional[str]:
     """
     ct = row.get('Condition_Type')
     if ct == 'ASP':
-        return 'ASP'
+        key = utils.asp_key(row.get('Pressure_Pa'))
+        utils.asp_rank(key)                 # make sure it has a place
+        return key
     if ct == 'EP':
         return _arm_of(row)
     return None
@@ -1070,7 +1081,7 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
 
     # ---- Collect per-cell traces per condition ----------------------
     # Only EP buckets are relevant here — pulse alignment requires a pulse.
-    ep_conditions = tuple(c for c in CONDITION_ORDER if c != 'ASP')
+    ep_conditions = tuple(c for c in CONDITION_ORDER if not utils.is_asp_key(c))
 
     region_col = {'Body': 'Body_VolNorm', 'Prot': 'Protrusion_VolNorm'}
     traces: Dict[str, Dict[str, list]] = {
