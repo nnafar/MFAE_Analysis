@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 FATES = ('intact', 'ruptured_post')
 FATE_LABEL = {'intact': 'Intact', 'ruptured_post': 'Ruptured'}
-PL_R2_FLOOR = 0.80       # power-law fit quality for the whole-recording figure
+from mfae.bulk.mechanics import POWER_LAW_R2_FLOOR as PL_R2_FLOOR  # whole-recording power-law fit quality
 MATRIX_ALPHA = 0.05      # after Benjamini-Hochberg over the whole matrix
 MATRIX_MAX_AREA = 260.0
 
@@ -96,11 +96,15 @@ def plot_creep_rate_before_after(mechanics_df: pd.DataFrame, output_dir: Path) -
     """Paired creep rate (um/s) before and after the pulse, one panel per condition.
 
     Each line is one cell; the black bar is the median. The p value is a
-    Wilcoxon signed-rank test of after vs before within the panel.
+    Wilcoxon signed-rank test of after vs before within the panel. Only cells
+    whose two straight-line fits both have R² >= mechanics.CREEP_R2_FLOOR
+    (Creep_Fit_OK) are shown.
     """
-    df = _cohort(mechanics_df, ['Creep_Rate_Pre_um_s', 'Creep_Rate_Post_um_s'])
+    from mfae.bulk import mechanics as bm
+    df = _creep_cohort(mechanics_df)
     if df.empty:
-        logger.warning("Creep rate figure skipped: no cell has both creep rates.")
+        logger.warning("Creep rate figure skipped: no cell has both creep rates "
+                       f"with R² ≥ {bm.CREEP_R2_FLOOR:g}.")
         return None
     cats = bp._prepulse_category_order(df)
     rows, cols = _grid(len(cats))
@@ -137,8 +141,9 @@ def plot_creep_rate_before_after(mechanics_df: pd.DataFrame, output_dir: Path) -
     win = pd.to_numeric(df.get('Creep_Window_s'), errors='coerce')
     fig.text(0.5, -0.02,
              f"Linear fit over equal windows ending at the pulse and starting "
-             f"{_skip_s():g} s after it (median window {np.nanmedian(win):.0f} s). "
-             "Aspiration only: same windows around the typical pulse time.",
+             f"{_skip_s():g} s after it (median window {np.nanmedian(win):.0f} s); "
+             f"only cells with R² ≥ {bm.CREEP_R2_FLOOR:g} in both windows. "
+             "Aspiration only: same windows around the typical pulse time after entry.",
              ha='center', va='top', fontsize=7)
     fig.tight_layout()
     out = Path(output_dir) / "Creep_rate_before_vs_after_pulse.pdf"
@@ -147,6 +152,22 @@ def plot_creep_rate_before_after(mechanics_df: pd.DataFrame, output_dir: Path) -
     plt.close(fig)
     logger.info(f"  Saved: {out.name}")
     return out
+
+
+def _creep_cohort(mechanics_df: pd.DataFrame, gate: bool = True) -> pd.DataFrame:
+    """Cells with both creep rates; with `gate`, only those whose two line fits
+    pass the R² floor (Creep_Fit_OK). Logs how many were left out."""
+    df = _cohort(mechanics_df, ['Creep_Rate_Pre_um_s', 'Creep_Rate_Post_um_s'])
+    if df.empty or not gate:
+        return df
+    if 'Creep_Fit_OK' not in df.columns:
+        logger.warning("Creep_Fit_OK missing (old mechanics table): creep fits not gated by R².")
+        return df
+    ok = df['Creep_Fit_OK'].fillna(False).astype(bool)
+    if (~ok).any():
+        logger.info(f"Creep rate: {int((~ok).sum())} of {len(df)} cells left out "
+                    "(straight-line R² below the floor before or after the pulse).")
+    return df[ok]
 
 
 def _skip_s() -> float:
@@ -1027,10 +1048,12 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
 
     One figure per condition (no pulse, each pulse): the protrusion length
     around the pulse, the two fitted lines (before: dashed blue, after:
-    solid red) and both rates. Same cells as the summary figure.
+    solid red), both rates and both R². Every cell with both fits is shown;
+    those left out of the summary figure (R² below mechanics.CREEP_R2_FLOOR
+    in either window) are marked 'excluded' in red.
     """
     from mfae.bulk import mechanics as bm
-    df = _cohort(mechanics_df, ['Creep_Rate_Pre_um_s', 'Creep_Rate_Post_um_s'])
+    df = _creep_cohort(mechanics_df, gate=False)
     if df.empty:
         return []
     keep = {(f, int(t)): (r['Category'], r['Fate_Status'])
@@ -1086,8 +1109,12 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
                 xx = np.array([lo, hi])
                 ax.plot(xx, k * xx + b, color=colour, lw=1.5, ls=ls)
             ax.axvline(0, color='0.3', lw=0.6, ls=':')
-            ax.text(0.03, 0.97, f"{fit['pre'][0]:.3f} → {fit['post'][0]:.3f} µm/s",
+            ax.text(0.03, 0.97, f"{fit['pre'][0]:.3f} → {fit['post'][0]:.3f} µm/s\n"
+                                f"R² {fit['pre_r2']:.2f} / {fit['post_r2']:.2f}",
                     transform=ax.transAxes, ha='left', va='top', fontsize=5.5)
+            if min(fit['pre_r2'], fit['post_r2']) < bm.CREEP_R2_FLOOR:
+                ax.text(0.97, 0.03, 'excluded', transform=ax.transAxes, ha='right',
+                        va='bottom', fontsize=6, color='red', fontweight='bold')
             ax.text(0.5, 1.02, f"{meta.date}, chip {meta.chip}, exp. {meta.experiment_number}, trap {tid}",
                     transform=ax.transAxes, ha='center', va='bottom', fontsize=5.5)
             ax.tick_params(labelsize=5)
@@ -1099,7 +1126,8 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
             axes[-1, c].set_xlabel('Time from pulse (s)', fontsize=6)
         fig.tight_layout()
         fig.text(0.5, -0.01, f"{cat}: straight lines before (dashed) and after (solid) the pulse, "
-                             f"equal windows, first {bm.CREEP_SKIP_S:g} s after the pulse left out.",
+                             f"equal windows, first {bm.CREEP_SKIP_S:g} s after the pulse left out; "
+                             f"'excluded': R² < {bm.CREEP_R2_FLOOR:g} before or after (not in the summary figure).",
                  ha='center', va='top', fontsize=6.5)
         arm = _arm_of_row(df[df['Category'] == cat].iloc[0])
         is_asp = utils.is_asp_key(arm)

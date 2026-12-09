@@ -87,3 +87,19 @@ def test_supplementary_figures_get_their_own_subfolder(name, sub):
     dest = layout.destination(("_staging", "4_Whole_Trace", "All_conditions", name))
     assert dest[1:4] == ("Figures", "Supplementary", sub) and dest[-1] == name
     assert layout.is_core(name)
+
+
+def test_creep_fit_r2_gate():
+    t = np.arange(-100, 100, 1.0)
+    clean = bm.creep_rates(t, np.where(t < 0, 10 + 0.01 * t, 15 + 0.05 * t))
+    assert clean['Creep_R2_Pre'] == pytest.approx(1.0) and clean['Creep_Fit_OK']
+    rng = np.random.default_rng(0)
+    noisy = np.where(t < 0, 10 + 0.01 * t, 15 + rng.normal(0, 1.0, t.size))   # no line after
+    r = bm.creep_rates(t, noisy)
+    assert r['Creep_R2_Post'] < bm.CREEP_R2_FLOOR and not r['Creep_Fit_OK']
+    df = pd.DataFrame([dict(Condition_Type='EP', Treatment='WT', Fate_Status='intact',
+                            Duration_label='1ms', Voltage_V=50, Pressure_Pa=1100, **clean),
+                       dict(Condition_Type='EP', Treatment='WT', Fate_Status='intact',
+                            Duration_label='1ms', Voltage_V=50, Pressure_Pa=1100, **r)])
+    assert len(q._creep_cohort(df)) == 1
+    assert len(q._creep_cohort(df, gate=False)) == 2

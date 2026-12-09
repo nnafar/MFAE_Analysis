@@ -1812,10 +1812,10 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
                 return
         outcome_cols = [
             ('Uptake_Body_VolNorm_Uref',
-             r"Body uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
+             f"Body uptake $U({reference_time():g}\\,\\mathrm{{s}})$" + r" (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
             ('Uptake_Prot_VolNorm_Uref',
-             r"Protrusion uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
+             f"Protrusion uptake $U({reference_time():g}\\,\\mathrm{{s}})$" + r" (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
         ]
 
@@ -1969,7 +1969,10 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
                                      empty_n_size: int    = 14,
                                      ) -> None:
     """
-    2x2 matrix of scatter plots — whole-trace MI descriptors vs uptake.
+    2x2 matrix of scatter plots: the power law over the whole recording
+    (exponent b, prefactor a; fits with R² >= mechanics.POWER_LAW_R2_FLOOR)
+    against body and protrusion uptake. The straight-line slope m is not
+    used here; it serves the creep rate.
     """
     import numpy as np
     import pandas as pd
@@ -1995,19 +1998,17 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
                        f"fate_states={fate_states}.")
         return
 
-    df = df[utils.flag_mask(df['MI_Whole_R2_Flag'])].copy()
+    from mfae.bulk import mechanics as _bm
+    pl_r2 = pd.to_numeric(df.get('MI_Whole_PL_R2'), errors='coerce')
+    df = df[pl_r2 >= _bm.POWER_LAW_R2_FLOOR].copy()
     if df.empty:
-        logger.warning("MI-whole correlations skipped: no cells pass "
-                       "MI_Whole_R2_Flag.")
+        logger.warning("MI-whole correlations skipped: no power-law fit with "
+                       f"R² ≥ {_bm.POWER_LAW_R2_FLOOR:g}.")
         return
 
     mech_rows = [
-        ('MI_Whole_Linear_Slope', r"Whole-trace slope, m ($\mathrm{\mu m}$/s)",
-         False,
-         None),
-        ('MI_Whole_PL_b',         r"Power-law slope $b$",
-         False,
-         ('MI_Whole_Best_Model', 'Power-Law')),
+        ('MI_Whole_PL_b', r"Power-law exponent $b$", False, None),
+        ('MI_Whole_PL_a', r"Power-law prefactor $a$ ($\mathrm{\mu m/s^{b}}$)", True, None),
     ]
     if uptake_metric == 'A':
         outcome_cols = [
@@ -2029,10 +2030,10 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
                 return
         outcome_cols = [
             ('Uptake_Body_VolNorm_Uref',
-             r"Body uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
+             f"Body uptake $U({reference_time():g}\\,\\mathrm{{s}})$" + r" (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
             ('Uptake_Prot_VolNorm_Uref',
-             r"Protrusion uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
+             f"Protrusion uptake $U({reference_time():g}\\,\\mathrm{{s}})$" + r" (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
         ]
 
@@ -2235,9 +2236,9 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
                 return
         region_spec = {
             'Body': ('Uptake_Body_VolNorm_Uref', None,
-                     r"Body uptake $U(100\mathrm{s})$"),
+                     f"Body uptake $U({reference_time():g}\\,\\mathrm{{s}})$" + r""),
             'Prot': ('Uptake_Prot_VolNorm_Uref', None,
-                     r"Protrusion uptake $U(100\mathrm{s})$"),
+                     f"Protrusion uptake $U({reference_time():g}\\,\\mathrm{{s}})$" + r""),
         }
         xlabel_unit = r"  (a.u. / $\mathrm{\mu m}^{3}$)"
         x_log = False
@@ -3181,19 +3182,30 @@ def build_uptake_correlation_sweep_table(
     ep_here = df[(df['Treatment'] == treatment) & (df['Condition_Type'] == 'EP')]
     arms_present = [a for a in PULSE_ORDER
                     if (_arm_series(ep_here) == a).any()]
+    # The volume is matched to the region (protrusion uptake vs protrusion
+    # volume, body uptake vs body volume). The whole recording is described by
+    # the power law (exponent b, prefactor a; fits with R² >= the power-law
+    # floor), not by the straight-line slope m, which is kept for the creep rate.
+    from mfae.bulk import mechanics as _bm
+    if 'MI_Whole_PL_R2' in df.columns:
+        df = df.copy()
+        df['_PL_R2_OK'] = pd.to_numeric(df['MI_Whole_PL_R2'], errors='coerce') >= _bm.POWER_LAW_R2_FLOOR
+    both = ('Protrusion', 'Body')
     predictors = (
-        ('Trap ID', 'Trap_ID', None),
-        ('Protrusion length', 'Max_Prot_length_PrePulse_um', None),
-        ('Body volume', 'Cell_Body_Volume_PrePulse_um3', None),
-        ('Whole-trace slope m', 'MI_Whole_Linear_Slope', 'MI_Whole_R2_Flag'),
-        ('Pre-pulse E', 'PrePulse_E_Pa', 'PrePulse_Visco_R2_Flag'),
-        ('Pre-pulse eta1', 'PrePulse_eta1_Pa_s', 'PrePulse_Visco_R2_Flag'),
-        ('Pre-pulse tau', 'PrePulse_Tau_s', 'PrePulse_Visco_R2_Flag'),
+        ('Trap ID', 'Trap_ID', None, both),
+        ('Protrusion length', 'Max_Prot_length_PrePulse_um', None, both),
+        ('Protrusion volume', 'Prot_Volume_PrePulse_um3', None, ('Protrusion',)),
+        ('Body volume', 'Cell_Body_Volume_PrePulse_um3', None, ('Body',)),
+        ('Power-law exponent b', 'MI_Whole_PL_b', '_PL_R2_OK', both),
+        ('Power-law prefactor a', 'MI_Whole_PL_a', '_PL_R2_OK', both),
+        ('Pre-pulse E', 'PrePulse_E_Pa', 'PrePulse_Visco_R2_Flag', both),
+        ('Pre-pulse eta1', 'PrePulse_eta1_Pa_s', 'PrePulse_Visco_R2_Flag', both),
+        ('Pre-pulse tau', 'PrePulse_Tau_s', 'PrePulse_Visco_R2_Flag', both),
     )
-    for plabel, pcol, flag in predictors:
+    for plabel, pcol, flag, regions in predictors:
         if pcol not in df.columns:
             continue
-        for region in ('Protrusion', 'Body'):
+        for region in regions:
             for arm in arms_present:
                 sub = _uptake_cohort(region, arm=arm)
                 if flag is not None and flag in sub.columns:
@@ -3223,15 +3235,15 @@ def build_uptake_correlation_sweep_table(
                     sub_vol))
 
                 sub_slope = _uptake_cohort(region, arm=arm)
-                sub_slope = sub_slope[
-                    utils.flag_mask(sub_slope['MI_Whole_R2_Flag'])]
+                if '_PL_R2_OK' in sub_slope.columns:
+                    sub_slope = sub_slope[sub_slope['_PL_R2_OK'].fillna(False).astype(bool)]
                 # Slope vs. volume at reference time: should be strongly
                 # positive near-definitionally (more creep -> more
                 # volume by the time we read it), confirming the two
                 # are mechanically linked regardless of the dye.
                 rows.append(_spearman_row(
-                    'Whole-trace slope m vs volume',
-                    'MI_Whole_Linear_Slope', vol_col[region], region, arm,
+                    'Power-law exponent b vs volume',
+                    'MI_Whole_PL_b', vol_col[region], region, arm,
                     sub_slope))
                 # The decisive row: slope vs. the same baseline-corrected
                 # signal WITHOUT the 1/V division. If the negative
@@ -3240,8 +3252,8 @@ def build_uptake_correlation_sweep_table(
                 # disappears or reverses here, that correlation was the
                 # dilution artifact, not a biological effect.
                 rows.append(_spearman_row(
-                    'Whole-trace slope m vs raw (non-normalized) uptake',
-                    'MI_Whole_Linear_Slope', raw_col[region], region, arm,
+                    'Power-law exponent b vs raw (non-normalized) uptake',
+                    'MI_Whole_PL_b', raw_col[region], region, arm,
                     sub_slope))
 
     return pd.DataFrame(rows)
@@ -3294,8 +3306,11 @@ def write_uptake_correlation_sweep_table(
 # without colour. The numbers are in the correlation sweep CSVs.
 _MATRIX_PREDICTOR_LABEL = {
     'Body volume': 'Body volume',
+    'Protrusion volume': 'Protrusion volume',
     'Protrusion length': 'Protrusion length',
     'Whole-trace slope m': 'Whole-trace slope $m$',
+    'Power-law exponent b': 'Power-law exponent $b$',
+    'Power-law prefactor a': 'Power-law prefactor $a$',
     'Trap ID': 'Trap ID',
     'Pre-pulse E': 'Pre-pulse $E$',
     'Pre-pulse E1': 'Pre-pulse $E_1$',
@@ -3423,13 +3438,16 @@ _SCATTER_X_LABEL = {
     'Cell_Body_Volume_PrePulse_um3': r'Body volume before pulse (µm$^3$)',
     'Max_Prot_length_PrePulse_um': 'Max. protrusion length before pulse (µm)',
     'MI_Whole_Linear_Slope': 'Whole-trace slope m (µm/s)',
+    'Prot_Volume_PrePulse_um3': r'Protrusion volume before pulse (µm$^3$)',
+    'MI_Whole_PL_b': 'Power-law exponent b (whole recording)',
+    'MI_Whole_PL_a': r'Power-law prefactor a (µm/s$^b$, whole recording)',
     'Trap_ID': 'Trap number',
     'PrePulse_E_Pa': r'$E$ before pulse (Pa)', 'PrePulse_E1_Pa': r'$E_1$ before pulse (Pa)',
     'PrePulse_eta1_Pa_s': r'$\eta_1$ before pulse (Pa·s)',
     'PrePulse_eta2_Pa_s': r'$\eta_2$ before pulse (Pa·s)',
     'PrePulse_Tau_s': r'$\tau$ before pulse (s)',
 }
-_LOG_X = ('PrePulse_E_Pa', 'PrePulse_E1_Pa', 'PrePulse_eta1_Pa_s', 'PrePulse_eta2_Pa_s', 'PrePulse_Tau_s')
+_LOG_X = ('MI_Whole_PL_a', 'PrePulse_E_Pa', 'PrePulse_E1_Pa', 'PrePulse_eta1_Pa_s', 'PrePulse_eta2_Pa_s', 'PrePulse_Tau_s')
 
 
 def plot_uptake_correlation_scatter(points: list, output_dir: Path, treatment: str,

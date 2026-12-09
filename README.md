@@ -927,16 +927,22 @@ How the new numbers are made:
 - **Creep rate (question 3).** A straight line is fitted to the protrusion length in two windows
   of equal length: one ending at the pulse, one starting 2 s after it, so the jump at the pulse is
   left out. Each window is 60 s, or shorter when the recording does not allow 60 s on both sides
-  (at least 5 s). Columns `Creep_Rate_Pre_um_s`, `Creep_Rate_Post_um_s`, `Creep_Window_s`. The
-  figure joins each cell's two rates and gives a Wilcoxon signed-rank p value per condition.
+  (at least 5 s). Columns `Creep_Rate_Pre_um_s`, `Creep_Rate_Post_um_s`, `Creep_Window_s`, and
+  the R² of the two lines, `Creep_R2_Pre`, `Creep_R2_Post`. Only cells whose two lines both have
+  R² ≥ 0.85 (`Creep_Fit_OK`; `CREEP_R2_FLOOR` in `mfae/bulk/mechanics.py`) enter the figure and the
+  setup comparison; the log gives how many were left out, and `Creep_rate_fits_per_cell_*` shows
+  every cell with both R² and the left-out ones marked "excluded". The figure joins each cell's
+  two rates and gives a Wilcoxon signed-rank p value per condition.
 - **Aspiration-only control.** Aspirated cells have no pulse. When their folder name gives no
   pulse frame (`frame0`), they are cut at the typical pulse time after their own entry: the median
   time from cell entry to the pulse over the pulsed cells of the run. This applies to the creep rate, the
   actin before/after (`Actin_<Body|Prot>_Control<Before|After>_F0Norm`), the region uptake fits
   and the mean traces.
-- **Power law over the whole recording.** L = a t^b + c is fitted to every cell, and the figure
-  shows b and a for every fit with R² ≥ 0.80, not only the cells where the power law beat the
-  straight line.
+- **Power law over the whole recording.** L = a t^b + c is fitted to every cell, from its entry
+  over the whole-recording window, and the figure shows b and a for every fit with R² ≥ 0.80
+  (`POWER_LAW_R2_FLOOR`), not only the cells where the power law beat the straight line. The
+  uptake correlations use the same fits (b and a, same R² floor) to describe the whole recording;
+  the straight-line slope m is used only for the creep rate.
 - **Uptake per region (question 2).** The dF/F0 of the protrusion tip, the whole protrusion, the
   body pole and the whole body (each trap's `Trap_XX_dye_uptake.csv`) is fitted with a mono- and a
   bi-exponential rise, and AICc picks one. Columns `Uptake_<Tip|Prot|Pole|Body>_dFF0_A`, `_tau`,
@@ -1042,7 +1048,7 @@ extrapolate) has one column per duration, shortest first. With two
 durations it compares the shorter with the longer as before (`p_MannWhitney`, `Cliffs_delta`).
 With more, it compares each duration with the shortest one (`p_100us_vs_1ms`,
 `delta_100us_vs_1ms`, ...; `p_MannWhitney` and `Cliffs_delta` hold the first of these pairs). The
-correlation table (trap ID, pre-pulse mechanics, whole-trace slope against uptake) has a row for
+correlation table (trap ID, pre-pulse mechanics, whole-recording power law against uptake) has a row for
 every pulse present; a pulse with fewer than three cells gets its `n` and no ρ or p.
 
 ### Overview figures
@@ -1052,7 +1058,7 @@ Three figures give the whole picture at a glance; the numbers stay in the tables
 | File | Shows |
 |---|---|
 | `0_Tables/Cell_attrition_flow.pdf` | where the n of every plot comes from, as a flow from left to right: each condition (`No pulse`, `50 V, 1 ms`, ...; treatment and pressure added when there are several) → analysed (intact, ruptured after the pulse) or excluded (ruptured before the pulse, not viable, arrived after the pulse, detection failure) → viscoelastic fit with R² ≥ 0.85, R² < 0.85, or not fitted (record too short). Band width = number of cells; every node is labelled with its count. Small groups get a minimum height so their label fits, so a very small node is drawn a little larger than its share. |
-| `4_Combined/Figures/Conditions_compared/Uptake_vs_mechanics_correlation_matrix_<treatment>.pdf` | the whole uptake correlation sweep in one figure: rows = predictor and region (trap ID, protrusion length, body volume, whole-trace slope, pre-pulse E, η1, τ, each against protrusion and body uptake), columns = each pulse; uptake is the volume-normalised reading at the common time. Dot area = \|Spearman ρ\|, red = positive, blue = negative, filled = p < 0.05, open = not significant, blank = fewer than 3 cells. The p values are not corrected for the number of tests; ρ, p and n are in `4_Combined/Tables/Uptake_at_common_time_correlations_<treatment>.csv`. |
+| `4_Combined/Figures/Conditions_compared/Uptake_vs_mechanics_correlation_matrix_<treatment>.pdf` | the whole uptake correlation sweep in one figure: rows = predictor and region (trap ID, protrusion length, power-law exponent b and prefactor a of the whole recording, pre-pulse E, η1, τ, each against protrusion and body uptake; the volume is matched to the region: protrusion volume before the pulse, `Prot_Volume_PrePulse_um3`, against protrusion uptake and body volume against body uptake), columns = each pulse; uptake is the volume-normalised reading at the common time. Dot area = \|Spearman ρ\|, red = positive, blue = negative, filled = p < 0.05, open = not significant, blank = fewer than 3 cells. The p values are not corrected for the number of tests; ρ, p and n are in `4_Combined/Tables/Uptake_at_common_time_correlations_<treatment>.csv`. |
 
 In every SuperPlot the cell dots are laid out as a **beeswarm**: each dot is moved sideways only as
 far as needed not to overlap the others, so the width of the swarm shows where the values cluster.

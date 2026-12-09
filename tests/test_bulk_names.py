@@ -268,10 +268,22 @@ def test_correlation_rows_for_every_pulse_present(restore_durations):
     df['MI_Whole_Linear_Slope'] = 0.1
     df['Cell_Body_Volume_PrePulse_um3'] = 1000.0 + df.index
     df['Max_Prot_length_PrePulse_um'] = 5.0 + df.index
+    df['Prot_Volume_PrePulse_um3'] = 50.0 + df.index
+    df['MI_Whole_PL_b'] = 0.5 + 0.01 * df.index
+    df['MI_Whole_PL_a'] = 1.0 + df.index
+    df['MI_Whole_PL_R2'] = 0.95
     sweep = up.build_uptake_correlation_sweep_table(df)
     for predictor in ('Trap ID', 'Pre-pulse E'):
         arms = set(sweep.loc[sweep['Predictor'] == predictor, 'Duration_label'])
         assert arms == {'5ms', '100us'}
+    # the whole recording enters as the power law, not the slope m
+    preds = set(sweep['Predictor'])
+    assert {'Power-law exponent b', 'Power-law prefactor a'} <= preds
+    assert 'Whole-trace slope m' not in preds
+    # the volume is matched to the region
+    regions = sweep.groupby('Predictor')['Region'].agg(set)
+    assert regions['Protrusion volume'] == {'Protrusion'}
+    assert regions['Body volume'] == {'Body'}
 
 
 def test_uptake_groups_by_voltage_as_well(restore_durations):

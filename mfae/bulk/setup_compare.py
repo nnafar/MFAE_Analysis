@@ -105,6 +105,8 @@ def _values(sub: pd.DataFrame, qty: str, cells: str) -> np.ndarray:
     if qty == 'Creep_rate_change':
         if 'Creep_Rate_Post_um_s' not in sub or 'Creep_Rate_Pre_um_s' not in sub:
             return np.array([])
+        if 'Creep_Fit_OK' in sub:   # same R² gate as the creep figure
+            sub = sub[sub['Creep_Fit_OK'].fillna(False).astype(bool)]
         v = sub['Creep_Rate_Post_um_s'] - sub['Creep_Rate_Pre_um_s']
     elif qty not in sub:
         return np.array([])

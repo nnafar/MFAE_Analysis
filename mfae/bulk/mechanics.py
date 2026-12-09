@@ -35,6 +35,12 @@ CREEP_WINDOW_MAX_S: float = 60.0
 REGION_FIT_COLUMNS = ('Tip', 'Prot', 'Pole', 'Body')
 CREEP_WINDOW_MIN_S: float = 5.0
 CREEP_SKIP_S: float = 2.0
+# A creep rate enters the creep figure only if the straight line describes
+# its window: R² >= CREEP_R2_FLOOR in both windows (before and after).
+CREEP_R2_FLOOR: float = 0.85
+# Power law L = a t^b + c over the whole recording: used (figure, uptake
+# correlations) only where the fit has R² >= POWER_LAW_R2_FLOOR.
+POWER_LAW_R2_FLOOR: float = 0.80
 BOUND_PROXIMITY_FRAC: float = 0.02
 IDENTIFIABILITY_NOISE_UM: float = 0.3    
 IDENTIFIABILITY_LATE_FRAC: float = 0.33  
@@ -100,23 +106,33 @@ def creep_fits(t_aligned, length) -> dict:
     post = (t >= CREEP_SKIP_S) & (t <= CREEP_SKIP_S + win)
     if pre.sum() < 5 or post.sum() < 5:
         return {}
-    return {'pre': tuple(np.polyfit(t[pre], y[pre], 1)),
-            'post': tuple(np.polyfit(t[post], y[post], 1)),
+    fit_pre = np.polyfit(t[pre], y[pre], 1)
+    fit_post = np.polyfit(t[post], y[post], 1)
+    return {'pre': tuple(fit_pre),
+            'post': tuple(fit_post),
+            'pre_r2': _r_squared(y[pre], np.polyval(fit_pre, t[pre])),
+            'post_r2': _r_squared(y[post], np.polyval(fit_post, t[post])),
             'window': float(win)}
 
 
 def creep_rates(t_aligned, length) -> dict:
     """Linear creep rate (um/s) in equal windows before and after the pulse (see creep_fits).
 
-    Returns Creep_Rate_Pre_um_s, Creep_Rate_Post_um_s and Creep_Window_s, or
-    an empty dict when the recording is too short on either side.
+    Returns Creep_Rate_Pre_um_s, Creep_Rate_Post_um_s, Creep_Window_s, the
+    R² of both line fits (Creep_R2_Pre, Creep_R2_Post) and Creep_Fit_OK (both
+    R² >= CREEP_R2_FLOOR), or an empty dict when the recording is too short
+    on either side.
     """
     f = creep_fits(t_aligned, length)
     if not f:
         return {}
     return {'Creep_Rate_Pre_um_s': float(f['pre'][0]),
             'Creep_Rate_Post_um_s': float(f['post'][0]),
-            'Creep_Window_s': f['window']}
+            'Creep_Window_s': f['window'],
+            'Creep_R2_Pre': float(f['pre_r2']),
+            'Creep_R2_Post': float(f['post_r2']),
+            'Creep_Fit_OK': bool(f['pre_r2'] >= CREEP_R2_FLOOR
+                                 and f['post_r2'] >= CREEP_R2_FLOOR)}
 
 
 def _fstar(width: float, height: float) -> float:
@@ -1340,6 +1356,9 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'Creep_Rate_Pre_um_s'   : None,
         'Creep_Rate_Post_um_s'  : None,
         'Creep_Window_s'        : None,
+        'Creep_R2_Pre'          : None,
+        'Creep_R2_Post'         : None,
+        'Creep_Fit_OK'          : None,
         'Post_Pulse_Slope'      : None,
         'EP_Post_Pulse_Behavior': None,
         # Uptake fit columns.  Naming convention (per region):
@@ -1404,6 +1423,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'Cell_Body_Area_PrePulse_um2': None,
         'Cell_Body_Solidity': None,
         'Cell_Body_Volume_PrePulse_um3': None,
+        'Prot_Volume_PrePulse_um3': None,
         'Max_Prot_length_PrePulse_um': None,
     }
 
@@ -1479,6 +1499,17 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
                 row['Cell_Body_Volume_PrePulse_um3'] = (
                     (4.0 / (3.0 * math.sqrt(math.pi))) * (median_area ** 1.5)
                 )
+
+    # Protrusion volume before the pulse, the same frames as the body volume:
+    # cylinder of the channel's effective radius over the protrusion length
+    # plus the hemispherical cap (Volume_Prot_um3, loader).
+    ud_prot_vol = np.asarray(ud_data.get('Volume_Prot_um3', []), dtype=float)
+    if len(ud_prot_vol) > 0 and len(ud_prot_vol) == len(ud_time):
+        pre_vol = ud_prot_vol[ud_time < pulse_time_s] if pf_valid else ud_prot_vol
+        pre_vol = pre_vol[-10:]
+        pre_vol = pre_vol[np.isfinite(pre_vol) & (pre_vol > 0)]
+        if pre_vol.size:
+            row['Prot_Volume_PrePulse_um3'] = float(np.median(pre_vol))
 
     if pf_valid:
         pre_pulse_lengths = length_raw[:pf]
