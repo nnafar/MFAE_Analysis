@@ -128,16 +128,20 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
                        control_t: Optional[float] = None,
                        ) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     """
-    Mean dF/F0 per region of one treatment and pulse, aligned to the pulse.
+    Median dF/F0 per region of one treatment and pulse, aligned to the pulse.
 
     Each trace is put on a common time grid (step_s) by linear interpolation
     inside its own record, never extrapolated. Returns
-    {region: (t, mean, sem, n)}; a grid point is kept where at least
-    MIN_TRACES traps contribute.
+    {region: (t, median, iqr, n)}, iqr of shape (2, len(t)) holding
+    (median - q25, q75 - median) as utils.median_iqr; a grid point is kept where at least MIN_TRACES
+    traps contribute. The median, not the mean, so a few cells with a large
+    signal do not carry the curve.
 
-    pulse == ASP_PULSE gives the aspiration-only cells (any fate), aligned
-    to their pulse frame if the folder gives one, else to control_t seconds
-    after the start of the recording (the typical pulse time).
+    The pulse is located by absolute time (mechanics.align_to_pulse): the
+    dye CSV starts at cell entry, so the recording's pulse frame does not
+    index it. pulse == ASP_PULSE gives the aspiration-only cells (any fate),
+    aligned to control_t seconds after cell entry (the typical entry-to-pulse
+    time of the pulsed cells).
 
     Common window: when the run has set one (utils.UPTAKE_WINDOW_S), every
     condition is shown over the same span, from utils.UPTAKE_PRE_S before
@@ -170,15 +174,10 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
             ud = trap.uptake_data or {}
             if 'Time_s' not in ud:
                 continue
-            t = np.asarray(ud['Time_s'], dtype=float)
-            pf = getattr(meta, 'pulse_frame', None)
-            if pf is not None and 0 < int(pf) < t.size:
-                t = t - t[int(pf)]
-            elif is_ctrl and control_t and t.size:
-                t = t - t[0] - control_t
-            elif not is_ctrl and pf is not None and int(pf) == 0 and t.size:
-                t = t - t[0]
-            else:
+            # By absolute time: the dye CSV starts at cell entry, so the
+            # recording's pulse frame does not index it (bm.align_to_pulse).
+            t = bm.align_to_pulse(trap, ud['Time_s'], control_t if is_ctrl else None)
+            if t is None or (is_ctrl and not control_t and bm.pulse_time(trap) is None):
                 continue
             if window is not None and not bm.uptake_included(trap, window, control_t):
                 continue
@@ -219,10 +218,8 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
         keep = n >= MIN_TRACES
         if not keep.any():
             continue
-        with np.errstate(invalid='ignore'):
-            mean = np.nanmean(stack[:, keep], axis=0)
-            sem = np.nanstd(stack[:, keep], axis=0, ddof=1) / np.sqrt(n[keep])
-        out[R] = (grid[keep], mean, sem, n[keep])
+        med, band = utils.median_iqr(stack[:, keep])
+        out[R] = (grid[keep], med, band, n[keep])
     return out
 
 
@@ -303,7 +300,7 @@ def plot_dye_region_delays(table: pd.DataFrame, treatment: str, out_path: Path) 
 
 def plot_dye_region_mean_traces(grouped_data: Dict, table: pd.DataFrame, treatment: str,
                                 out_path: Path) -> Optional[Path]:
-    """Mean +/- SEM dF/F0 per region aligned to the pulse, one panel per pulse (intact cells)."""
+    """Median dF/F0 (IQR band) per region aligned to the pulse, one panel per pulse (intact cells)."""
     sub = table[(table['Treatment'] == treatment) & (table['Fate'] == 'Intact')]
     if sub.empty:
         return None
@@ -323,13 +320,13 @@ def plot_dye_region_mean_traces(grouped_data: Dict, table: pd.DataFrame, treatme
             ax.plot(t, m, color=REGION_COLORS[R], lw=1.4,
                     marker=utils.region_marker(R), ms=utils.SYMBOL_SIZE, markevery=max(1, len(t) // 8),
                     label=f"{REGION_LABELS[R]} (n≤{int(n.max())})")
-            ax.fill_between(t, m - s, m + s, color=REGION_COLORS[R], alpha=0.2, lw=0)
+            ax.fill_between(t, m - s[0], m + s[1], color=REGION_COLORS[R], alpha=0.2, lw=0)
         ax.axvline(0, color='0.4', lw=0.8, ls=':')
         ax.axhline(0, color='0.8', lw=0.6)
         ax.set_xlabel('Time after pulse (s)')
         ax.set_title(pulse.replace('_', ', '))
         if j == 0:
-            ax.set_ylabel('ΔF/F0 (mean ± SEM)')
+            ax.set_ylabel('ΔF/F0 (median, IQR)')
         ax.legend(fontsize=7, frameon=False, loc='upper left')
     fig.suptitle(f"{treatment}: dye uptake per region (intact cells)")
     fig.savefig(out_path)

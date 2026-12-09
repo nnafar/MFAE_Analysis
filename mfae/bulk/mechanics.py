@@ -411,9 +411,11 @@ def prepulse_visco_window(time_raw: np.ndarray, length_raw: np.ndarray, meta,
                           global_pre_dur: Optional[float]):
     """
     (time, length) of the pre-pulse viscoelastic fit (PrePulse_* columns), or
-    (None, None) with fewer than 15 points. Aspiration-only cells: from entry,
-    capped at global_pre_dur. Pulsed cells: the frames before the pulse with a
-    protrusion, the last global_pre_dur seconds. A cell with less than
+    (None, None) with fewer than 15 points. Every cell starts at its entry
+    (first frame with a protrusion), not at the first frame of the recording:
+    aspiration-only cells from entry to entry + global_pre_dur; pulsed cells
+    the same, which always ends before the pulse (no window: entry to the
+    pulse). A cell with less than
     global_pre_dur seconds from cell entry to the pulse (aspiration-only: to
     the end of the recording) is left out, so every cell is fitted over the
     same window.
@@ -428,19 +430,20 @@ def prepulse_visco_window(time_raw: np.ndarray, length_raw: np.ndarray, meta,
         span = _span_from_entry(time_raw, length_raw, meta)
         if span is None or span < global_pre_dur - _WINDOW_TOL_S:
             return None, None
+    k = entry_index(length_raw)
+    if k is None:
+        return None, None
+    t0 = time_raw - time_raw[k]
     if meta.condition_type == "ASP":
-        k = entry_index(length_raw) or 0
-        t0 = time_raw - time_raw[k]
-        mask = (t0 >= 0) & ((t0 <= global_pre_dur) if global_pre_dur is not None
-                            else np.ones_like(t0, dtype=bool))
-    elif meta.condition_type == "EP" and 0 < meta.pulse_frame < len(time_raw):
+        mask = t0 >= 0
+    elif meta.condition_type == "EP" and k < meta.pulse_frame < len(time_raw):
         t_al = time_raw - time_raw[meta.pulse_frame]
         with np.errstate(invalid='ignore'):
-            mask = (t_al < 0) & (length_raw > 0)
-        if global_pre_dur is not None:
-            mask &= t_al >= -global_pre_dur
+            mask = (t0 >= 0) & (t_al < 0) & (length_raw > 0)
     else:
         return None, None
+    if global_pre_dur is not None:
+        mask &= t0 <= global_pre_dur + _WINDOW_TOL_S
     if mask.sum() < 15:
         return None, None
     return time_raw[mask], length_raw[mask]
@@ -846,7 +849,10 @@ def compute_common_ep_pre_duration(traps: List[bfh.TrapData],
         pf = trap.metadata.pulse_frame
         if len(t) < 10 or not (10 <= pf < len(t)):
             continue
-        pre_dur = float(t[pf] - t[0])
+        k = entry_index(trap.protrusion_data.get('Protrusion_Length_um', [])) or 0
+        if k >= pf:
+            continue
+        pre_dur = float(t[pf] - t[k])
         if pre_dur > 0:
             pre_durations.append(pre_dur)
 
@@ -918,6 +924,74 @@ def _span_from_entry(time_raw, length_raw, meta) -> Optional[float]:
     return None
 
 
+def _protrusion_tl(trap):
+    pdat = getattr(trap, 'protrusion_data', None) or {}
+    t = np.asarray(pdat.get('Time_s', []), dtype=float)
+    L = np.asarray(pdat.get('Protrusion_Length_um', []), dtype=float)
+    return t, L
+
+
+def entry_time(trap) -> Optional[float]:
+    """Absolute time (s, on the recording's clock) at which the cell enters the
+    trap: the protrusion time of the first frame with L > 0. The dye and actin
+    CSVs share this clock, so it zeroes any stream at entry. Falls back to the
+    first protrusion frame when the cell never shows a protrusion."""
+    t, L = _protrusion_tl(trap)
+    if t.size == 0:
+        return None
+    k = entry_index(L[:t.size]) if L.size else None
+    return float(t[k]) if k is not None else float(t[0])
+
+
+def pulse_time(trap) -> Optional[float]:
+    """Absolute time (s) of the pulse, read from the protrusion trace, which has
+    every frame of the recording. The dye and actin CSVs start at cell entry,
+    so `pulse_frame` (a frame of the full recording) must not index them."""
+    t, _ = _protrusion_tl(trap)
+    pf = getattr(trap.metadata, 'pulse_frame', None)
+    if pf is not None and 0 < int(pf) < t.size:
+        return float(t[int(pf)])
+    return None
+
+
+def align_to_pulse(trap, t, control_t: Optional[float] = None) -> Optional[np.ndarray]:
+    """Time of any per-frame stream (protrusion, dye or actin) from the pulse.
+
+    Pulsed cells: t - pulse time (absolute, so streams that start at entry are
+    not shifted). Aspiration-only cells: from `control_t` s after cell entry,
+    the typical entry-to-pulse time of the pulsed cells. Pulsed cells that
+    entered after the pulse (pulse frame 0): from their first frame.
+    Without protrusion times (old data) the stream's own index is used.
+    """
+    t = np.asarray(t, dtype=float)
+    if t.size == 0:
+        return None
+    meta = trap.metadata
+    pf = getattr(meta, 'pulse_frame', None)
+    tp = pulse_time(trap)
+    if tp is not None:
+        return t - tp
+    has_clock = _protrusion_tl(trap)[0].size > 0
+    if not has_clock and pf is not None and 0 < int(pf) < t.size:
+        return t - t[int(pf)]
+    if meta.condition_type == 'ASP' and control_t:
+        te = entry_time(trap)
+        return t - (te if te is not None else t[0]) - control_t
+    if meta.condition_type == 'EP' and pf is not None and int(pf) == 0:
+        return t - t[0]
+    return None
+
+
+def duration_from_entry(trap) -> Optional[float]:
+    """Seconds of protrusion recording from cell entry to the last frame;
+    None below 15 points."""
+    t, L = _protrusion_tl(trap)
+    if t.size < 15:
+        return None
+    te = entry_time(trap)
+    return float(t[-1] - te) if te is not None else None
+
+
 def prepulse_duration(trap) -> Optional[float]:
     """Seconds of protrusion before the pulse (pulsed cells) or of aspiration
     (aspiration-only cells), counted from cell entry, not from the start of the
@@ -958,23 +1032,12 @@ def covers_prepulse_window(trap, window_s: Optional[float] = None) -> bool:
 
 
 def uptake_time_from_pulse(trap, control_t: Optional[float] = None) -> Optional[np.ndarray]:
-    """Time of the dye trace from the pulse (s). Aspiration-only cells without a
-    pulse frame: from `control_t` s after the start (the typical pulse time)."""
+    """Time of the dye trace from the pulse (s); see `align_to_pulse`.
+    Aspiration-only cells: from `control_t` s after cell entry."""
     ud = getattr(trap, 'uptake_data', None) or {}
     if 'Time_s' not in ud:
         return None
-    t = np.asarray(ud['Time_s'], dtype=float)
-    if t.size == 0:
-        return None
-    meta = trap.metadata
-    pf = getattr(meta, 'pulse_frame', None)
-    if pf is not None and 0 < int(pf) < t.size:
-        return t - t[int(pf)]
-    if meta.condition_type == 'ASP' and control_t:
-        return t - t[0] - control_t
-    if meta.condition_type == 'EP' and pf is not None and int(pf) == 0:
-        return t - t[0]
-    return None
+    return align_to_pulse(trap, ud['Time_s'], control_t)
 
 
 def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
@@ -1163,16 +1226,15 @@ def attach_actin_pulse_windows(grouped_data: Dict, mechanics_df: pd.DataFrame,
             t = np.asarray(ad.get('Time_s', []), dtype=float)
             if t.size < 3:
                 continue
-            if 0 < meta.pulse_frame < t.size:
-                ta = t - t[meta.pulse_frame]
-            elif meta.condition_type == 'ASP':
+            ct = None
+            if meta.condition_type == 'ASP':
                 k = utils.asp_key(getattr(meta, 'pressure', None))
                 if k not in control:
                     control[k] = typical_pulse_time(grouped_data, getattr(meta, 'pressure', None))
-                if not control[k]:
-                    continue
-                ta = t - t[0] - control[k]
-            else:
+                ct = control[k]
+            ta = align_to_pulse(trap, t, ct)
+            if ta is None or (meta.condition_type == 'EP' and pulse_time(trap) is None
+                              and not (0 < meta.pulse_frame < t.size)):
                 continue
             if ta[0] > -window_s + _WINDOW_TOL_S or ta[-1] < window_s - _WINDOW_TOL_S:
                 continue
@@ -1243,7 +1305,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'Visco_DW'          : None,
         'Visco_R2_Flag'     : None,
         # Pre-pulse-matched-window viscoelastic fits. For ASP cells the
-        # window is truncated from aspiration onset to `global_pre_dur`
+        # window is truncated from cell entry to `global_pre_dur`
         # (matching the horizon available to EP-pre cells). For EP cells
         # the window is the pre-pulse segment up to `global_pre_dur`
         # before the pulse. Both cohorts therefore enter the pre-pulse
@@ -1433,12 +1495,16 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
     if len(valid_lengths) > 0:
         row['Max_Prot_length_PrePulse_um'] = float(np.max(valid_lengths))
 
+    # Aspiration-only and whole-trace windows run from cell entry, not from
+    # the first frame of the recording (which starts before the cell arrives).
+    _k_entry = entry_index(length_raw)
+    t_entry = float(time_raw[_k_entry]) if _k_entry is not None else float(time_raw[0])
     if is_asp:
-        t_asp = time_raw - time_raw[0]
+        t_asp = time_raw - t_entry
         if global_asp_dur is not None:
-            win_mask = t_asp <= global_asp_dur
+            win_mask = (t_asp >= 0) & (t_asp <= global_asp_dur)
         else:
-            win_mask = np.ones_like(t_asp, dtype=bool)
+            win_mask = t_asp >= 0
             
         t_visco = time_raw[win_mask]
         l_visco = length_raw[win_mask]
@@ -1552,11 +1618,11 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
                 row['PrePulse_eta2_Pa_s'] = eta1_mw_pp
                 row['PrePulse_Tau_s']     = tau_val_pp
 
-    t_whole = time_raw - time_raw[0]
+    t_whole = time_raw - t_entry
     if global_whole_dur is not None:
-        win_mask = t_whole <= global_whole_dur
+        win_mask = (t_whole >= 0) & (t_whole <= global_whole_dur)
     else:
-        win_mask = np.ones_like(t_whole, dtype=bool)
+        win_mask = t_whole >= 0
         
     if win_mask.sum() >= 15:
         mi_whole_fit = fit_model_independent(t_whole[win_mask], length_raw[win_mask])
@@ -1580,7 +1646,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         row.update(creep_rates(time_raw - time_raw[pf], length_raw))
     elif is_asp and control_pulse_time_s:
         # No pulse frame: use the typical pulse time of the pulsed cells.
-        row.update(creep_rates(time_raw - time_raw[0] - control_pulse_time_s, length_raw))
+        row.update(creep_rates(time_raw - t_entry - control_pulse_time_s, length_raw))
 
     if is_ep_standard and pf_valid:
         t_aligned = time_raw - time_raw[pf]
@@ -1673,26 +1739,42 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
     # of actin data straddles the boundary.  The paired within-cell
     # numbers should not be quoted in the thesis until this is resolved;
     # unpaired between-condition means are unaffected.
-    _apply_actin_summaries(row, getattr(trap, 'actin_data', {}), meta, control_pulse_time_s)
+    _apply_actin_summaries(row, getattr(trap, 'actin_data', {}), meta, control_pulse_time_s,
+                           pulse_time(trap), entry_time(trap))
 
     return row
 
 
-def actin_control_split(actin_data, meta, control_pulse_time_s, n) -> Optional[int]:
-    """Frame splitting an aspirated cell's actin trace into 'before' and 'after'."""
-    if 0 < meta.pulse_frame < n:
-        return int(meta.pulse_frame)
+def actin_control_split(actin_data, meta, control_pulse_time_s, n,
+                        pulse_t: Optional[float] = None,
+                        entry_t: Optional[float] = None) -> Optional[int]:
+    """Row splitting an actin trace into 'before' and 'after' the pulse.
+
+    The actin CSV starts at cell entry, so the split is found by time: the
+    pulse time for pulsed cells, `control_pulse_time_s` after entry for
+    aspiration-only cells. Without times, the pulse frame is used as is."""
     t = np.asarray(actin_data.get('Time_s', []), dtype=float)
-    if not control_pulse_time_s or t.size != n or n == 0:
+    have_t = t.size == n and n > 0
+    if pulse_t is not None and have_t:
+        idx = int(np.searchsorted(t, pulse_t))
+        return idx if 0 < idx < n else None
+    if not have_t:
+        return int(meta.pulse_frame) if 0 < meta.pulse_frame < n else None
+    if meta.condition_type != 'ASP' and 0 < meta.pulse_frame < n:
+        return int(meta.pulse_frame)
+    if not control_pulse_time_s:
         return None
-    idx = int(np.searchsorted(t - t[0], control_pulse_time_s))
+    t0 = entry_t if entry_t is not None else t[0]
+    idx = int(np.searchsorted(t - t0, control_pulse_time_s))
     return idx if 0 < idx < n else None
 
 
 def _apply_actin_summaries(row: dict,
                            actin_data: Dict[str, np.ndarray],
                            meta: 'bfh.ExperimentMetadata',
-                           control_pulse_time_s: Optional[float] = None) -> None:
+                           control_pulse_time_s: Optional[float] = None,
+                           pulse_t: Optional[float] = None,
+                           entry_t: Optional[float] = None) -> None:
     """
     Populate Actin_{Body,Prot}_{Pre,Post}Pulse_F0Norm on `row` in place.
 
@@ -1702,8 +1784,8 @@ def _apply_actin_summaries(row: dict,
     across cells and conditions when imaging settings are matched.
 
     ASP cells: pre = full-trace mean, post columns left as None.
-    EP  cells: split at meta.pulse_frame; one-frame boundary error noted
-               at module level in _run_trap_mechanics.
+    EP  cells: split at the pulse, found by time (the actin CSV starts at
+               cell entry, so the pre-pulse mean covers entry to pulse).
 
     Silent no-op if actin_data is missing or lacks the expected columns.
     """
@@ -1755,7 +1837,8 @@ def _apply_actin_summaries(row: dict,
         row['Actin_Prot_PrePulse_F0Norm']  = _mean_norm(prot, slice(0, n), f0_prot)
         # Control for the pulse: the same before/after split at the pulse
         # frame (if the folder gives one) or at the typical pulse time.
-        split = actin_control_split(actin_data, meta, control_pulse_time_s, n)
+        split = actin_control_split(actin_data, meta, control_pulse_time_s, n,
+                                    None, entry_t)
         if split is not None:
             row['Actin_Body_ControlBefore_F0Norm'] = _mean_norm(body, slice(0, split), f0_body)
             row['Actin_Body_ControlAfter_F0Norm']  = _mean_norm(body, slice(split, n), f0_body)
@@ -1763,9 +1846,9 @@ def _apply_actin_summaries(row: dict,
             row['Actin_Prot_ControlAfter_F0Norm']  = _mean_norm(prot, slice(split, n), f0_prot)
         return
 
-    # EP: split at pulse_frame.  Guard against out-of-range values.
-    pf = meta.pulse_frame
-    if pf <= 0 or pf >= n:
+    # EP: split at the pulse (by time).  Guard against out-of-range values.
+    pf = actin_control_split(actin_data, meta, None, n, pulse_t, entry_t)
+    if pf is None:
         row['Actin_Body_PrePulse_F0Norm'] = _mean_norm(body, slice(0, n), f0_body)
         row['Actin_Prot_PrePulse_F0Norm'] = _mean_norm(prot, slice(0, n), f0_prot)
         return
@@ -1776,7 +1859,7 @@ def _apply_actin_summaries(row: dict,
     row['Actin_Prot_PostPulse_F0Norm'] = _mean_norm(prot, slice(pf, n),  f0_prot)
 
 def typical_pulse_time(grouped_data: Dict, pressure: Any = None) -> Optional[float]:
-    """Median time of the pulse after the start of aspiration, over pulsed cells.
+    """Median time from cell entry to the pulse, over pulsed cells.
 
     Aspirated cells without a pulse frame get their creep-rate windows around
     this time, so they serve as a control for the pulse. With a pressure, and
@@ -1788,9 +1871,11 @@ def typical_pulse_time(grouped_data: Dict, pressure: Any = None) -> Optional[flo
     for traps in grouped_data.values():
         for trap in traps:
             meta = trap.metadata
-            t = np.asarray(trap.protrusion_data.get('Time_s', []), dtype=float)
-            if meta.condition_type == 'EP' and 0 < meta.pulse_frame < len(t):
-                times.append(float(t[meta.pulse_frame] - t[0]))
+            if meta.condition_type != 'EP':
+                continue
+            tp, te = pulse_time(trap), entry_time(trap)
+            if tp is not None and te is not None and tp > te:
+                times.append(float(tp - te))
                 if want is not None and utils._num(getattr(meta, 'pressure', None)) == want:
                     here.append(times[-1])
     if here:

@@ -30,6 +30,14 @@ from mfae.bulk.plots.uptake import (
 logger = logging.getLogger(__name__)
 utils.set_paper_style()
 
+def _from_entry(t, L) -> np.ndarray:
+    """Time re-zeroed at cell entry (first frame with L > 0); the recording
+    starts before the cell is in the trap. Falls back to the first frame."""
+    t = np.asarray(t, dtype=float)
+    k = bm.entry_index(L)
+    return t - t[k if k is not None else 0]
+
+
 def _get_asp_label(meta: bfh.ExperimentMetadata) -> str:
     return f"{meta.cell_type}_{meta.treatment}_{meta.pressure}Pa_ASP"
 
@@ -52,7 +60,9 @@ def _extract_asp_phase_trace(trap: bfh.TrapData):
     is_post = bool(getattr(trap, 'post_pulse_entry', False))
 
     if ctype == "ASP" or is_post:
-        return t_raw - t_raw[0], l_raw
+        t0 = _from_entry(t_raw, l_raw)
+        keep = t0 >= 0
+        return t0[keep], l_raw[keep]
 
     if ctype == "EP":
         pf = trap.metadata.pulse_frame
@@ -221,8 +231,7 @@ def plot_asp_protrusion_dynamics(grouped_data: Dict,
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            mean_L = np.nanmean(matrix, axis=0)
-            sd_L   = np.nanstd(matrix, axis=0)
+            mean_L, sd_L = utils.median_iqr(matrix)   # median, IQR band
             n_t    = np.sum(np.isfinite(matrix), axis=0)  
 
         MIN_FRAC_CONTRIBUTING = 0.25
@@ -230,7 +239,7 @@ def plot_asp_protrusion_dynamics(grouped_data: Dict,
         min_n_required = max(1, int(np.ceil(MIN_FRAC_CONTRIBUTING * n_start)))
         plot_mask = (
             np.isfinite(mean_L)
-            & np.isfinite(sd_L)
+            & np.isfinite(sd_L).all(axis=0)
             & (n_t >= min_n_required)
         )
 
@@ -243,7 +252,7 @@ def plot_asp_protrusion_dynamics(grouped_data: Dict,
             combined_lt_data[cond_label] = {
                 't'    : t_grid[plot_mask],
                 'mean' : mean_L[plot_mask],
-                'sd'   : sd_L[plot_mask],
+                'sd'   : sd_L[:, plot_mask],
                 'n_t'  : n_t[plot_mask],
                 'dur'  : plot_dur,
             }
@@ -293,11 +302,11 @@ def plot_asp_protrusion_dynamics(grouped_data: Dict,
             ax.plot(c_t, c_mean,
                     markevery=bp.markevery_from(c_t),
                     label=legend_label, **lkw)
-            ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
+            ax.fill_between(c_t, c_mean - c_sd[0], c_mean + c_sd[1],
                             color=colour, alpha=bp.TRACE_BAND_ALPHA,
                             linewidth=0)
 
-        ax.set_xlabel("Time from aspiration onset (s)")
+        ax.set_xlabel("Time from cell entry (s)")
         ax.set_ylabel(r"Protrusion length $L(t)$ (µm)")
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
@@ -398,8 +407,8 @@ def plot_thesis_asp_best_fit_multipanel(all_grouped_data: Dict,
                 l_raw = pd_data['Protrusion_Length_um']
 
                 if global_asp_dur is not None:
-                    t_from_entry = t_raw - t_raw[0]
-                    win_mask = t_from_entry <= global_asp_dur
+                    t_from_entry = _from_entry(t_raw, l_raw)
+                    win_mask = (t_from_entry >= 0) & (t_from_entry <= global_asp_dur)
                     t_raw = t_raw[win_mask]
                     l_raw = l_raw[win_mask]
 
@@ -881,8 +890,9 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
             ctype = meta.condition_type
             is_post = bool(getattr(trap, 'post_pulse_entry', False))
             if ctype == 'ASP' or is_post:
-                t_zeroed = times - times[0]
-                l = lens
+                t_zeroed = _from_entry(times, lens)
+                l = lens[t_zeroed >= 0]
+                t_zeroed = t_zeroed[t_zeroed >= 0]
             elif ctype == 'EP':
                 pf = meta.pulse_frame
                 if not (0 < pf < len(times)):
@@ -988,14 +998,13 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            mean_L = np.nanmean(matrix, axis=0)
-            sd_L   = np.nanstd(matrix, axis=0)
+            mean_L, sd_L = utils.median_iqr(matrix)   # median, IQR band
             n_t    = np.sum(np.isfinite(matrix), axis=0)
 
         MIN_FRAC_CONTRIBUTING = 0.25
         n_start = len(traces)
         min_n_required = max(1, int(np.ceil(MIN_FRAC_CONTRIBUTING * n_start)))
-        plot_mask = (np.isfinite(mean_L) & np.isfinite(sd_L)
+        plot_mask = (np.isfinite(mean_L) & np.isfinite(sd_L).all(axis=0)
                       & (n_t >= min_n_required))
 
         if not np.any(plot_mask):
@@ -1003,7 +1012,7 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
 
         c_t    = t_grid[plot_mask]
         c_mean = mean_L[plot_mask]
-        c_sd   = sd_L[plot_mask]
+        c_sd   = sd_L[:, plot_mask]
 
         # Colour routing follows the reference: NO_PULSE for ASP,
         # PULSE_TRACE_PALETTE for EP, fate drives linestyle.
@@ -1024,14 +1033,14 @@ def plot_mi_protrusion_dynamics(grouped_data: Dict,
                                           protocol=protocol)
         ax.plot(c_t, c_mean, markevery=bp.markevery_from(c_t),
                 label=f'{_bucket_display(bucket)} (n={n_start})', **lkw)
-        ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
+        ax.fill_between(c_t, c_mean - c_sd[0], c_mean + c_sd[1],
                         color=colour, alpha=bp.TRACE_BAND_ALPHA,
                         linewidth=0)
 
         if c_t[-1] > global_max_t:
             global_max_t = float(c_t[-1])
 
-    ax.set_xlabel("Time from aspiration onset (s)")
+    ax.set_xlabel("Time from cell entry (s)")
     ax.set_ylabel(r"Protrusion length $L(t)$ (µm)")
     ax.set_title("MI protrusion mechanics (pre-pulse window)")
     ax.spines['top'].set_visible(False)
@@ -1306,7 +1315,9 @@ def _extract_whole_trace(trap: bfh.TrapData):
 
     if len(t_raw) < 15:
         return None, None
-    return t_raw - t_raw[0], l_raw
+    t0 = _from_entry(t_raw, l_raw)
+    keep = t0 >= 0
+    return t0[keep], l_raw[keep]
 
 def _pulse_time_from_entry(trap: bfh.TrapData) -> float:
     if trap.metadata.condition_type != "EP":
@@ -1320,7 +1331,9 @@ def _pulse_time_from_entry(trap: bfh.TrapData) -> float:
     pf = trap.metadata.pulse_frame
     if pf < 0 or pf >= len(t_raw):
         return float('nan')
-    return float(t_raw[pf] - t_raw[0])
+    L = np.asarray(p_data.get('Protrusion_Length_um', []), dtype=float)
+    k = bm.entry_index(L[:len(t_raw)]) if L.size else None
+    return float(t_raw[pf] - t_raw[k if k is not None else 0])
 
 def _trap_bucket_wholetrace(trap: bfh.TrapData) -> str:
     meta = trap.metadata
@@ -1601,14 +1614,13 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            mean_L = np.nanmean(matrix, axis=0)
-            sd_L   = np.nanstd(matrix, axis=0)
+            mean_L, sd_L = utils.median_iqr(matrix)   # median, IQR band
             n_t    = np.sum(np.isfinite(matrix), axis=0)
 
         MIN_FRAC_CONTRIBUTING = 0.25
         n_start = len(traces)
         min_n_required = max(1, int(np.ceil(MIN_FRAC_CONTRIBUTING * n_start)))
-        plot_mask = (np.isfinite(mean_L) & np.isfinite(sd_L)
+        plot_mask = (np.isfinite(mean_L) & np.isfinite(sd_L).all(axis=0)
                       & (n_t >= min_n_required))
 
         if not np.any(plot_mask):
@@ -1616,7 +1628,7 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
 
         c_t = t_grid[plot_mask]
         c_mean = mean_L[plot_mask]
-        c_sd   = sd_L[plot_mask]
+        c_sd   = sd_L[:, plot_mask]
 
         # Colour routing matches the reference: NO_PULSE for ASP,
         # PULSE_TRACE_PALETTE for EP-whole/EP-post, fate drives linestyle.
@@ -1637,7 +1649,7 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
                                           protocol=protocol)
         ax.plot(c_t, c_mean, markevery=bp.markevery_from(c_t),
                 label=f'{_bucket_display(bucket)} (n={n_start})', **lkw)
-        ax.fill_between(c_t, c_mean - c_sd, c_mean + c_sd,
+        ax.fill_between(c_t, c_mean - c_sd[0], c_mean + c_sd[1],
                         color=colour, alpha=bp.TRACE_BAND_ALPHA,
                         linewidth=0)
 
@@ -1655,7 +1667,7 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
         if c_t[-1] > global_max_t:
             global_max_t = float(c_t[-1])
 
-    ax.set_xlabel("Time from aspiration onset (s)")
+    ax.set_xlabel("Time from cell entry (s)")
     ax.set_ylabel(r"Protrusion length $L(t)$ (µm)")
     ax.set_title("MI whole-trace protrusion mechanics")
     ax.spines['top'].set_visible(False)
@@ -2404,7 +2416,7 @@ def _actin_f0_trace(trap: bfh.TrapData, region: str):
     Return (t_seconds, I_over_F0) for one region of one trap, or (None, None).
 
     region is 'Body' or 'Prot' (matches the CSV column suffix).
-    Time is zero-referenced to the first detection frame (aspiration onset)
+    Time is zero-referenced to cell entry (first frame with a protrusion)
     so cross-cell interpolation can share a common axis.
 
     Frames where the region mean is zero are treated as segmentation
@@ -2434,9 +2446,10 @@ def _actin_f0_trace(trap: bfh.TrapData, region: str):
     if f0_scalar is None:
         return None, None
 
-    # Align to aspiration onset BEFORE filtering, so protrusion traces
-    # that start later keep their absolute time offset.
-    t_aligned = t - t[0]
+    # Zero at cell entry (absolute protrusion time; the actin CSV shares the
+    # recording's clock), before filtering.
+    te = bm.entry_time(trap)
+    t_aligned = t - (te if te is not None else t[0])
 
     valid = np.isfinite(t_aligned) & np.isfinite(I) & (I > 0)
     if valid.sum() < 5:
@@ -2450,8 +2463,8 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
                                               output_dir: Path,
                                               global_pre_dur: Optional[float] = None) -> None:
     """
-    Actin before the pulse, over time: mean ± SEM of the F0-normalised actin
-    intensity I(t)/F0 from aspiration onset, body and protrusion, one line
+    Actin before the pulse, over time: median (band: IQR) of the F0-normalised actin
+    intensity I(t)/F0 from cell entry, body and protrusion, one line
     per treatment and condition.
 
     What it shows: before the pulse every cell is only aspirated, so the
@@ -2499,11 +2512,10 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
                 cond, t_pulse = utils.asp_key(meta.pressure), None
             else:
                 cond = utils.condition_key(meta.voltage, meta.duration_label, meta.pressure)
-                ad = getattr(trap, 'actin_data', {}) or {}
-                t_raw = np.asarray(ad.get('Time_s', []), dtype=float)
-                if not (0 < meta.pulse_frame < t_raw.size):
+                tp, te = bm.pulse_time(trap), bm.entry_time(trap)
+                if tp is None or te is None or tp <= te:
                     continue
-                t_pulse = float(t_raw[meta.pulse_frame] - t_raw[0])
+                t_pulse = float(tp - te)
             for region in ('Body', 'Prot'):
                 t, y = _actin_f0_trace(trap, region)
                 if t is None:
@@ -2532,8 +2544,7 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
         n_here = np.sum(np.isfinite(arr), axis=0)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            mu = np.nanmean(arr, axis=0)
-            se = np.nanstd(arr, axis=0, ddof=1) / np.sqrt(np.maximum(n_here, 1))
+            mu, se = utils.median_iqr(arr)
         mu[n_here < 3] = np.nan
         return mu, se, len(stack)
 
@@ -2558,16 +2569,16 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
             ax.plot(common_t, mu, color=colour, lw=1.6, ls='-' if is_asp else '--',
                     marker=utils.protocol_marker(cond), markevery=max(1, len(common_t) // 10),
                     markersize=utils.SYMBOL_SIZE * 0.8, label=f"{label} (n={n})")
-            ax.fill_between(common_t, mu - se, mu + se, color=colour, alpha=0.15, linewidth=0)
+            ax.fill_between(common_t, mu - se[0], mu + se[1], color=colour, alpha=0.15, linewidth=0)
 
         ax.axhline(1.0, color='0.6', lw=0.8, ls='--', zorder=0)
         ax.set_title(region_titles[region], fontsize=10)
-        ax.set_xlabel("Time from aspiration onset (s)")
+        ax.set_xlabel("Time from cell entry (s)")
         ax.set_xlim(0, t_cap)
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
 
-    axes[0].set_ylabel(r"Actin $I(t)/F_0$ (mean ± SEM)")
+    axes[0].set_ylabel(r"Actin $I(t)/F_0$ (median, IQR)")
     axes[1].legend(frameon=False, fontsize=7, loc='center left', bbox_to_anchor=(1.02, 0.5))
     fig.suptitle("Actin before the pulse" + (f" (common window, first {t_cap:.0f} s of aspiration)"
                                               if window is not None else ""), fontsize=10)
@@ -3608,8 +3619,7 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
             matrix[i, :] = f(t_grid)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            m  = np.nanmean(matrix, axis=0)
-            sd = np.nanstd(matrix, axis=0)
+            m, sd = utils.median_iqr(matrix)
         return m, sd, len(trace_list)
 
     # Infer cell_type from the cohort so marker follows Treatment axis.
@@ -3668,7 +3678,7 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
                                               protocol='ASP' if is_baseline else str(dl))
             ax.plot(common_t, m, markevery=bp.markevery_from(common_t),
                     label=f"{base_label} (n={n})", **lkw)
-            ax.fill_between(common_t, m - sd, m + sd,
+            ax.fill_between(common_t, m - sd[0], m + sd[1],
                             color=colour, alpha=bp.TRACE_BAND_ALPHA,
                             linewidth=0)
 
@@ -3851,9 +3861,8 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
             M[i, :] = f(common_t)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            return (np.nanmean(M, axis=0),
-                    np.nanstd(M, axis=0),
-                    len(trace_list))
+            m, band = utils.median_iqr(M)
+            return m, band, len(trace_list)
  
     # -----------------------------------------------------------------
     # Rendering.
@@ -3912,7 +3921,7 @@ def plot_thesis_combined_prepulse_trace_by_fate(grouped_data: Dict,
             ax.plot(common_t, m,
                     markevery=bp.markevery_from(common_t),
                     label=f"{base_label} (n={n})", **lkw)
-            ax.fill_between(common_t, m - sd, m + sd,
+            ax.fill_between(common_t, m - sd[0], m + sd[1],
                             color=colour, alpha=bp.TRACE_BAND_ALPHA, linewidth=0)
 
     # Applied font sizes here:
@@ -4048,12 +4057,11 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
             M[i, :] = f(common_t)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            m_arr  = np.nanmean(M, axis=0)
-            sd_arr = np.nanstd(M, axis=0)
+            m_arr, sd_arr = utils.median_iqr(M)
             n_arr  = np.sum(np.isfinite(M), axis=0)
         n_start = len(trace_list)
         min_n_required = max(1, int(np.ceil(MIN_FRAC_CONTRIBUTING * n_start)))
-        mask = np.isfinite(m_arr) & np.isfinite(sd_arr) & (n_arr >= min_n_required)
+        mask = np.isfinite(m_arr) & np.isfinite(sd_arr).all(axis=0) & (n_arr >= min_n_required)
         return m_arr, sd_arr, mask, n_start
 
     bp.apply_thesis_rcparams()
@@ -4065,7 +4073,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
             continue
         t_masked  = common_t[mask]
         m_masked  = m[mask]
-        sd_masked = sd[mask]
+        sd_masked = sd[:, mask]
         # No-pulse cohort reads as baseline (dimmed) so the EP cohorts
         # visually dominate the comparison.
         is_baseline = utils.is_asp_key(cohort_key)
@@ -4075,7 +4083,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
         ax.plot(t_masked, m_masked,
                 markevery=bp.markevery_from(t_masked),
                 label=f"{base_label} (n={n})", **lkw)
-        ax.fill_between(t_masked, m_masked - sd_masked, m_masked + sd_masked,
+        ax.fill_between(t_masked, m_masked - sd_masked[0], m_masked + sd_masked[1],
                         color=colour, alpha=bp.TRACE_BAND_ALPHA, linewidth=0)
         logger.info(
             f"  [WholeTrace] {cohort_key}: n_start={n} "
@@ -4083,7 +4091,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
             f"(min_n={max(1, int(np.ceil(MIN_FRAC_CONTRIBUTING * n)))})"
         )
 
-    ax.set_xlabel("Time from aspiration onset (s)")
+    ax.set_xlabel("Time from cell entry (s)")
     ax.set_ylabel(r"Protrusion length $L(t)$ (µm)")
     ax.set_title("Whole-trace protrusion mechanics by fate")
     ax.spines['top'].set_visible(False)
@@ -4422,7 +4430,8 @@ def plot_thesis_actin_around_pulse_trace(grouped_data: Dict,
         arr = np.vstack(stack)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            return np.nanmean(arr, axis=0), np.nanstd(arr, axis=0), len(trs)
+            m, band = utils.median_iqr(arr)
+            return m, band, len(trs)
 
     # One figure per duration. 2 rows (Body / Prot) x 1 col each; treatments
     # overlaid within a subplot as separate coloured lines.
@@ -4450,7 +4459,7 @@ def plot_thesis_actin_around_pulse_trace(grouped_data: Dict,
                 colour = lkw['color']
                 ax.plot(common_t, mu, markevery=max(1, len(common_t)//10),
                         label=f"{treatment} (n={n})", **lkw)
-                ax.fill_between(common_t, mu - sd, mu + sd,
+                ax.fill_between(common_t, mu - sd[0], mu + sd[1],
                                 color=colour, alpha=0.18, linewidth=0)
 
             ax.set_title(f"{dur} pulse — {region}", fontsize=9)
@@ -4585,7 +4594,8 @@ def plot_thesis_protrusion_around_pulse(grouped_data: Dict,
         arr = np.vstack(stack)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            return np.nanmean(arr, axis=0), np.nanstd(arr, axis=0), len(trs)
+            m, band = utils.median_iqr(arr)
+            return m, band, len(trs)
 
     # Colours by behaviour: extends = growth-red, retracts = shrink-blue,
     # stable = mid-grey. Behaviour order is Retracts, Stable, Extends so
@@ -4631,7 +4641,7 @@ def plot_thesis_protrusion_around_pulse(grouped_data: Dict,
             ax.plot(common_t, mu, color=colour, lw=lw_line, ls=ls,
                     marker=mk, markevery=max(1, len(common_t)//10),
                     markersize=utils.SYMBOL_SIZE, alpha=alpha_line, label=f"n = {n}")
-            ax.fill_between(common_t, mu - sd, mu + sd,
+            ax.fill_between(common_t, mu - sd[0], mu + sd[1],
                             color=colour, alpha=0.18, linewidth=0)
 
             ax.set_title(f"{dur} pulse — {behaviour} (n = {n})",
@@ -4660,7 +4670,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
                                        ) -> None:
     """
     Mean volume-normalised uptake trace I(t) for WT cells, aligned to
-    aspiration onset (t=0 at first frame of each trap).
+    cell entry (t=0 at the first frame with a protrusion).
 
     Three panels: Body, Protrusion, Total (`_VolNorm` columns from the
     per-trap Uptake CSV).  Each panel overlays three conditions on the
@@ -4741,7 +4751,8 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
             t_raw = np.asarray(ud['Time_s'], dtype=float)
             if len(t_raw) < 5:
                 continue
-            t_zero = t_raw - t_raw[0]
+            te = bm.entry_time(trap)
+            t_zero = t_raw - (te if te is not None else t_raw[0])
 
             for region, col in region_col.items():
                 if col not in ud:
@@ -4753,7 +4764,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
                 # `*_VolNorm` arrives baseline-corrected from
                 # `bulk_file_handling` as (I(t) - F0) / V(t), so no
                 # subtraction is needed here.  Note this figure aligns on
-                # aspiration onset while F0 is a pre-pulse window for EP
+                # cell entry while F0 is a pre-pulse window for EP
                 # cells and a post-entry window for ASP cells, matching
                 # the two branches in the dye uptake analysis (quantification/dye_uptake.py).
 
@@ -4768,9 +4779,9 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
 
             # Pulse time for EP
             if cond_key.startswith('EP_'):
-                pf = meta.pulse_frame
-                if 0 < pf < len(t_raw):
-                    per_cond_pulse[cond_key].append(float(t_raw[pf] - t_raw[0]))
+                tp = bm.pulse_time(trap)
+                if tp is not None and te is not None:
+                    per_cond_pulse[cond_key].append(float(tp - te))
 
     if max_t_seen <= 0:
         logger.warning("Mean uptake trace skipped: no valid uptake data.")
@@ -4790,15 +4801,14 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
             matrix[i, :] = f(common_t)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            mean_y = np.nanmean(matrix, axis=0)
-            sd_y   = np.nanstd(matrix, axis=0)
+            mean_y, sd_y = utils.median_iqr(matrix)
             n_t    = np.sum(np.isfinite(matrix), axis=0)
         n_start = len(traces_list)
         min_n = max(1, int(np.ceil(min_frac_contributing * n_start)))
-        mask = np.isfinite(mean_y) & np.isfinite(sd_y) & (n_t >= min_n)
+        mask = np.isfinite(mean_y) & np.isfinite(sd_y).all(axis=0) & (n_t >= min_n)
         if not np.any(mask):
             return None, None, n_start
-        return mean_y[mask], sd_y[mask], n_start
+        return mean_y[mask], sd_y[:, mask], n_start
 
     # ASP first, then pulses by duration and voltage; each pulse its shade
     # of the pulse palette and its marker (utils.protocol_marker).
@@ -4849,7 +4859,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
                     marker=mk, markevery=max(1, len(t_plot)//10),
                     markersize=utils.SYMBOL_SIZE,
                     label=f"{cond_label[cond_key]} (n={n_start})")
-            ax.fill_between(t_plot, mean_y - sd_y, mean_y + sd_y,
+            ax.fill_between(t_plot, mean_y - sd_y[0], mean_y + sd_y[1],
                             color=cond_colour[cond_key], alpha=0.20,
                             linewidth=0)
 
@@ -4867,7 +4877,7 @@ def plot_thesis_mean_uptake_trace_wt(grouped_data: Dict,
                                ls='--', lw=0.9, alpha=0.7, zorder=1)
 
         ax.set_title(region, fontsize=10)
-        ax.set_xlabel("Time from aspiration onset (s)")
+        ax.set_xlabel("Time from cell entry (s)")
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
 

@@ -340,7 +340,7 @@ PLOT_NOTES = [
     ("Max_protrusion_length_vs_viscoelastic", "maximum protrusion length against fitted parameters"),
     ("Actin_vs_viscoelastic",             "actin baseline F0 (ADU) against the viscoelastic parameters, aspiration-only cells"),
     ("Actin_baseline_by_condition",       "actin baseline (F0, before aspiration) per treatment and condition"),
-    ("Actin_over_time_before_pulse_by_condition", "actin I/F0 (mean ± SEM) from aspiration onset over the common pre-pulse window: aspiration-only cells and pulsed cells before their pulse, which should overlap"),
+    ("Actin_over_time_before_pulse_by_condition", "actin I/F0 (median, IQR band) from cell entry over the common pre-pulse window: aspiration-only cells and pulsed cells before their pulse, which should overlap"),
     ("Actin_over_time_aspiration_only",   "actin over time of the aspiration-only cells (extra)"),
     ("Actin_around_pulse",                "actin intensity aligned to the pulse"),
     ("Actin_before_vs_after_pulse",       "mean actin I/F0 in equal windows just before and just after the pulse (aspiration only: around the typical pulse time), paired per cell; the window is in the title"),
@@ -375,7 +375,7 @@ PLOT_NOTES = [
     ("Power_law_parameters_whole_recording", "power law over the whole recording (exponent b, prefactor a), condition x fate"),
     ("Parameter_correlation_matrix",      "Spearman correlations (BH-corrected). Left: trap number, max. protrusion length, pre-pulse viscoelastic parameters, cell size, actin baseline (all cells, common pre-pulse window). Right: uptake at the common time (protrusion, body) against trap number, E field, protrusion length, viscoelastic parameters, cell size, per pulse (intact cells). Numbers in the .csv and _uptake.csv"),
     ("Uptake_at_common_time_by_condition", "dye dF/F0 of every cell read at the common time after the pulse (no fit), per region and condition, vs the aspiration-only control; numbers in the .csv"),
-    ("Uptake_at_common_time_vs_trap",     "dye dF/F0 at the common time per trap (mean ± SEM, cells as points) with the simulated E field per trap; Spearman ρ vs trap and vs field; numbers in the .csv"),
+    ("Uptake_at_common_time_vs_trap",     "dye dF/F0 at the common time per trap (median with IQR, cells as points) with the simulated E field per trap; Spearman ρ vs trap and vs field; numbers in the .csv"),
     ("Creep_rate_fits_per_cell",          "supplementary: protrusion length and both creep-rate fits of every cell, one file per condition"),
     ("Parameter_correlation_scatter",     "supplementary: the scatter behind every dot of Parameter_correlation_matrix"),
     ("Uptake_vs_mechanics_scatter",       "supplementary: the scatter behind every dot of Uptake_vs_mechanics_correlation_matrix"),
@@ -637,8 +637,8 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
     pre, up = _ut.PREPULSE_WINDOW_S, _ut.UPTAKE_WINDOW_S
     lines += [
         "Common windows, the same for every cell, treatment and condition:",
-        (f"  before the pulse: {pre:.1f} s (the last {pre:.1f} s before the pulse; aspiration only: the first "
-         f"{pre:.1f} s), the shortest pre-pulse recording among the cells with at least "
+        (f"  before the pulse: {pre:.1f} s from cell entry (every cell, pulsed or aspiration only: from "
+         f"its entry to entry + {pre:.1f} s), the shortest pre-pulse recording among the cells with at least "
          f"{_bm.MIN_PREPULSE_S:g} s; cells with less are left out of the pre-pulse analyses."
          if pre else f"  before the pulse: not set (no cell with {_bm.MIN_PREPULSE_S:g} s before the pulse)."),
         (f"  after the pulse (uptake): {up:.1f} s, the shortest dye recording after the pulse among the "

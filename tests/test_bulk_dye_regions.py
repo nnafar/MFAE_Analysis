@@ -89,11 +89,12 @@ def test_region_table_and_summary(tmp_path):
 
 def test_mean_traces_are_aligned_to_the_pulse(tmp_path):
     tr = dr.mean_region_traces(_grouped(tmp_path), 'WT', '100V_5ms')
-    t, mean, sem, n = tr['Tip']
+    t, med, iqr, n = tr['Tip']
     assert n.max() == 6                                        # intact only
-    assert np.isclose(mean[np.argmin(np.abs(t))], 0.0)         # flat until the pulse
-    assert np.isclose(mean[np.argmin(np.abs(t - 20.0))], 0.5)
-    assert np.allclose(sem[np.isfinite(sem)], 0.0)
+    assert np.isclose(med[np.argmin(np.abs(t))], 0.0)          # flat until the pulse
+    assert np.isclose(med[np.argmin(np.abs(t - 20.0))], 0.5)
+    assert iqr.shape == (2, t.size)                            # median - q25, q75 - median
+    assert np.allclose(iqr[np.isfinite(iqr)], 0.0)             # identical cells: no spread
     assert t[0] < 0 < t[-1]
 
 

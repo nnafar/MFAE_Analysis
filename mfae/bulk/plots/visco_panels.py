@@ -75,10 +75,7 @@ def plot_prepulse_visco_fit_panels(grouped_data: Dict, out_all: Path, out_map: O
             is_ep = meta.condition_type == 'EP'
             t0 = t[0]
             visco = bm.fit_viscoelastic(t - t0, l, r_eff, meta.pressure, C)
-            if is_ep:
-                x_off = float(np.asarray(trap.protrusion_data['Time_s'], float)[meta.pulse_frame]) - t0
-            else:
-                x_off = 0.0
+            x_off = 0.0  # t starts at cell entry for every cell
             tc, lc = bm._clean_trace(t - t0, l)
             ax.plot(tc - x_off, lc, 'o', color='black', ms=2, alpha=0.5)
             best = visco['best_model']
@@ -105,9 +102,9 @@ def plot_prepulse_visco_fit_panels(grouped_data: Dict, out_all: Path, out_map: O
         handles += [mlines.Line2D([], [], color=c, lw=2, label=m) for m, c in VISCO_MODEL_PALETTE.items()]
         fig.legend(handles=handles, loc='upper center', ncol=len(handles), frameon=False, fontsize=11)
         is_asp = cohort.endswith('_aspiration')
-        win = f", last {global_pre_dur:.0f} s" if global_pre_dur and not is_asp else (
-            f", first {global_pre_dur:.0f} s" if global_pre_dur else "")
-        fig.supxlabel(("Time from entry (s)" if is_asp else "Time to pulse (s)") + win, fontsize=12)
+        win = f", first {global_pre_dur:.0f} s" if global_pre_dur else (
+            "" if is_asp else ", up to the pulse")
+        fig.supxlabel("Time from cell entry (s)" + win, fontsize=12)
         fig.supylabel("Protrusion length (µm)", fontsize=12)
         # Key to the experiment numbers, one per line, below the panels
         # (at the top it ran under the legend).

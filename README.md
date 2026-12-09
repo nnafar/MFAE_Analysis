@@ -840,8 +840,8 @@ The uptake-over-time figures:
 | Figure | Quantity | Cells | Aligned to | Layout |
 |---|---|---|---|---|
 | `Uptake_over_time_body_and_protrusion` | volume-normalised uptake (I(t) − F0)/V(t), median and IQR | pulsed, intact (no fit gate) | the pulse | one panel per compartment, conditions overlaid |
-| `Uptake_over_time_tip_and_pole` | dye ΔF/F0 from the kymograph, mean ± SEM | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one panel each for the protrusion tip and the body pole, conditions overlaid |
-| `Uptake_over_time_by_region` | dye ΔF/F0, mean ± SEM | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one column per condition; protrusion (tip, whole) above, body (pole, whole) below |
+| `Uptake_over_time_tip_and_pole` | dye ΔF/F0 from the kymograph, median (IQR band) | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one panel each for the protrusion tip and the body pole, conditions overlaid |
+| `Uptake_over_time_by_region` | dye ΔF/F0, median (IQR band) | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one column per condition; protrusion (tip, whole) above, body (pole, whole) below |
 
 All three run over the common post-pulse window (see [Common time windows](#common-time-windows)):
 every condition from 30 s before the pulse to the end of the window, and only cells whose dye
@@ -876,8 +876,9 @@ Every cell, treatment and condition is compared over the same span of time:
   the recording) are left out of every pre-pulse analysis. The time is counted from entry, not
   from the first frame: the recording starts before the cell arrives, so every cell of an
   experiment would otherwise seem to have the same long record. The window is the shortest pre-pulse recording among the cells that remain, so each of
-  them covers it in full: pulsed cells are fitted over the last *window* seconds before the pulse,
-  aspiration-only cells over the first *window* seconds of aspiration. This applies to the
+  them covers it in full. Every cell is analysed from its own entry: from entry to entry + *window*,
+  which for a pulsed cell always ends before its pulse (it used to be the last *window* seconds
+  before the pulse, which for most cells started well after entry). This applies to the
   pre-pulse viscoelastic fits (`PrePulse_*`), the maximum protrusion length before the pulse
   (`Max_Prot_length_PrePulse_um`, now the maximum within the window, so a longer recording does
   not give a larger value), the before-the-pulse figures and `Actin_over_time_before_pulse_by_condition`.
@@ -900,6 +901,19 @@ Every cell, treatment and condition is compared over the same span of time:
   The uptake traces do not plateau within the recording, so the exponential plateau A and time
   constant τ are extrapolations: the run no longer draws or tabulates them (the fit columns stay
   in `mechanics_results_all_traps.csv`).
+- **Cell entry and time alignment.** All pre-pulse analyses start at cell entry, not at the first
+  frame of the recording: the pre-pulse and aspiration-only viscoelastic fits, the whole-recording
+  fits, the before-the-pulse figures (x axis "Time from cell entry"), the actin trace before the
+  pulse, the aspiration-only and whole-recording windows (median duration from entry) and the
+  typical pulse time of the aspiration-only controls (the median time from entry to the pulse).
+  The dye and actin CSVs of the single-experiment analysis start at cell entry while the
+  protrusion trace has every frame, so the pulse is located by **time** (the protrusion time of
+  the pulse frame, `mechanics.pulse_time`), never by indexing the dye or actin rows with the pulse
+  frame. Earlier runs did the latter, which put t = 0 of the uptake curves and the actin
+  before/after split late by the time the cell took to enter (`mechanics.align_to_pulse`).
+- **Medians.** Averaged traces are drawn as the median over cells with the interquartile range
+  as the band (`utils.median_iqr`), not mean ± SEM / SD, so a few cells with a large signal do not
+  carry a curve; `Uptake_at_common_time_vs_trap` shows the median per trap with IQR bars.
 - **Actin before vs after the pulse.** Mean I/F0 in two equal windows just before and just after
   the pulse (aspiration-only cells: around the typical pulse time), each as long as the shorter
   of the two windows above; cells that do not cover both are left out
@@ -916,8 +930,8 @@ How the new numbers are made:
   (at least 5 s). Columns `Creep_Rate_Pre_um_s`, `Creep_Rate_Post_um_s`, `Creep_Window_s`. The
   figure joins each cell's two rates and gives a Wilcoxon signed-rank p value per condition.
 - **Aspiration-only control.** Aspirated cells have no pulse. When their folder name gives no
-  pulse frame (`frame0`), they are cut at the typical pulse time: the median time from the start
-  of aspiration to the pulse over the pulsed cells of the run. This applies to the creep rate, the
+  pulse frame (`frame0`), they are cut at the typical pulse time after their own entry: the median
+  time from cell entry to the pulse over the pulsed cells of the run. This applies to the creep rate, the
   actin before/after (`Actin_<Body|Prot>_Control<Before|After>_F0Norm`), the region uptake fits
   and the mean traces.
 - **Power law over the whole recording.** L = a t^b + c is fitted to every cell, and the figure
@@ -930,7 +944,7 @@ How the new numbers are made:
 - **Uptake at the common time (question 2).** `Uptake_at_common_time_by_condition`: each cell's
   ΔF/F0 at the end of the common post-pulse window, per region (tip, protrusion, body pole, body)
   and condition, intact cells, with a Mann-Whitney p against the aspiration-only control at the
-  same pressure. `Uptake_at_common_time_vs_trap`: the same reading per trap number (mean ± SEM,
+  same pressure. `Uptake_at_common_time_vs_trap`: the same reading per trap number (median with IQR,
   cells as points), one line per pulse, with the simulated electric field per trap on the right
   axis and Spearman ρ of uptake against trap number and against each field series. The field is
   read from `config/efield_per_trap.csv` (one column per series, the header is the legend; the
@@ -1060,7 +1074,7 @@ figures in `2_Electroporation/Figures/Conditions_compared/`:
 | `Dye_region_timing_summary.csv` | per treatment, pulse and fate: n, median and IQR of each onset, t50 and delay; for the delays also the fraction > 0 and a Wilcoxon signed-rank p against 0 (from 5 non-zero values) |
 | `Dye_region_onset_t50_<treatment>.pdf` | onset (top) and t50 (bottom) per region, one column per pulse |
 | `Dye_region_delays_<treatment>.pdf` | protrusion - tip, pole - tip, body - pole; > 0: the second region rises later |
-| `Dye_region_mean_traces_<treatment>.pdf` | mean ± SEM dF/F0 per region aligned to the pulse (a time point is kept where at least 3 cells contribute) |
+| `Dye_region_mean_traces_<treatment>.pdf` | median dF/F0 (IQR band) per region aligned to the pulse (a time point is kept where at least 3 cells contribute) |
 
 The figures show intact cells; the tables have both fates. Compare regions by their timing, not by
 their dF/F0 level: brightness depends on cell thickness and, for PI, on nucleic acids (see the

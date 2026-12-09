@@ -429,15 +429,13 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
 
     # --- Phase 1.5: common windows -------------------------------------------
     # Aspiration-only and whole-recording windows: within each group the
-    # median trace duration over traps with at least 15 points, then the
-    # minimum of those medians across groups.
+    # median trace duration from cell entry over traps with at least 15
+    # points, then the minimum of those medians across groups.
     asp_meds, whole_meds = [], []
     for gk, traps in all_grouped_data.items():
         if not traps: continue
         ctype = traps[0].metadata.condition_type
-        valid_traps = [t for t in traps if len(t.protrusion_data.get('Time_s', [])) >= 15]
-        if not valid_traps: continue
-        w_durs = [float(t.protrusion_data['Time_s'][-1] - t.protrusion_data['Time_s'][0]) for t in valid_traps]
+        w_durs = [d for t in traps if (d := bm.duration_from_entry(t)) is not None]
         if w_durs: whole_meds.append(np.median(w_durs))
         if ctype == 'ASP' and w_durs:
             asp_meds.append(np.median(w_durs))

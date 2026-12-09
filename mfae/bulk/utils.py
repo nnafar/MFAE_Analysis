@@ -458,6 +458,20 @@ UPTAKE_WINDOW_S: Optional[float] = None
 UPTAKE_PRE_S: float = 30.0
 
 
+def median_iqr(matrix, axis: int = 0):
+    """Median over cells and the interquartile range around it, for the
+    averaged traces: returns (median, band) with band of shape (2, n) holding
+    (median - q25, q75 - median), so a band is drawn as
+    fill_between(t, m - band[0], m + band[1]). NaN where no cell contributes."""
+    import warnings
+    import numpy as np
+    M = np.asarray(matrix, dtype=float)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        q25, med, q75 = np.nanpercentile(M, [25, 50, 75], axis=axis)
+    return med, np.vstack([med - q25, q75 - med])
+
+
 def set_common_windows(prepulse_s: Optional[float], uptake_s: Optional[float]) -> None:
     global PREPULSE_WINDOW_S, UPTAKE_WINDOW_S
     PREPULSE_WINDOW_S = None if prepulse_s is None else float(prepulse_s)

@@ -1055,7 +1055,10 @@ def plot_per_trap_protrusion_distribution(grouped_data, output_dir: Path):
                 exp_id = trap.metadata.experiment_number
                 
                 if is_ep:
-                    at = align_time_to_pulse(t_raw, trap.metadata.pulse_frame, trap.metadata.condition_type)
+                    # pulse_frame is a frame index, not a time: subtract the pulse time
+                    _tp = bm.pulse_time(trap)
+                    at = align_time_to_pulse(np.asarray(t_raw, float), _tp if _tp is not None else -np.inf,
+                                             trap.metadata.condition_type)
                     pre_mask = at < 0
                     post_mask = at >= 0
                     
@@ -1168,7 +1171,7 @@ def plot_per_trap_protrusion_distribution(grouped_data, output_dir: Path):
         plt.close()
 
 def plot_uptake_dynamics(grouped_data, output_dir: Path):
-    logger.info("Generating Plot: Uptake Dynamics (Mean ± SD, incl. Total)...")
+    logger.info("Generating Plot: Uptake Dynamics (median, IQR, incl. Total)...")
     
     for key in sorted(grouped_data.keys()):
         traps = grouped_data[key]
@@ -1224,22 +1227,17 @@ def plot_uptake_dynamics(grouped_data, output_dir: Path):
 
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", category=RuntimeWarning)
-                stats = {
-                    'time': ct,
-                    'body_mean': np.nanmean(bm_arr, axis=0),
-                    'body_std': np.nanstd(bm_arr, axis=0),
-                    'prot_mean': np.nanmean(pm, axis=0),
-                    'prot_std': np.nanstd(pm, axis=0),
-                    'total_mean': np.nanmean(tm, axis=0),
-                    'total_std': np.nanstd(tm, axis=0)
-                }
+                # Median and IQR band (keys keep their old names).
+                stats = {'time': ct}
+                for _k, _a in (('body', bm_arr), ('prot', pm), ('total', tm)):
+                    stats[f'{_k}_mean'], stats[f'{_k}_std'] = utils.median_iqr(_a)
             processed_trap_data[tid] = stats
 
             win = (ct >= x_min) & (ct <= x_max)
             if np.any(win):
-                arr1 = stats['body_mean'][win] + stats['body_std'][win]
-                arr2 = stats['prot_mean'][win] + stats['prot_std'][win]
-                arr3 = stats['total_mean'][win] + stats['total_std'][win]
+                arr1 = stats['body_mean'][win] + stats['body_std'][1][win]
+                arr2 = stats['prot_mean'][win] + stats['prot_std'][1][win]
+                arr3 = stats['total_mean'][win] + stats['total_std'][1][win]
                 
                 valid_vals = np.concatenate([
                     arr1[np.isfinite(arr1)], 
@@ -1265,11 +1263,11 @@ def plot_uptake_dynamics(grouped_data, output_dir: Path):
             
             if d is not None:
                 ax.plot(d['time'], d['total_mean'], color=PALETTE_REGION['Total'], lw=1.5, marker=utils.region_marker('Total'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(d['time']) // 8), alpha=0.8)
-                ax.fill_between(d['time'], d['total_mean'] - d['total_std'], d['total_mean'] + d['total_std'], color=PALETTE_REGION['Total'], alpha=0.15, edgecolor=None)
+                ax.fill_between(d['time'], d['total_mean'] - d['total_std'][0], d['total_mean'] + d['total_std'][1], color=PALETTE_REGION['Total'], alpha=0.15, edgecolor=None)
                 ax.plot(d['time'], d['body_mean'], color=PALETTE_REGION['Body'], lw=1.5, marker=utils.region_marker('Body'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(d['time']) // 8))
-                ax.fill_between(d['time'], d['body_mean'] - d['body_std'], d['body_mean'] + d['body_std'], color=PALETTE_REGION['Body'], alpha=0.2, edgecolor=None)
+                ax.fill_between(d['time'], d['body_mean'] - d['body_std'][0], d['body_mean'] + d['body_std'][1], color=PALETTE_REGION['Body'], alpha=0.2, edgecolor=None)
                 ax.plot(d['time'], d['prot_mean'], color=PALETTE_REGION['Protrusion'], lw=1.5, marker=utils.region_marker('Protrusion'), ms=utils.SYMBOL_SIZE, markevery=max(1, len(d['time']) // 8))
-                ax.fill_between(d['time'], d['prot_mean'] - d['prot_std'], d['prot_mean'] + d['prot_std'], color=PALETTE_REGION['Protrusion'], alpha=0.2, edgecolor=None)
+                ax.fill_between(d['time'], d['prot_mean'] - d['prot_std'][0], d['prot_mean'] + d['prot_std'][1], color=PALETTE_REGION['Protrusion'], alpha=0.2, edgecolor=None)
             else:
                 ax.text(0.5, 0.5, "No Data", ha='center', va='center', fontsize=8, color='gray')
 
@@ -1716,8 +1714,9 @@ def plot_asp_best_fit_multipanel(
                 l_raw = pd_data['Protrusion_Length_um']
 
                 if common_dur is not None:
-                    t_from_entry = t_raw - t_raw[0]
-                    win_mask = t_from_entry <= common_dur
+                    _k = bm.entry_index(l_raw) or 0
+                    t_from_entry = t_raw - t_raw[_k]
+                    win_mask = (t_from_entry >= 0) & (t_from_entry <= common_dur)
                     t_raw = t_raw[win_mask]
                     l_raw = l_raw[win_mask]
 
@@ -2176,27 +2175,15 @@ def plot_model_independent_fits_multipanel(
                 t_raw = pd_data['Time_s'].copy()
                 l_raw = pd_data['Protrusion_Length_um'].copy()
 
-                if meta.condition_type == "ASP":
-                    if global_pre_dur is not None:
-                        t_from_entry = t_raw - t_raw[0]
-                        win_mask = t_from_entry <= global_pre_dur
-                        t_raw = t_raw[win_mask]
-                        l_raw = l_raw[win_mask]
-                    t_fit_raw = t_raw - t_raw[0]
-                    l_fit_raw = l_raw
-                else:
-                    pf = trap.metadata.pulse_frame
-                    if not (0 < pf < len(t_raw)):
-                        continue
-                    t_aligned = t_raw - t_raw[pf]
-                    pre_mask = (t_aligned < 0) & (l_raw > 0)
-                    if global_pre_dur is not None:
-                        pre_mask = pre_mask & (t_aligned >= -global_pre_dur)
-                    if np.sum(pre_mask) < 15:
-                        continue
-                    t_fit_raw = t_aligned[pre_mask]
-                    t_fit_raw = t_fit_raw - t_fit_raw[0]
-                    l_fit_raw = l_raw[pre_mask]
+                # From cell entry, over the common pre-pulse window (the
+                # window of the PrePulse_* fits; mechanics.prepulse_visco_window).
+                t_w, l_w = bm.prepulse_visco_window(np.asarray(t_raw, float), np.asarray(l_raw, float),
+                                                    trap.metadata, global_pre_dur)
+                if t_w is None:
+                    continue
+                k = bm.entry_index(l_raw)
+                t_fit_raw = t_w - float(np.asarray(t_raw, float)[k])
+                l_fit_raw = l_w
 
                 t_clean, l_clean = bm._clean_trace(t_fit_raw, l_fit_raw)
                 if len(t_clean) < 15:
@@ -2728,14 +2715,13 @@ def plot_uptake_asp_vs_ep(grouped_data: Dict, output_dir: Path) -> None:
 
                 with warnings.catch_warnings():
                     warnings.simplefilter('ignore')
-                    mean = np.nanmean(matrix, axis=0)
-                    sd   = np.nanstd(matrix, axis=0)
+                    mean, sd = utils.median_iqr(matrix)   # median, IQR band
 
                 n = len(trap_list)
                 ax.plot(common_t, mean, color=color, lw=2, label=f"{ctype} (n={n})",
                         marker='o' if ctype == 'ASP' else 's', ms=utils.SYMBOL_SIZE,
                         markevery=max(1, len(common_t) // 8))
-                ax.fill_between(common_t, mean - sd, mean + sd, color=color, alpha=0.15, edgecolor=None)
+                ax.fill_between(common_t, mean - sd[0], mean + sd[1], color=color, alpha=0.15, edgecolor=None)
 
             ax.axvline(0, color='black', linestyle=':', linewidth=0.8, label='Pulse')
             ax.set_xlabel("Time from pulse [s]")

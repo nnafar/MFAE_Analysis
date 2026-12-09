@@ -684,12 +684,15 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
             t_raw = np.asarray(ad['Time_s'], dtype=float)
             if len(t_raw) == 0:
                 continue
-            pf = meta.pulse_frame
-            if 0 < pf < len(t_raw):
-                t_pulse_zero = t_raw - t_raw[pf]
-            elif cond_type == 'ASP' and control_t(meta):
-                t_pulse_zero = t_raw - t_raw[0] - control_t(meta)
-            else:
+            # By absolute time: the actin CSV starts at cell entry.
+            ct = control_t(meta) if cond_type == 'ASP' else None
+            if cond_type == 'ASP' and not ct and bm.pulse_time(trap) is None:
+                continue
+            if cond_type != 'ASP' and bm.pulse_time(trap) is None \
+                    and not (0 < meta.pulse_frame < len(t_raw)):
+                continue
+            t_pulse_zero = bm.align_to_pulse(trap, t_raw, ct)
+            if t_pulse_zero is None:
                 continue
 
             for region in ('Body', 'Prot'):
@@ -743,11 +746,8 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
         arr = np.vstack(stack)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            return (
-                np.nanmean(arr, axis=0),
-                np.nanstd(arr, axis=0),
-                len(trs),
-            )
+            m, band = utils.median_iqr(arr)   # median and IQR band
+            return m, band, len(trs)
 
     for dur in durations:
         fig, axes = plt.subplots(
@@ -790,7 +790,7 @@ def plot_thesis_actin_around_pulse_trace_by_fate(
                         label=label, zorder=3, **lkw,
                     )
                     ax.fill_between(
-                        common_t, mu - sd, mu + sd,
+                        common_t, mu - sd[0], mu + sd[1],
                         color=colour, alpha=0.12, linewidth=0, zorder=2,
                     )
 

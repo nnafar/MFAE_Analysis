@@ -200,3 +200,75 @@ def test_efflux_cells_are_left_out_but_controls_kept(tmp_path):
     utils.set_common_windows(220, 120)
     n = dr.mean_region_traces(g, 'WT', '100V_5ms')['Tip'][3].max()
     assert n == 3                                                      # 60 s cell and efflux cell out
+
+
+# --- Cell entry: the recording starts before the cell is in the trap ---------
+
+def _late_entry_trap(meta, tid=1, dead_s=60.0, pre_s=240.0, post_s=120.0, dt=2.0):
+    """Protrusion has every frame (L = 0 for dead_s before entry); the dye and
+    actin CSVs start at entry, like the single-experiment quantification writes them."""
+    n_dead, n_pre, n_post = int(dead_s / dt), int(pre_s / dt), int(post_s / dt)
+    t = np.arange(n_dead + n_pre + n_post + 1) * dt
+    L = np.where(np.arange(t.size) < n_dead, 0.0, 1.0 + 0.01 * (t - dead_s))
+    if meta.condition_type == 'EP':
+        meta.pulse_frame = n_dead + n_pre             # frame of the full recording
+    t_pulse = dead_s + pre_s
+    te = t[n_dead:]                                   # entry onwards
+    up = {'Time_s': te}
+    for R in dr.DYE_REGIONS:
+        up[f'{R}_dF_F0'] = np.clip(te - t_pulse, 0, None) * 0.01
+    actin = {'Time_s': te, 'Actin_Body_Mean': np.where(te < t_pulse, 100.0, 150.0),
+             'Actin_Prot_Mean': np.where(te < t_pulse, 50.0, 25.0),
+             'F0_Body': np.full(te.size, 100.0), 'F0_Prot': np.full(te.size, 50.0)}
+    return TrapData(trap_id=tid, metadata=meta,
+                    protrusion_data={'Time_s': t, 'Protrusion_Length_um': L},
+                    uptake_data=up, actin_data=actin, fate_status='intact')
+
+
+def test_entry_and_pulse_times_are_absolute(tmp_path):
+    tr = _late_entry_trap(_meta(tmp_path, 'ep'))
+    assert bm.entry_time(tr) == pytest.approx(60.0)
+    assert bm.pulse_time(tr) == pytest.approx(300.0)
+    assert bm.prepulse_duration(tr) == pytest.approx(240.0)
+    assert bm.duration_from_entry(tr) == pytest.approx(360.0)
+    g = {('k',): [tr]}
+    assert bm.typical_pulse_time(g) == pytest.approx(240.0)     # entry -> pulse, not start -> pulse
+
+
+def test_dye_and_actin_starting_at_entry_are_aligned_to_the_pulse(tmp_path):
+    tr = _late_entry_trap(_meta(tmp_path, 'ep'))
+    t = bm.uptake_time_from_pulse(tr)
+    # zero exactly where the dye starts to rise (the pulse), not dead_s later
+    tip = tr.uptake_data['Tip_dF_F0']
+    assert t[np.argmax(tip > 0) - 1] == pytest.approx(0.0)
+    row = {}
+    bm._apply_actin_summaries(row, tr.actin_data, tr.metadata, None,
+                              bm.pulse_time(tr), bm.entry_time(tr))
+    assert row['Actin_Body_PrePulse_F0Norm'] == pytest.approx(1.0)
+    assert row['Actin_Body_PostPulse_F0Norm'] == pytest.approx(1.5)
+    d = dr.mean_region_traces({('k',): [tr] * 3}, 'WT', '100V_5ms')
+    tt, med, _band, _n = d['Tip']
+    assert med[np.argmin(np.abs(tt - 20.0))] == pytest.approx(0.2)
+
+
+def test_prepulse_window_starts_at_cell_entry(tmp_path):
+    tr = _late_entry_trap(_meta(tmp_path, 'ep'))
+    p = tr.protrusion_data
+    tw, lw = bm.prepulse_visco_window(p['Time_s'], p['Protrusion_Length_um'], tr.metadata, 200.0)
+    assert tw[0] == pytest.approx(60.0)                # entry, not pulse - 200 s
+    assert tw[-1] <= 260.0 + 1e-9
+    asp = _late_entry_trap(_meta(tmp_path, 'asp', ctype='ASP'))
+    p = asp.protrusion_data
+    tw, _ = bm.prepulse_visco_window(p['Time_s'], p['Protrusion_Length_um'], asp.metadata, 200.0)
+    assert tw[0] == pytest.approx(60.0) and tw[-1] <= 260.0 + 1e-9
+    # aspiration-only control aligned to the typical pulse time after entry
+    ta = bm.align_to_pulse(asp, asp.uptake_data['Time_s'], control_t=240.0)
+    assert ta[0] == pytest.approx(-240.0)
+
+
+def test_median_iqr_band():
+    M = np.array([[0.0, 1.0], [1.0, 2.0], [2.0, 10.0], [np.nan, 3.0]])
+    med, band = utils.median_iqr(M)
+    assert med == pytest.approx([1.0, 2.5])
+    assert band.shape == (2, 2)
+    assert band[0, 0] == pytest.approx(0.5) and band[1, 0] == pytest.approx(0.5)

@@ -506,11 +506,12 @@ def _region_groups(grouped_data, treatment: str) -> List[dict]:
     return out
 
 
-def _mean_line(ax, t, m, se, colour, marker, label, ls='-'):
+def _median_line(ax, t, m, band, colour, marker, label, ls='-'):
+    """Median line with its interquartile band (band as utils.median_iqr)."""
     ax.plot(t, m, color=colour, lw=1.4, ls=ls, marker=marker, markersize=utils.SYMBOL_SIZE * 0.8,
             markevery=max(1, len(t) // 8), markeredgecolor='white', markeredgewidth=0.4,
             label=label)
-    ax.fill_between(t, m - se, m + se, color=colour, alpha=0.18, lw=0)
+    ax.fill_between(t, m - band[0], m + band[1], color=colour, alpha=0.18, lw=0)
 
 
 def _n_cells(d, regions) -> int:
@@ -519,7 +520,8 @@ def _n_cells(d, regions) -> int:
 
 def plot_uptake_by_region(grouped_data, output_dir: Path, treatment: str,
                           max_cols: int = 4) -> Optional[Path]:
-    """Mean ± SEM dF/F0 per region: one column per condition, intact cells.
+    """Median dF/F0 (band: interquartile range) per region: one column per
+    condition, intact cells.
 
     Top row the protrusion (tip and whole protrusion), bottom row the body
     (pole and whole body), so the lines of one compartment are compared on
@@ -544,13 +546,13 @@ def plot_uptake_by_region(grouped_data, output_dir: Path, treatment: str,
             for R in regions:
                 if R in g['data']:
                     t, m, se, _n = g['data'][R]
-                    _mean_line(ax, t, m, se, dr.REGION_COLORS[R], utils.region_marker(R),
+                    _median_line(ax, t, m, se, dr.REGION_COLORS[R], utils.region_marker(R),
                                dr.REGION_LABELS[R])
             ax.axvline(0, color='0.5', lw=0.8, ls='--')
             if r == 0:
                 ax.set_title(f"{g['label']} (n = {_n_cells(g['data'], dr.DYE_REGIONS)})", fontsize=9)
             if c == 0:
-                ax.set_ylabel(f"{name}\n" + r'dye $\Delta F/F_0$')
+                ax.set_ylabel(f"{name}\n" + r'dye $\Delta F/F_0$ (median)')
     for j in range(len(groups), blocks * cols):
         b, c = divmod(j, cols)
         axes[2 * b, c].set_visible(False)
@@ -573,7 +575,7 @@ def plot_uptake_by_region(grouped_data, output_dir: Path, treatment: str,
 
 
 def plot_uptake_tip_and_pole(grouped_data, output_dir: Path, treatment: str) -> Optional[Path]:
-    """Mean ± SEM dF/F0 of the protrusion tip and the body pole, conditions overlaid.
+    """Median dF/F0 (band: IQR) of the protrusion tip and the body pole, conditions overlaid.
 
     Like Uptake_over_time_body_and_protrusion, but for the two ends of the
     cell (from the kymograph): one panel per region, one line per condition
@@ -591,14 +593,14 @@ def plot_uptake_tip_and_pole(grouped_data, output_dir: Path, treatment: str) -> 
                 continue
             t, m, se, n = g['data'][R]
             asp = utils.is_asp_key(g['key'])
-            _mean_line(ax, t, m, se, utils.get_style_color(treatment, g['key']),
+            _median_line(ax, t, m, se, utils.get_style_color(treatment, g['key']),
                        utils.protocol_marker(g['key']), f"{g['label']} (n = {int(n.max())})",
                        ls='--' if asp else '-')
         ax.axvline(0, color='0.5', lw=0.8, ls='--')
         ax.set_title(title, fontsize=10)
         ax.set_xlabel('Time from pulse (s)')
         ax.spines[['top', 'right']].set_visible(False)
-    axes[0].set_ylabel(r'Dye $\Delta F/F_0$')
+    axes[0].set_ylabel(r'Dye $\Delta F/F_0$ (median, IQR)')
     # one legend, right of the panels (n differs per region, so the tip's n is given)
     handles, labels = axes[0].get_legend_handles_labels() or axes[1].get_legend_handles_labels()
     fig.tight_layout(rect=(0, 0, 0.74, 1))
@@ -738,8 +740,9 @@ def plot_uptake_vs_trap(mechanics_df: pd.DataFrame, output_dir: Path, treatment:
                         efield: Optional[pd.DataFrame] = None) -> Optional[Path]:
     """Uptake at the common time against trap number, with the simulated field per trap.
 
-    One panel per region; one line per pulse condition (intact cells): mean ±
-    SEM of the cells in each trap, cells as faint points. Grey, on the right
+    One panel per region; one line per pulse condition (intact cells): median
+    of the cells in each trap with its interquartile range, cells as faint
+    points. Grey, on the right
     axis: the simulated electric field per trap (config/efield_per_trap.csv,
     the series in efield.SHOWN_SERIES). Per condition the panel gives
     Spearman ρ of the cells' uptake against trap number and against each
@@ -777,9 +780,10 @@ def plot_uptake_vs_trap(mechanics_df: pd.DataFrame, output_dir: Path, treatment:
             ax.scatter(sub['Trap_ID'] + off + rng.uniform(-0.04, 0.04, len(sub)), sub[col],
                        s=8, color=colour, marker=marker, alpha=0.35, linewidths=0, zorder=2)
             g = sub.groupby('Trap_ID')[col]
-            mean, n = g.mean(), g.count()
-            sem = g.std(ddof=1) / np.sqrt(n)
-            ax.errorbar(mean.index + off, mean.values, yerr=sem.fillna(0).values, color=colour,
+            med, n = g.median(), g.count()
+            q25, q75 = g.quantile(0.25), g.quantile(0.75)
+            yerr = np.vstack([(med - q25).to_numpy(float), (q75 - med).to_numpy(float)])
+            ax.errorbar(med.index + off, med.values, yerr=yerr, color=colour,
                         marker=marker, ms=utils.SYMBOL_SIZE * 0.8, lw=1.3, capsize=2, zorder=3,
                         markeredgecolor='white', markeredgewidth=0.4, label=_arm_label(arm))
             txt = []
@@ -800,10 +804,10 @@ def plot_uptake_vs_trap(mechanics_df: pd.DataFrame, output_dir: Path, treatment:
                 rec[f'rho_field[{sname}]'] = rho_e
                 rec[f'p_field[{sname}]'] = p_e
             rows.append(rec)
-            for tid in mean.index:
+            for tid in med.index:
                 rows.append(dict(Treatment=treatment, Region=R, Condition=_arm_label(arm),
-                                 Trap_ID=int(tid), n=int(n[tid]), Mean=float(mean[tid]),
-                                 SEM=float(sem[tid]) if np.isfinite(sem[tid]) else np.nan,
+                                 Trap_ID=int(tid), n=int(n[tid]), Median=float(med[tid]),
+                                 Q25=float(q25[tid]), Q75=float(q75[tid]),
                                  Read_Time_s=t_ref,
                                  **{f'E_V_cm[{sn}]': float(field.at[int(tid), sn])
                                     for sn in series if int(tid) in field.index}))
@@ -840,7 +844,7 @@ def plot_uptake_vs_trap(mechanics_df: pd.DataFrame, output_dir: Path, treatment:
     fig.tight_layout(rect=(0, 0, 0.83, 1))
     fig.legend(handles, [h.get_label() for h in handles], loc='center left',
                bbox_to_anchor=(0.83, 0.5), frameon=False, fontsize=7)
-    fig.text(0.42, -0.01, f"Intact cells; mean ± SEM per trap of dF/F0 read at {t_ref:.0f} s after the "
+    fig.text(0.42, -0.01, f"Intact cells; median (bars: IQR) per trap of dF/F0 read at {t_ref:.0f} s after the "
                           "pulse (no fit), cells as points. ρ: Spearman, cells pooled per condition."
                           + (" E field: simulation, config/efield_per_trap.csv." if series else ""),
              ha='center', va='top', fontsize=6.5)
@@ -1057,7 +1061,8 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
             if 0 < meta.pulse_frame < n:
                 ta = t - t[meta.pulse_frame]
             elif meta.condition_type == 'ASP' and control_t(meta):
-                ta = t - t[0] - control_t(meta)
+                k = bm.entry_index(y)
+                ta = t - (t[k] if k is not None else t[0]) - control_t(meta)
             else:
                 continue
             fit = bm.creep_fits(ta, y)

@@ -178,7 +178,9 @@ def _add_time_axes(df: pd.DataFrame,
                    time_key: str,
                    pulse_frame: Optional[int],
                    condition_type: object,
-                   length_col: Optional[str] = None) -> pd.DataFrame:
+                   length_col: Optional[str] = None,
+                   pulse_t: Optional[float] = None,
+                   entry_t: Optional[float] = None) -> pd.DataFrame:
     """
     Add the two derived time axes the Chapter 3 figures plot against.
 
@@ -196,18 +198,27 @@ def _add_time_axes(df: pd.DataFrame,
     a non-zero length, which is the re-zeroing the pre-pulse trace figure
     applies so cells that enter the trap late are not offset from the rest.
     Frames before entry keep negative values so they can be trimmed or
-    retained downstream. Only meaningful for the protrusion channel.
+    retained downstream.
+
+    `pulse_t` / `entry_t` are the absolute pulse and entry times read from the
+    protrusion trace. The dye and actin CSVs start at cell entry, so a frame
+    of the full recording (`pulse_frame`) must not index them; when these
+    times are given, both axes are computed by time for every channel.
     """
     t = df[time_key].to_numpy(dtype=float)
 
     is_pulsed = str(condition_type).upper() != "ASP"
-    if (is_pulsed and pulse_frame is not None
+    if is_pulsed and pulse_t is not None:
+        df["Time_since_pulse_s"] = t - pulse_t
+    elif (is_pulsed and pulse_frame is not None
             and 0 <= int(pulse_frame) < len(t)):
         df["Time_since_pulse_s"] = t - t[int(pulse_frame)]
     else:
         df["Time_since_pulse_s"] = np.nan
 
-    if length_col is not None and length_col in df.columns:
+    if entry_t is not None and (length_col is None or length_col not in df.columns):
+        df["Time_from_entry_s"] = t - entry_t
+    elif length_col is not None and length_col in df.columns:
         lengths = df[length_col].to_numpy(dtype=float)
         entered = np.flatnonzero(np.isfinite(lengths) & (lengths > 0))
         if entered.size:
@@ -287,6 +298,7 @@ def export_traces(grouped_data,
 
     for trap in _iter_traps(grouped_data):
         n_traps += 1
+        from mfae.bulk import mechanics as _bm
         identity = _identity_row(trap)
         trap_label = f"{identity['Experiment_Folder']}/T{trap.trap_id}"
 
@@ -322,7 +334,8 @@ def export_traces(grouped_data,
                         break
 
             df = _add_time_axes(df, time_key, identity["Pulse_Frame"],
-                                identity["Condition_Type"], length_col)
+                                identity["Condition_Type"], length_col,
+                                _bm.pulse_time(trap), _bm.entry_time(trap))
 
             for col, value in identity.items():
                 df[col] = value
@@ -598,7 +611,7 @@ def window_durations_from_bundle(grouped_data) -> Dict[str, Optional[float]]:
     the chapter.
 
     The rules reproduced here are the pipeline's. 'asp' and 'whole': within
-    each group, the median trace duration over traps with at least 15
+    each group, the median trace duration (from cell entry) over traps with at least 15
     points, then the minimum of those medians across groups. 'pre': one
     window for every cell, treatment and condition, the shortest pre-pulse
     recording among the cells with at least mechanics.MIN_PREPULSE_S of it
@@ -615,13 +628,8 @@ def window_durations_from_bundle(grouped_data) -> Dict[str, Optional[float]]:
             continue
         ctype = traps[0].metadata.condition_type
 
-        valid = [t for t in traps
-                 if len(t.protrusion_data.get("Time_s", [])) >= 15]
-        if not valid:
-            continue
-
-        w_durs = [float(t.protrusion_data["Time_s"][-1]
-                        - t.protrusion_data["Time_s"][0]) for t in valid]
+        from mfae.bulk import mechanics as bm
+        w_durs = [d for t in traps if (d := bm.duration_from_entry(t)) is not None]
         if w_durs:
             whole_meds.append(float(np.median(w_durs)))
 
