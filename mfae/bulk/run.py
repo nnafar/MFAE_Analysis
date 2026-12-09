@@ -511,6 +511,14 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     # region at the end of the uptake window, and actin in equal windows just
     # before and after the pulse.
     mechanics_df = bm.attach_uptake_at_common_time(all_grouped_data, mechanics_df, uptake_window)
+    if uptake_window:
+        ep_dye = mechanics_df[(mechanics_df['Condition_Type'] == 'EP')
+                              & mechanics_df[[f'Uptake_{R}_dFF0_at_T' for R in bm.REGION_FIT_COLUMNS]].notna().any(axis=1)]
+        logger.info(f"Uptake cohort: {int(ep_dye['Uptake_Included'].sum())} of {len(ep_dye)} pulsed cells "
+                    f"reaching {uptake_window:.0f} s kept; {int(ep_dye['Uptake_Efflux'].sum())} left out for "
+                    f"efflux (dF/F0 < -{bm.EFFLUX_LIMIT:g}), "
+                    f"{int((~ep_dye['Uptake_Trace_Complete'].astype(bool)).sum())} for gaps in the trace "
+                    "(aspiration-only control kept)")
     actin_window = min(w for w in (global_pre_dur, uptake_window) if w) if (global_pre_dur or uptake_window) else None
     mechanics_df = bm.attach_actin_pulse_windows(all_grouped_data, mechanics_df, actin_window)
 

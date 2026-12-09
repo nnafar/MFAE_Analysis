@@ -414,25 +414,25 @@ def prepulse_visco_window(time_raw: np.ndarray, length_raw: np.ndarray, meta,
     (None, None) with fewer than 15 points. Aspiration-only cells: from entry,
     capped at global_pre_dur. Pulsed cells: the frames before the pulse with a
     protrusion, the last global_pre_dur seconds. A cell with less than
-    global_pre_dur seconds of pre-pulse recording (aspiration-only: of
-    recording) is left out, so every cell is fitted over the same window.
+    global_pre_dur seconds from cell entry to the pulse (aspiration-only: to
+    the end of the recording) is left out, so every cell is fitted over the
+    same window.
     """
     time_raw = np.asarray(time_raw, dtype=float)
     length_raw = np.asarray(length_raw, dtype=float)
     if len(time_raw) < 15 or len(length_raw) != len(time_raw):
         return None, None
     if global_pre_dur is not None:
-        if meta.condition_type == "ASP":
-            span = time_raw[-1] - time_raw[0]
-        elif meta.condition_type == "EP" and 0 < meta.pulse_frame < len(time_raw):
-            span = time_raw[meta.pulse_frame] - time_raw[0]
-        else:
-            span = None
-        if span is not None and span < global_pre_dur - _WINDOW_TOL_S:
+        # Counted from cell entry: the recording starts before the cell is in
+        # the trap, so time since the first frame overstates the record.
+        span = _span_from_entry(time_raw, length_raw, meta)
+        if span is None or span < global_pre_dur - _WINDOW_TOL_S:
             return None, None
     if meta.condition_type == "ASP":
-        t0 = time_raw - time_raw[0]
-        mask = t0 <= global_pre_dur if global_pre_dur is not None else np.ones_like(t0, dtype=bool)
+        k = entry_index(length_raw) or 0
+        t0 = time_raw - time_raw[k]
+        mask = (t0 >= 0) & ((t0 <= global_pre_dur) if global_pre_dur is not None
+                            else np.ones_like(t0, dtype=bool))
     elif meta.condition_type == "EP" and 0 < meta.pulse_frame < len(time_raw):
         t_al = time_raw - time_raw[meta.pulse_frame]
         with np.errstate(invalid='ignore'):
@@ -892,21 +892,41 @@ MIN_POSTPULSE_S: float = 100.0   # shortest post-pulse (uptake) recording a cell
 _WINDOW_TOL_S = 1e-6
 
 
-def prepulse_duration(trap) -> Optional[float]:
-    """Seconds of recording before the pulse (pulsed cells) or of aspiration
-    (aspiration-only cells), from the protrusion trace; None below 15 points."""
-    t = np.asarray(trap.protrusion_data.get('Time_s', []), dtype=float)
-    if t.size < 15:
+def entry_index(length) -> Optional[int]:
+    """Frame at which the cell enters the trap: the first frame with a protrusion
+    (L > 0). The recording starts before that, with L = 0 or NaN."""
+    L = np.asarray(length, dtype=float)
+    with np.errstate(invalid='ignore'):
+        pos = L > 0
+    return int(np.argmax(pos)) if pos.any() else None
+
+
+def _span_from_entry(time_raw, length_raw, meta) -> Optional[float]:
+    """Seconds from cell entry to the pulse (pulsed cells) or to the end of the
+    recording (aspiration-only cells)."""
+    t = np.asarray(time_raw, dtype=float)
+    k = entry_index(length_raw)
+    if k is None or t.size == 0:
         return None
-    meta = trap.metadata
     if meta.condition_type == 'EP':
         pf = meta.pulse_frame
-        if not (0 < pf < t.size):
+        if not (0 < pf < t.size) or k >= pf:
             return None
-        return float(t[pf] - t[0])
+        return float(t[pf] - t[k])
     if meta.condition_type == 'ASP':
-        return float(t[-1] - t[0])
+        return float(t[-1] - t[k])
     return None
+
+
+def prepulse_duration(trap) -> Optional[float]:
+    """Seconds of protrusion before the pulse (pulsed cells) or of aspiration
+    (aspiration-only cells), counted from cell entry, not from the start of the
+    recording (which runs before the cell arrives); None below 15 points."""
+    t = np.asarray(trap.protrusion_data.get('Time_s', []), dtype=float)
+    L = np.asarray(trap.protrusion_data.get('Protrusion_Length_um', []), dtype=float)
+    if t.size < 15 or L.size != t.size:
+        return None
+    return _span_from_entry(t, L, trap.metadata)
 
 
 def common_prepulse_duration(grouped_data: Dict, min_s: Optional[float] = None
@@ -990,6 +1010,66 @@ def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
     return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
 
 
+EFFLUX_LIMIT: float = 0.05          # dF/F0 below -0.05 (5 % under the baseline) = efflux
+EFFLUX_TAIL_FRACTION: float = 0.20  # judged on the median of the last 20 % of the window
+MIN_TRACE_COVERAGE: float = 0.80    # share of frames in the window that must have a value
+
+
+def uptake_quality(t_from_pulse: np.ndarray, ud: Dict, window: Optional[float]) -> Dict[str, object]:
+    """
+    Quality of one cell's dye trace over the common post-pulse window [0, window]:
+
+      reaches    the record reaches the end of the window;
+      complete   every region present has a value in at least MIN_TRACE_COVERAGE
+                 of the frames inside the window (gaps from failed segmentation
+                 otherwise put spikes into the mean curve);
+      efflux     in at least one region the median dF/F0 over the last
+                 EFFLUX_TAIL_FRACTION of the window is below -EFFLUX_LIMIT, i.e.
+                 the cell lost dye relative to its baseline. The experiment looks
+                 for influx, so such pulsed cells are left out (the median keeps
+                 a single noisy frame from deciding);
+      efflux_regions  the regions that showed it.
+    """
+    out = {'reaches': False, 'complete': False, 'efflux': False, 'efflux_regions': []}
+    if t_from_pulse is None or not window:
+        return out
+    t = np.asarray(t_from_pulse, dtype=float)
+    fin = np.isfinite(t)
+    if not fin.any() or np.nanmax(t) < window - _WINDOW_TOL_S:
+        return out
+    out['reaches'] = True
+    inside = fin & (t >= 0) & (t <= window + _WINDOW_TOL_S)
+    tail = fin & (t >= (1 - EFFLUX_TAIL_FRACTION) * window) & (t <= window + _WINDOW_TOL_S)
+    complete = inside.sum() > 0
+    for R in REGION_FIT_COLUMNS:
+        col = f'{R}_dF_F0'
+        if col not in ud:
+            continue
+        y = np.full(t.size, np.nan)
+        yy = np.asarray(ud[col], dtype=float)[:t.size]
+        y[:yy.size] = yy
+        if inside.sum() and np.isfinite(y[inside]).mean() < MIN_TRACE_COVERAGE:
+            complete = False
+        v = y[tail]
+        v = v[np.isfinite(v)]
+        if v.size and np.median(v) < -EFFLUX_LIMIT:
+            out['efflux_regions'].append(R)
+    out['complete'] = bool(complete)
+    out['efflux'] = bool(out['efflux_regions'])
+    return out
+
+
+def uptake_included(trap, window: Optional[float], control_t: Optional[float] = None) -> bool:
+    """True when a cell enters the uptake curves and readings: its record reaches
+    the common window and its trace is complete; pulsed cells must also show no
+    efflux (the aspiration-only control is kept whatever its sign)."""
+    t = uptake_time_from_pulse(trap, control_t)
+    q = uptake_quality(t, getattr(trap, 'uptake_data', None) or {}, window)
+    if not (q['reaches'] and q['complete']):
+        return False
+    return trap.metadata.condition_type == 'ASP' or not q['efflux']
+
+
 def attach_uptake_at_common_time(grouped_data: Dict, mechanics_df: pd.DataFrame,
                                  t_ref: Optional[float] = None) -> pd.DataFrame:
     """
@@ -1005,9 +1085,13 @@ def attach_uptake_at_common_time(grouped_data: Dict, mechanics_df: pd.DataFrame,
     for c in cols.values():
         df[c] = np.nan
     df['Uptake_Read_Time_s'] = t_ref if t_ref is not None else np.nan
+    df['Uptake_Efflux'] = False
+    df['Uptake_Efflux_Regions'] = ''
+    df['Uptake_Trace_Complete'] = False
+    df['Uptake_Included'] = False
     if t_ref is None or df.empty or grouped_data is None:
         return df
-    control, found = {}, {}
+    control, found, quality = {}, {}, {}
     for traps in grouped_data.values():
         for trap in traps or []:
             meta = trap.metadata
@@ -1021,6 +1105,10 @@ def attach_uptake_at_common_time(grouped_data: Dict, mechanics_df: pd.DataFrame,
             if t is None:
                 continue
             ud = trap.uptake_data
+            qk = uptake_quality(t, ud, t_ref)
+            qk['included'] = bool(qk['reaches'] and qk['complete']
+                                  and (meta.condition_type == 'ASP' or not qk['efflux']))
+            quality[(meta.full_path.name, int(trap.trap_id))] = qk
             vals = {}
             for R in REGION_FIT_COLUMNS:
                 col = f'{R}_dF_F0'
@@ -1039,9 +1127,14 @@ def attach_uptake_at_common_time(grouped_data: Dict, mechanics_df: pd.DataFrame,
             if vals:
                 found[(meta.full_path.name, int(trap.trap_id))] = vals
     keys = list(zip(df['Experiment_Folder'], pd.to_numeric(df['Trap_ID'], errors='coerce')))
+    keys = [(f, int(i)) if np.isfinite(i) else None for f, i in keys]
     for R, c in cols.items():
-        df[c] = [found.get((f, int(i)) if np.isfinite(i) else None, {}).get(R, np.nan)
-                 for f, i in keys]
+        df[c] = [found.get(k, {}).get(R, np.nan) for k in keys]
+    qs = [quality.get(k, {}) for k in keys]
+    df['Uptake_Efflux'] = [bool(q.get('efflux', False)) for q in qs]
+    df['Uptake_Efflux_Regions'] = [','.join(q.get('efflux_regions', [])) for q in qs]
+    df['Uptake_Trace_Complete'] = [bool(q.get('complete', False)) for q in qs]
+    df['Uptake_Included'] = [bool(q.get('included', False)) for q in qs]
     return df
 
 

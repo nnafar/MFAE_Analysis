@@ -167,3 +167,36 @@ def test_actin_over_time_uses_the_common_window(tmp_path):
     window, _, _ = bm.common_prepulse_duration(g, min_s=200)
     tp.plot_thesis_asp_actin_trace_by_condition(g, pd.DataFrame(rows), tmp_path, window)
     assert (tmp_path / "Thesis_ASP_Actin_Trace_by_Condition.pdf").exists()
+
+
+def test_prepulse_duration_counts_from_cell_entry(tmp_path):
+    # recording of 870 s before the pulse, but the cell enters only 100 s before it
+    trap = _trap(_meta(tmp_path, 'late'), 1, 870, 100)
+    t = trap.protrusion_data['Time_s']
+    trap.protrusion_data['Protrusion_Length_um'] = np.where(t < 770, 0.0, 5 + 0.01 * t)
+    assert bm.prepulse_duration(trap) == pytest.approx(100)
+    window, kept, out = bm.common_prepulse_duration({'g': [trap]}, min_s=200)
+    assert window is None and out == 1
+    assert bm.prepulse_visco_window(t, trap.protrusion_data['Protrusion_Length_um'],
+                                    trap.metadata, 200) == (None, None)
+
+
+def test_efflux_cells_are_left_out_but_controls_kept(tmp_path):
+    g = _grouped(tmp_path)
+    eff = g[('HL60', 'WT', 100, 100, 5.0)][0]
+    tp = eff.uptake_data['Time_s'] - eff.uptake_data['Time_s'][eff.metadata.pulse_frame]
+    eff.uptake_data['Body_dF_F0'] = np.where(tp > 0, -0.1, 0.0)        # loses 10 % of baseline
+    asp = g[('HL60', 'WT', 100, 0, 0.0)][0]
+    for R in dr.DYE_REGIONS:
+        asp.uptake_data[f'{R}_dF_F0'] = np.full(asp.uptake_data['Time_s'].size, -0.1)
+    rows = [dict(Experiment_Folder=t.metadata.full_path.name, Trap_ID=t.trap_id,
+                 Condition_Type=t.metadata.condition_type)
+            for traps in g.values() for t in traps]
+    df = bm.attach_uptake_at_common_time(g, pd.DataFrame(rows), 120).set_index('Experiment_Folder')
+    assert df.loc['ep0', 'Uptake_Efflux'] and not df.loc['ep0', 'Uptake_Included']
+    assert df.loc['ep0', 'Uptake_Efflux_Regions'] == 'Body'
+    assert df.loc['ep1', 'Uptake_Included']
+    assert df.loc['asp0', 'Uptake_Included']                           # control kept
+    utils.set_common_windows(220, 120)
+    n = dr.mean_region_traces(g, 'WT', '100V_5ms')['Tip'][3].max()
+    assert n == 3                                                      # 60 s cell and efflux cell out

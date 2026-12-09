@@ -279,7 +279,10 @@ def uptake_correlation_table(mechanics_df: pd.DataFrame, min_n: int = 6) -> pd.D
     if mechanics_df is None or mechanics_df.empty:
         return pd.DataFrame()
     df = _gate_visco(mechanics_df)
-    df = df[(df['Condition_Type'] == 'EP') & (df['Fate_Status'] == 'intact')].copy()
+    keep = (df['Condition_Type'] == 'EP') & (df['Fate_Status'] == 'intact')
+    if 'Uptake_Included' in df.columns:
+        keep &= df['Uptake_Included'].astype(bool)
+    df = df[keep].copy()
     if df.empty:
         return pd.DataFrame()
     labels = dict(MATRIX_VARIABLES)
@@ -638,6 +641,10 @@ def _uptake_cells(mechanics_df: pd.DataFrame, treatment: str, with_control: bool
     keep = (df['Condition_Type'] == 'EP') & (df['Fate_Status'] == 'intact')
     if with_control:
         keep |= df['Condition_Type'] == 'ASP'
+    if 'Uptake_Included' in df.columns:
+        # complete trace over the window; pulsed cells without efflux
+        # (mechanics.uptake_included); the control is kept whatever its sign
+        keep &= df['Uptake_Included'].astype(bool)
     df = df[keep]
     for c in cols:
         df[c] = pd.to_numeric(df[c], errors='coerce')
@@ -664,7 +671,9 @@ def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
     body), one column per condition (aspiration-only control first, then each
     pulse; intact cells). The value is read off each cell's own trace at the
     end of the common post-pulse window, which every cell in the figure
-    reaches; no curve is fitted (the traces do not plateau). Black bar:
+    reaches; no curve is fitted (the traces do not plateau). Pulsed cells
+    with efflux (below -5 % of baseline) or gaps in the trace are left out
+    (mechanics.uptake_included); the control is kept. Black bar:
     median. p: Mann-Whitney U against the aspiration-only control at the
     pulse's pressure. Numbers in the .csv.
     """

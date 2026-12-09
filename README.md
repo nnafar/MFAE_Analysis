@@ -871,9 +871,11 @@ dot of the matrix, with the same ρ, p and n, points coloured by condition).
 
 Every cell, treatment and condition is compared over the same span of time:
 
-- **Before the pulse.** Cells with less than 200 s of recording before the pulse
-  (`--min-prepulse-s`; aspiration-only cells: of recording) are left out of every pre-pulse
-  analysis. The window is the shortest pre-pulse recording among the cells that remain, so each of
+- **Before the pulse.** Cells with less than 200 s from cell entry (the first frame with a
+  protrusion) to the pulse (`--min-prepulse-s`; aspiration-only cells: from entry to the end of
+  the recording) are left out of every pre-pulse analysis. The time is counted from entry, not
+  from the first frame: the recording starts before the cell arrives, so every cell of an
+  experiment would otherwise seem to have the same long record. The window is the shortest pre-pulse recording among the cells that remain, so each of
   them covers it in full: pulsed cells are fitted over the last *window* seconds before the pulse,
   aspiration-only cells over the first *window* seconds of aspiration. This applies to the
   pre-pulse viscoelastic fits (`PrePulse_*`), the maximum protrusion length before the pulse
@@ -887,6 +889,14 @@ Every cell, treatment and condition is compared over the same span of time:
   curves end there, and every cell's dye ΔF/F0 is read off its own trace at that time
   (`Uptake_<Tip|Prot|Pole|Body>_dFF0_at_T`, time in `Uptake_Read_Time_s`; the volume-normalised
   readings in the uptake correlation figures and tables, file names `Uptake_at_common_time_...`).
+  Which cells enter the uptake curves and readings: intact pulsed cells whose dye record reaches
+  the end of the window, with a value in at least 80% of the frames of the window in every region
+  (gaps from failed segmentation otherwise put spikes in the mean), and **no efflux**: a pulsed
+  cell whose ΔF/F0 in any region ends below −0.05 (more than 5% under its pre-pulse baseline,
+  judged on the median of the last 20% of the window) is left out, since the experiment looks for
+  influx. The aspiration-only control is kept whatever its sign. Columns `Uptake_Included`,
+  `Uptake_Efflux`, `Uptake_Efflux_Regions`, `Uptake_Trace_Complete`; the log gives the counts
+  (`EFFLUX_LIMIT`, `EFFLUX_TAIL_FRACTION`, `MIN_TRACE_COVERAGE` in `mfae/bulk/mechanics.py`).
   The uptake traces do not plateau within the recording, so the exponential plateau A and time
   constant τ are extrapolations: the run no longer draws or tabulates them (the fit columns stay
   in `mechanics_results_all_traps.csv`).

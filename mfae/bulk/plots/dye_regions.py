@@ -144,7 +144,12 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
     the pulse to UPTAKE_WINDOW_S after it, and a cell whose dye record ends
     before the end of the window is left out, so the late part of a curve
     is not carried by the few longest recordings.
+
+    Quality (with a window): a cell enters only if its trace is complete over
+    the window, and a pulsed cell only if it shows no efflux
+    (mechanics.uptake_included); the aspiration-only control is kept.
     """
+    from mfae.bulk import mechanics as bm
     window = utils.UPTAKE_WINDOW_S
     is_ctrl = utils.is_asp_key(pulse)
     ctrl_p = utils.asp_pressure(pulse)   # 'ASP_1900Pa': only the controls at 1900 Pa
@@ -174,6 +179,8 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
             elif not is_ctrl and pf is not None and int(pf) == 0 and t.size:
                 t = t - t[0]
             else:
+                continue
+            if window is not None and not bm.uptake_included(trap, window, control_t):
                 continue
             for R in DYE_REGIONS:
                 col = f'{R}_dF_F0'

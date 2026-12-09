@@ -3491,6 +3491,13 @@ def register_uptake_plots(grouped_data: Dict,
             logger.error(f"Uptake plot '{label}' failed: {e}",
                          exc_info=False)
 
+    # Same cells as the region uptake figures: pulsed cells with a complete
+    # dye trace over the common window and no efflux (Uptake_Included,
+    # mechanics.attach_uptake_at_common_time); aspiration-only rows kept.
+    if 'Uptake_Included' in mechanics_df.columns:
+        mechanics_df = mechanics_df[(mechanics_df['Condition_Type'] != 'EP')
+                                    | mechanics_df['Uptake_Included'].astype(bool)]
+
     # Reference-time uptake columns (Uref), attached once so every caller
     # below reads off the same values.
     mechanics_df_uref = attach_uptake_reference_time_columns(
