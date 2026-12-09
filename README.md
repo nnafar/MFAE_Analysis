@@ -928,10 +928,18 @@ How the new numbers are made:
   of equal length: one ending at the pulse, one starting 2 s after it, so the jump at the pulse is
   left out. Each window is 60 s, or shorter when the recording does not allow 60 s on both sides
   (at least 5 s). Columns `Creep_Rate_Pre_um_s`, `Creep_Rate_Post_um_s`, `Creep_Window_s`, and
-  the R² of the two lines, `Creep_R2_Pre`, `Creep_R2_Post`. Only cells whose two lines both have
-  R² ≥ 0.85 (`Creep_Fit_OK`; `CREEP_R2_FLOOR` in `mfae/bulk/mechanics.py`) enter the figure and the
-  setup comparison; the log gives how many were left out, and `Creep_rate_fits_per_cell_*` shows
-  every cell with both R² and the left-out ones marked "excluded". The figure joins each cell's
+  the quality of the two lines. Only cells whose line describes **both** windows enter the figure
+  and the setup comparison (`Creep_Fit_OK`). Per window: at least 80% of its frames have a length
+  (`gaps`), no jump of more than 2 µm between consecutive frames (`jump`: detection errors; real
+  creep moves well under 1 µm per frame), and R² ≥ 0.85 **or** a residual scatter (RMSE) of at most
+  0.5 µm (`scatter`). R² alone cannot be the test: a cell that barely creeps has a nearly flat
+  window, where even a perfect line explains almost none of the variance (R² ≈ 0) because there is
+  no trend to explain; the RMSE accepts those lines when the points lie on them within the length
+  noise. Columns `Creep_R2_*`, `Creep_RMSE_*_um`, `Creep_MaxJump_*_um`, `Creep_Coverage_*`,
+  `Creep_Fit_Reason` (constants `CREEP_*` in `mfae/bulk/mechanics.py`; `CREEP_MAX_RMSE_UM = 0`
+  gives the R² test alone). The log gives how many were left out and why, and
+  `Creep_rate_fits_per_cell_*` shows every cell with its R² and RMSE, the left-out ones marked
+  "excluded" with the reason. The figure joins each cell's
   two rates and gives a Wilcoxon signed-rank p value per condition.
 - **Aspiration-only control.** Aspirated cells have no pulse. When their folder name gives no
   pulse frame (`frame0`), they are cut at the typical pulse time after their own entry: the median
@@ -958,7 +966,12 @@ How the new numbers are made:
   `mfae/bulk/efield.py`). The values in that file were read off the simulation plot by eye;
   replace them with the exported simulation values. Numbers per trap in the `.csv` next to the
   figure.
-- **Parameter correlation matrix (question 5).** Left: Spearman ρ between trap number, maximum
+- **Parameter correlation matrix (question 5).** Both panels, and `Uptake_vs_mechanics_correlation_matrix`,
+  use only cells that pass both the pre-pulse filter (viscoelastic fit over the common pre-pulse
+  window with R² above the floor, `PrePulse_Visco_R2_Flag`) and the uptake filter
+  (`Uptake_Included`), so every correlation is over the same cells
+  (`mechanics.passes_prepulse_and_uptake`; the power-law rows of the uptake matrix also need a
+  power-law fit with R² ≥ 0.80). Left: Spearman ρ between trap number, maximum
   protrusion length, the pre-pulse E, η1, τ (fits that passed the R² check), cell body area and
   solidity and actin F0, pooled over aspiration-only and pulsed cells (all are measured before the
   pulse, over the common window). E1 and η2 exist only for some models and are left out. Right:
@@ -1094,7 +1107,11 @@ pipeline now takes per-trap dye values (`F0_*`, `Onset_Threshold_*`, `Noise_*`, 
 
 ### Viscoelastic fits
 
-`1_Mechanics/` holds two sets of viscoelastic fits (Kelvin-Voigt / Jeffreys / Burgers, best by AICc):
+`1_Mechanics/` holds two sets of viscoelastic fits. Burgers is the primary model; a cell whose trace
+starts from zero (L(0), its first length from entry, at most 1 µm: `VISCO_L0_ZERO_UM`) is fitted with
+Jeffreys instead, since Burgers' instantaneous elastic step L(0) = r·ΔP/(C·E1) is then not
+identifiable. The model is set by this rule, not by AICc; Kelvin-Voigt is not used. A fit with a
+parameter at its bound counts as failed. `Visco_L0_um` and `PrePulse_L0_um` give each cell's L(0):
 
 | Fits | Every cell (`Figures/Single_condition/<cohort>/`) | Parameters compared (`Figures/Conditions_compared/`) |
 |---|---|---|
@@ -1136,7 +1153,7 @@ what kind of result it is, `Tables/` or `Figures/` the file type, and
 | Word | Means |
 |---|---|
 | aspiration | aspiration only, no pulse |
-| viscoelastic | Kelvin-Voigt / Jeffreys / Burgers fits of the protrusion length L(t) |
+| viscoelastic | Burgers fits of the protrusion length L(t) (Jeffreys where L(0) = 0) |
 | model-free | fits of L(t) without a material model (linear, power law) |
 | by_condition / by_fate / by_treatment | cohorts overlaid or compared side by side |
 | per_trap / per_cell | one value or panel per trap position / per cell |

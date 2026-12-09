@@ -3117,6 +3117,13 @@ def build_uptake_correlation_sweep_table(
                 grouped_data, df, reference_time_s=reference_time_s)
 
     df = df[df['Treatment'] == treatment].copy()
+    # Every row of the sweep over the same cells: those that pass both the
+    # pre-pulse filter (viscoelastic fit over the common window, R² floor)
+    # and the uptake filter (Uptake_Included). Pulsed cells only enter the
+    # sweep, so aspiration-only rows are left as they are.
+    from mfae.bulk import mechanics as _bm0
+    if {'PrePulse_Visco_R2_Flag', 'Uptake_Included'} <= set(df.columns):
+        df = df[(df['Condition_Type'] != 'EP') | _bm0.passes_prepulse_and_uptake(df)].copy()
     y_suffix = 'A' if uptake_metric == 'A' else 'Uref'
     y_cols = {'Body': f'Uptake_Body_VolNorm_{y_suffix}',
              'Protrusion': f'Uptake_Prot_VolNorm_{y_suffix}'}

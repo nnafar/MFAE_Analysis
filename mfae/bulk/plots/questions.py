@@ -97,14 +97,14 @@ def plot_creep_rate_before_after(mechanics_df: pd.DataFrame, output_dir: Path) -
 
     Each line is one cell; the black bar is the median. The p value is a
     Wilcoxon signed-rank test of after vs before within the panel. Only cells
-    whose two straight-line fits both have R² >= mechanics.CREEP_R2_FLOOR
-    (Creep_Fit_OK) are shown.
+    whose two straight-line fits both describe their window are shown
+    (Creep_Fit_OK, mechanics.creep_line_quality: no gaps, no jumps, and
+    R² >= 0.85 or residual scatter <= 0.5 um).
     """
     from mfae.bulk import mechanics as bm
     df = _creep_cohort(mechanics_df)
     if df.empty:
-        logger.warning("Creep rate figure skipped: no cell has both creep rates "
-                       f"with R² ≥ {bm.CREEP_R2_FLOOR:g}.")
+        logger.warning("Creep rate figure skipped: no cell has two good creep fits.")
         return None
     cats = bp._prepulse_category_order(df)
     rows, cols = _grid(len(cats))
@@ -142,7 +142,9 @@ def plot_creep_rate_before_after(mechanics_df: pd.DataFrame, output_dir: Path) -
     fig.text(0.5, -0.02,
              f"Linear fit over equal windows ending at the pulse and starting "
              f"{_skip_s():g} s after it (median window {np.nanmedian(win):.0f} s); "
-             f"only cells with R² ≥ {bm.CREEP_R2_FLOOR:g} in both windows. "
+             f"only cells whose lines fit both windows (≥ {bm.CREEP_MIN_COVERAGE:.0%} of frames, "
+             f"no jump > {bm.CREEP_MAX_JUMP_UM:g} µm, R² ≥ {bm.CREEP_R2_FLOOR:g} or RMSE ≤ "
+             f"{bm.CREEP_MAX_RMSE_UM:g} µm). "
              "Aspiration only: same windows around the typical pulse time after entry.",
              ha='center', va='top', fontsize=7)
     fig.tight_layout()
@@ -165,8 +167,9 @@ def _creep_cohort(mechanics_df: pd.DataFrame, gate: bool = True) -> pd.DataFrame
         return df
     ok = df['Creep_Fit_OK'].fillna(False).astype(bool)
     if (~ok).any():
-        logger.info(f"Creep rate: {int((~ok).sum())} of {len(df)} cells left out "
-                    "(straight-line R² below the floor before or after the pulse).")
+        reasons = df.loc[~ok, 'Creep_Fit_Reason'] if 'Creep_Fit_Reason' in df.columns else pd.Series(dtype=str)
+        logger.info(f"Creep rate: {int((~ok).sum())} of {len(df)} cells left out (line does not fit "
+                    f"a window: {reasons.fillna('').str.cat(sep=' | ')})")
     return df[ok]
 
 
@@ -299,10 +302,12 @@ def uptake_correlation_table(mechanics_df: pd.DataFrame, min_n: int = 6) -> pd.D
     pulse condition (intact cells), with BH-adjusted p over the whole table."""
     if mechanics_df is None or mechanics_df.empty:
         return pd.DataFrame()
+    from mfae.bulk import mechanics as bm
     df = _gate_visco(mechanics_df)
-    keep = (df['Condition_Type'] == 'EP') & (df['Fate_Status'] == 'intact')
-    if 'Uptake_Included' in df.columns:
-        keep &= df['Uptake_Included'].astype(bool)
+    # Only cells that pass both the pre-pulse and the uptake filter, so every
+    # predictor is correlated over the same cells.
+    keep = ((df['Condition_Type'] == 'EP') & (df['Fate_Status'] == 'intact')
+            & bm.passes_prepulse_and_uptake(df))
     df = df[keep].copy()
     if df.empty:
         return pd.DataFrame()
@@ -353,6 +358,9 @@ def _plain_axes(ax):
 def plot_parameter_correlation_matrix(mechanics_df: pd.DataFrame, output_dir: Path) -> Optional[Path]:
     """Spearman correlations of the pre-pulse parameters, and of uptake against them.
 
+    Cohort (both panels): only cells that pass both the pre-pulse filter (a
+    viscoelastic fit over the common window that passed its R² floor) and the
+    uptake filter (Uptake_Included); mechanics.passes_prepulse_and_uptake.
     Left: lower-triangle dot matrix between trap number, maximum protrusion
     length, the pre-pulse viscoelastic parameters, cell size and actin
     baseline, pooled over aspiration-only and pulsed cells (every variable
@@ -369,9 +377,14 @@ def plot_parameter_correlation_matrix(mechanics_df: pd.DataFrame, output_dir: Pa
     """
     if mechanics_df is None or mechanics_df.empty:
         return None
-    df = _gate_visco(mechanics_df)
+    from mfae.bulk import mechanics as bm
+    # Both panels: only cells that pass the pre-pulse and the uptake filter.
+    both = mechanics_df[bm.passes_prepulse_and_uptake(mechanics_df)]
+    logger.info(f"Parameter correlation matrix: {len(both)} of {len(mechanics_df)} cells pass "
+                "the pre-pulse and uptake filters.")
+    df = _gate_visco(both)
     tab = correlation_table(df)
-    up = uptake_correlation_table(mechanics_df)
+    up = uptake_correlation_table(both)
     have_up = not up.empty and up['rho'].notna().any()
     if (tab.empty or tab['rho'].notna().sum() == 0) and not have_up:
         logger.warning("Parameter correlation matrix skipped: too few cells.")
@@ -413,8 +426,9 @@ def plot_parameter_correlation_matrix(mechanics_df: pd.DataFrame, output_dir: Pa
         ax.set_xlim(-0.6, n - 1.4)
         ax.set_ylim(n - 0.4, 0.4)
         _plain_axes(ax)
-        win = f", first/last {utils.PREPULSE_WINDOW_S:.0f} s" if utils.PREPULSE_WINDOW_S else ""
-        ax.set_title(f"Before the pulse (all cells{win})", fontsize=9, loc='left')
+        win = f", first {utils.PREPULSE_WINDOW_S:.0f} s from entry" if utils.PREPULSE_WINDOW_S else ""
+        ax.set_title(f"Before the pulse (cells passing pre-pulse and uptake filters{win})",
+                     fontsize=9, loc='left')
     if up_cols:
         ax = fig.add_subplot(gs[0, k])
         t_ref = uptake_read_time(mechanics_df)
@@ -1013,7 +1027,8 @@ def plot_parameter_correlation_scatter(mechanics_df: pd.DataFrame, output_dir: P
     """
     if mechanics_df is None or mechanics_df.empty:
         return None
-    df = _gate_visco(mechanics_df)
+    from mfae.bulk import mechanics as bm
+    df = _gate_visco(mechanics_df[bm.passes_prepulse_and_uptake(mechanics_df)])
     tab = correlation_table(df)
     if tab.empty:
         return None
@@ -1048,9 +1063,9 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
 
     One figure per condition (no pulse, each pulse): the protrusion length
     around the pulse, the two fitted lines (before: dashed blue, after:
-    solid red), both rates and both R². Every cell with both fits is shown;
-    those left out of the summary figure (R² below mechanics.CREEP_R2_FLOOR
-    in either window) are marked 'excluded' in red.
+    solid red), both rates, R² and residual scatter. Every cell with both fits
+    is shown; those left out of the summary figure (mechanics.creep_line_
+    quality) are marked 'excluded' in red with the reason.
     """
     from mfae.bulk import mechanics as bm
     df = _creep_cohort(mechanics_df, gate=False)
@@ -1109,12 +1124,16 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
                 xx = np.array([lo, hi])
                 ax.plot(xx, k * xx + b, color=colour, lw=1.5, ls=ls)
             ax.axvline(0, color='0.3', lw=0.6, ls=':')
+            qp, qa = fit['pre_q'], fit['post_q']
             ax.text(0.03, 0.97, f"{fit['pre'][0]:.3f} → {fit['post'][0]:.3f} µm/s\n"
-                                f"R² {fit['pre_r2']:.2f} / {fit['post_r2']:.2f}",
+                                f"R² {qp['r2']:.2f} / {qa['r2']:.2f}, "
+                                f"RMSE {qp['rmse']:.2f} / {qa['rmse']:.2f} µm",
                     transform=ax.transAxes, ha='left', va='top', fontsize=5.5)
-            if min(fit['pre_r2'], fit['post_r2']) < bm.CREEP_R2_FLOOR:
-                ax.text(0.97, 0.03, 'excluded', transform=ax.transAxes, ha='right',
-                        va='bottom', fontsize=6, color='red', fontweight='bold')
+            if not (qp['ok'] and qa['ok']):
+                why = '; '.join(f"{s_}: {q_['reason']}" for s_, q_ in (('before', qp), ('after', qa))
+                                if q_['reason'])
+                ax.text(0.97, 0.03, f"excluded ({why})", transform=ax.transAxes, ha='right',
+                        va='bottom', fontsize=5.5, color='red', fontweight='bold')
             ax.text(0.5, 1.02, f"{meta.date}, chip {meta.chip}, exp. {meta.experiment_number}, trap {tid}",
                     transform=ax.transAxes, ha='center', va='bottom', fontsize=5.5)
             ax.tick_params(labelsize=5)
@@ -1127,7 +1146,9 @@ def plot_creep_rate_fits(grouped_data, mechanics_df: pd.DataFrame, output_dir: P
         fig.tight_layout()
         fig.text(0.5, -0.01, f"{cat}: straight lines before (dashed) and after (solid) the pulse, "
                              f"equal windows, first {bm.CREEP_SKIP_S:g} s after the pulse left out; "
-                             f"'excluded': R² < {bm.CREEP_R2_FLOOR:g} before or after (not in the summary figure).",
+                             f"'excluded' (not in the summary figure): gaps (< {bm.CREEP_MIN_COVERAGE:.0%} of frames), "
+                             f"jump (> {bm.CREEP_MAX_JUMP_UM:g} µm between frames) or scatter "
+                             f"(R² < {bm.CREEP_R2_FLOOR:g} and RMSE > {bm.CREEP_MAX_RMSE_UM:g} µm).",
                  ha='center', va='top', fontsize=6.5)
         arm = _arm_of_row(df[df['Category'] == cat].iloc[0])
         is_asp = utils.is_asp_key(arm)

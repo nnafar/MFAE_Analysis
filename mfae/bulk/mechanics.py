@@ -36,8 +36,18 @@ REGION_FIT_COLUMNS = ('Tip', 'Prot', 'Pole', 'Body')
 CREEP_WINDOW_MIN_S: float = 5.0
 CREEP_SKIP_S: float = 2.0
 # A creep rate enters the creep figure only if the straight line describes
-# its window: R² >= CREEP_R2_FLOOR in both windows (before and after).
+# both windows (before and after the pulse). Per window:
+#   - at least CREEP_MIN_COVERAGE of the window's frames have a length;
+#   - no frame-to-frame jump above CREEP_MAX_JUMP_UM (segmentation errors;
+#     real creep moves well under 1 um per frame);
+#   - R² >= CREEP_R2_FLOOR, or residual RMSE <= CREEP_MAX_RMSE_UM. R² alone
+#     would reject every cell that barely creeps: on a flat window the line
+#     has no trend to explain, so R² is near 0 even when the line goes
+#     through the data. The RMSE (scatter around the line, um) accepts those.
 CREEP_R2_FLOOR: float = 0.85
+CREEP_MAX_RMSE_UM: float = 0.5
+CREEP_MAX_JUMP_UM: float = 2.0
+CREEP_MIN_COVERAGE: float = 0.80
 # Power law L = a t^b + c over the whole recording: used (figure, uptake
 # correlations) only where the fit has R² >= POWER_LAW_R2_FLOOR.
 POWER_LAW_R2_FLOOR: float = 0.80
@@ -51,6 +61,22 @@ IDENTIFIABILITY_PLATEAU_RATIO: float = 0.5
 # integer works; the point is that it never changes, so two runs on the same
 # data produce the same fits. See _multi_start_fit for why this matters.
 MULTISTART_SEED: int = 20250807
+
+# Viscoelastic models. Kelvin-Voigt (no flow) is not used. Burgers (Maxwell
+# + Kelvin-Voigt in series) is the primary model; its Maxwell spring gives an
+# instantaneous elastic step, L(0) = r_eff*dP/(C*E1) > 0. Where the trace
+# starts from zero (L(0) = 0: no step) that spring is not identifiable (E1
+# runs to its bound), and the cell is fitted with Jeffreys (spring || dashpot,
+# in series with a flow dashpot), which has L(0) = 0. The model is chosen by
+# this rule, not by AICc. L(0) is the first length of the fitted trace (the
+# cell's entry); it counts as 0 when it is at most VISCO_L0_ZERO_UM.
+VISCO_MODELS: Tuple[str, ...] = ('Jeffreys', 'Burgers')
+VISCO_L0_ZERO_UM: float = 1.0          # ~1.6 px at 0.63 um/px
+
+
+def visco_model_for(l0_um: float) -> str:
+    """'Jeffreys' when the trace starts from zero (L(0) <= VISCO_L0_ZERO_UM), else 'Burgers'."""
+    return 'Jeffreys' if (np.isfinite(l0_um) and l0_um <= VISCO_L0_ZERO_UM) else 'Burgers'
 
 def creep_fit(t_aligned, length) -> dict:
     """Creep-rate fit with everything needed to draw it.
@@ -108,31 +134,69 @@ def creep_fits(t_aligned, length) -> dict:
         return {}
     fit_pre = np.polyfit(t[pre], y[pre], 1)
     fit_post = np.polyfit(t[post], y[post], 1)
+    dt = float(np.median(np.diff(np.sort(t)))) if t.size > 1 else np.nan
+    q_pre = creep_line_quality(t[pre], y[pre], fit_pre, win, dt)
+    q_post = creep_line_quality(t[post], y[post], fit_post, win, dt)
     return {'pre': tuple(fit_pre),
             'post': tuple(fit_post),
-            'pre_r2': _r_squared(y[pre], np.polyval(fit_pre, t[pre])),
-            'post_r2': _r_squared(y[post], np.polyval(fit_post, t[post])),
+            'pre_r2': q_pre['r2'],
+            'post_r2': q_post['r2'],
+            'pre_q': q_pre,
+            'post_q': q_post,
             'window': float(win)}
+
+
+def creep_line_quality(t, y, fit, window_s: float, dt: float) -> dict:
+    """How well a straight line describes one creep window (see CREEP_* above).
+
+    Returns r2, rmse (um), max_jump (um, largest change between consecutive
+    frames), coverage (frames with a length / frames in the window), ok and
+    reason ('' when ok, else what failed)."""
+    t, y = np.asarray(t, float), np.asarray(y, float)
+    pred = np.polyval(fit, t)
+    r2 = _r_squared(y, pred)
+    rmse = float(np.sqrt(np.mean((y - pred) ** 2))) if y.size else np.nan
+    order = np.argsort(t)
+    jump = float(np.max(np.abs(np.diff(y[order])))) if y.size > 1 else 0.0
+    expected = window_s / dt + 1 if np.isfinite(dt) and dt > 0 else y.size
+    coverage = float(min(1.0, y.size / expected)) if expected > 0 else 0.0
+    reasons = []
+    if coverage < CREEP_MIN_COVERAGE:
+        reasons.append('gaps')
+    if jump > CREEP_MAX_JUMP_UM:
+        reasons.append('jump')
+    if not (r2 >= CREEP_R2_FLOOR or rmse <= CREEP_MAX_RMSE_UM):
+        reasons.append('scatter')
+    return {'r2': float(r2), 'rmse': rmse, 'max_jump': jump, 'coverage': coverage,
+            'ok': not reasons, 'reason': ', '.join(reasons)}
 
 
 def creep_rates(t_aligned, length) -> dict:
     """Linear creep rate (um/s) in equal windows before and after the pulse (see creep_fits).
 
     Returns Creep_Rate_Pre_um_s, Creep_Rate_Post_um_s, Creep_Window_s, the
-    R² of both line fits (Creep_R2_Pre, Creep_R2_Post) and Creep_Fit_OK (both
-    R² >= CREEP_R2_FLOOR), or an empty dict when the recording is too short
-    on either side.
+    quality of both line fits (Creep_R2_*, Creep_RMSE_*_um, Creep_MaxJump_*_um,
+    Creep_Coverage_*) and Creep_Fit_OK (both windows pass creep_line_quality;
+    Creep_Fit_Reason says what failed), or an empty dict when the recording
+    is too short on either side.
     """
     f = creep_fits(t_aligned, length)
     if not f:
         return {}
-    return {'Creep_Rate_Pre_um_s': float(f['pre'][0]),
-            'Creep_Rate_Post_um_s': float(f['post'][0]),
-            'Creep_Window_s': f['window'],
-            'Creep_R2_Pre': float(f['pre_r2']),
-            'Creep_R2_Post': float(f['post_r2']),
-            'Creep_Fit_OK': bool(f['pre_r2'] >= CREEP_R2_FLOOR
-                                 and f['post_r2'] >= CREEP_R2_FLOOR)}
+    out = {'Creep_Rate_Pre_um_s': float(f['pre'][0]),
+           'Creep_Rate_Post_um_s': float(f['post'][0]),
+           'Creep_Window_s': f['window']}
+    for side, key in (('Pre', 'pre_q'), ('Post', 'post_q')):
+        q = f[key]
+        out[f'Creep_R2_{side}'] = q['r2']
+        out[f'Creep_RMSE_{side}_um'] = q['rmse']
+        out[f'Creep_MaxJump_{side}_um'] = q['max_jump']
+        out[f'Creep_Coverage_{side}'] = q['coverage']
+    out['Creep_Fit_OK'] = bool(f['pre_q']['ok'] and f['post_q']['ok'])
+    out['Creep_Fit_Reason'] = '; '.join(f"{side}: {f[k]['reason']}" for side, k in
+                                        (('before', 'pre_q'), ('after', 'post_q'))
+                                        if f[k]['reason'])
+    return out
 
 
 def _fstar(width: float, height: float) -> float:
@@ -482,10 +546,18 @@ def fit_viscoelastic(time: np.ndarray, length: np.ndarray,
                      C: float = HALFSPACE_C,
                      n_starts: int = 24,
                      min_points: int = 15) -> Dict:
+    """
+    Viscoelastic fit of one trace: Burgers, or Jeffreys when the trace starts
+    from zero (see VISCO_MODELS / visco_model_for). One model per cell, chosen
+    by L(0), not by AICc. A fit with a parameter pinned to its bound is
+    reported as failed (best_model None; the parameters are in all_models).
+    Returns best_model, best_params, best_r2, best_aicc, best_dw, all_models,
+    n_fit_points and L0_um (first length of the fitted trace).
+    """
     FAIL = {
         'best_model': None, 'best_params': None,
         'best_r2': None, 'best_aicc': None, 'best_dw': None,
-        'all_models': {}, 'n_fit_points': 0
+        'all_models': {}, 'n_fit_points': 0, 'L0_um': None,
     }
 
     t, l = _clean_trace(time, length)
@@ -493,98 +565,62 @@ def fit_viscoelastic(time: np.ndarray, length: np.ndarray,
         logger.debug(f"  Viscoelastic fit skipped: {len(t)} clean points (need {min_points}).")
         return FAIL
 
-    t = t - t[0]   
+    t = t - t[0]
+    l0 = float(l[0])
     E0, eta1_0, eta2_0 = _estimate_params(t, l, r_eff, delta_p, C)
-
-    ident = _check_identifiability(t, l)
-    flow_ok = ident['flow_ok']
 
     E_lo,    E_hi    =   1.0,   100_000.0
     eta1_lo, eta1_hi =   1.0,   500_000.0
     eta2_lo, eta2_hi =   500.0, 1_000_000.0
 
     models = {
-        "Kelvin-Voigt": {
-            "func"  : lambda t, E, eta: _kelvin_voigt(t, r_eff, delta_p, C, E, eta),
-            "p0"    : [E0, eta1_0],
-            "bounds": ([E_lo, eta1_lo], [E_hi, eta1_hi]),
-            "names" : ["E", "eta"],
-            "k"     : 2
-        },
-    }
-    if flow_ok:
-        models["Jeffreys"] = {
+        "Jeffreys": {
             "func"  : lambda t, E, eta1, eta2: _jeffreys(t, r_eff, delta_p, C, E, eta1, eta2),
             "p0"    : [E0, eta1_0, eta2_0],
             "bounds": ([E_lo, eta1_lo, eta2_lo], [E_hi, eta1_hi, eta2_hi]),
             "names" : ["E", "eta1", "eta2"],
             "k"     : 3
-        }
-        models["Burgers"] = {
+        },
+        "Burgers": {
             "func"  : lambda t, E1, eta1, E2, eta2: _burgers(t, r_eff, delta_p, C, E1, eta1, E2, eta2),
             "p0"    : [E0, eta2_0, E0, eta1_0],
             "bounds": ([E_lo, eta2_lo, E_lo, eta1_lo],
                        [E_hi, eta2_hi, E_hi, eta1_hi]),
             "names" : ["E1", "eta1", "E2", "eta2"],
             "k"     : 4
-        }
-    else:
-        logger.debug(
-            "  Flow term not identifiable "
-            f"(late-slope * duration < {IDENTIFIABILITY_FLOW_SNR}*noise); "
-            "fitting Kelvin-Voigt only."
-        )
+        },
+    }
+    name = visco_model_for(l0)
+    cfg = models[name]
+    fail = dict(FAIL, n_fit_points=len(t), L0_um=l0)
 
-    all_results: Dict = {}
-    best_aicc  = np.inf
-    best_name = None
+    popt, _ = _multi_start_fit(cfg["func"], t, l, cfg["bounds"], cfg["p0"], n_starts=n_starts)
+    if popt is None:
+        fail['all_models'] = {name: {"params": None, "r2": None, "aicc": np.inf,
+                                     "dw": None, "bound_hit": None}}
+        return fail
 
-    for name, cfg in models.items():
-        popt, _ = _multi_start_fit(cfg["func"], t, l, cfg["bounds"],
-                                   cfg["p0"], n_starts=n_starts)
-        if popt is None:
-            all_results[name] = {"params": None, "r2": None, "aicc": np.inf,
-                                 "dw": None, "bound_hit": None}
-            continue
-
-        l_pred = cfg["func"](t, *popt)
-        r2     = _r_squared(l, l_pred)
-        aicc   = _aicc(l, l_pred, cfg["k"])
-        dw     = _durbin_watson(l, l_pred)
-
-        pinned_idx = _is_bound_hitting(popt, cfg["bounds"][0], cfg["bounds"][1])
-        pinned_names = [cfg["names"][i] for i in pinned_idx]
-
-        all_results[name] = {
-            "params"   : dict(zip(cfg["names"], popt.tolist())),
-            "r2"       : r2,
-            "aicc"     : aicc,
-            "dw"       : dw,
-            "bound_hit": pinned_names,   
-        }
-
-        if pinned_names:
-            logger.debug(
-                f"  {name}: parameter(s) {pinned_names} pinned to bound; "
-                "excluded from AICc selection."
-            )
-            continue
-
-        if aicc < best_aicc:
-            best_aicc  = aicc
-            best_name = name
-
-    if best_name is None:
-        return FAIL
+    l_pred = cfg["func"](t, *popt)
+    r2     = _r_squared(l, l_pred)
+    aicc   = _aicc(l, l_pred, cfg["k"])
+    dw     = _durbin_watson(l, l_pred)
+    pinned_names = [cfg["names"][i] for i in _is_bound_hitting(popt, cfg["bounds"][0], cfg["bounds"][1])]
+    all_results = {name: {"params": dict(zip(cfg["names"], popt.tolist())), "r2": r2,
+                          "aicc": aicc, "dw": dw, "bound_hit": pinned_names}}
+    if pinned_names:
+        logger.debug(f"  {name}: parameter(s) {pinned_names} pinned to bound; no fit for this cell.")
+        fail['all_models'] = all_results
+        return fail
 
     return {
-        "best_model"   : best_name,
-        "best_params"  : all_results[best_name]["params"],
-        "best_r2"      : all_results[best_name]["r2"],
-        "best_aicc"    : best_aicc,
-        "best_dw"      : all_results[best_name]["dw"],
+        "best_model"   : name,
+        "best_params"  : all_results[name]["params"],
+        "best_r2"      : r2,
+        "best_aicc"    : aicc,
+        "best_dw"      : dw,
         "all_models"   : all_results,
         "n_fit_points" : len(t),
+        "L0_um"        : l0,
     }
 
 def fit_model_independent(time: np.ndarray, length: np.ndarray,
@@ -1217,6 +1253,21 @@ def attach_uptake_at_common_time(grouped_data: Dict, mechanics_df: pd.DataFrame,
     return df
 
 
+def passes_prepulse_and_uptake(df: pd.DataFrame) -> pd.Series:
+    """
+    Cells that pass both filters, the cohort of the correlation matrices:
+    the pre-pulse filter (a viscoelastic fit over the common pre-pulse window
+    from entry that passed its R² floor, PrePulse_Visco_R2_Flag) and the
+    uptake filter (complete dye trace over the common window, no efflux,
+    Uptake_Included). A missing column counts as failed.
+    """
+    def flag(col):
+        if col not in df.columns:
+            return pd.Series(False, index=df.index)
+        return df[col].map(lambda v: str(v).strip().lower() in ('true', '1', '1.0')).astype(bool)
+    return flag('PrePulse_Visco_R2_Flag') & flag('Uptake_Included')
+
+
 def attach_actin_pulse_windows(grouped_data: Dict, mechanics_df: pd.DataFrame,
                                window_s: Optional[float]) -> pd.DataFrame:
     """
@@ -1311,6 +1362,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'Experiment_Folder' : meta.full_path.name,
         'Son_Factor_fstar'  : meta.fstar,
         'Best_Model'        : None,
+        'Visco_L0_um'       : None,
         'E_Pa'              : None,
         'E1_Pa'             : None,
         'eta1_Pa_s'         : None,
@@ -1329,6 +1381,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         # matched fit horizons. The long-window ASP fits above remain
         # untouched and continue to serve the aspiration-only subsection.
         'PrePulse_Best_Model'  : None,
+        'PrePulse_L0_um'       : None,
         'PrePulse_E_Pa'        : None,
         'PrePulse_E1_Pa'       : None,
         'PrePulse_eta1_Pa_s'   : None,
@@ -1359,6 +1412,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'Creep_R2_Pre'          : None,
         'Creep_R2_Post'         : None,
         'Creep_Fit_OK'          : None,
+        'Creep_Fit_Reason'      : None,
         'Post_Pulse_Slope'      : None,
         'EP_Post_Pulse_Behavior': None,
         # Uptake fit columns.  Naming convention (per region):
@@ -1542,6 +1596,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         
         if len(t_visco) >= 15:
             visco = fit_viscoelastic(t_visco - t_visco[0], l_visco, r_eff, meta.pressure, C)
+            row['Visco_L0_um'] = visco.get('L0_um')
 
             if visco['best_model']:
                 row['Best_Model'] = visco['best_model']
@@ -1602,6 +1657,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
     if t_pp_visco is not None and len(t_pp_visco) >= 15:
         t_pp_zero = t_pp_visco - t_pp_visco[0]
         pp_visco = fit_viscoelastic(t_pp_zero, l_pp_visco, r_eff, meta.pressure, C)
+        row['PrePulse_L0_um'] = pp_visco.get('L0_um')
 
         if pp_visco['best_model']:
             row['PrePulse_Best_Model'] = pp_visco['best_model']

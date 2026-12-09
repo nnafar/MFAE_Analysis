@@ -136,7 +136,20 @@ def _uptake_df(n_per_trap=3, seed=0):
                          Max_Prot_length_PrePulse_um=rng.normal(10, 1),
                          **{f'Uptake_{R}_dFF0_at_T': rng.normal(0, 0.01) for R in q.UPTAKE_REGIONS},
                          Uptake_Read_Time_s=120.0))
-    return pd.DataFrame(rows)
+    df = pd.DataFrame(rows)
+    df['PrePulse_Visco_R2_Flag'] = True
+    df['Uptake_Included'] = True
+    return df
+
+
+def test_matrices_use_only_cells_passing_both_filters():
+    df = _uptake_df()
+    df.loc[df.index[:6], 'PrePulse_Visco_R2_Flag'] = False      # pre-pulse fit failed
+    df.loc[df.index[6:9], 'Uptake_Included'] = False            # efflux / short dye trace
+    assert int(bm.passes_prepulse_and_uptake(df).sum()) == len(df) - 9
+    tab = q.uptake_correlation_table(df)
+    full = q.uptake_correlation_table(_uptake_df())
+    assert tab['n'].sum() < full['n'].sum()
 
 
 def test_uptake_figures_and_matrix(tmp_path):
@@ -272,3 +285,30 @@ def test_median_iqr_band():
     assert med == pytest.approx([1.0, 2.5])
     assert band.shape == (2, 2)
     assert band[0, 0] == pytest.approx(0.5) and band[1, 0] == pytest.approx(0.5)
+
+
+def test_burgers_unless_trace_starts_from_zero():
+    r, dp, C = bm.DEFAULT_R_EFF, 100.0, bm.HALFSPACE_C
+    t = np.linspace(0, 200, 120)
+    jeff = bm._jeffreys(t, r, dp, C, 300.0, 2000.0, 50000.0)          # L(0) = 0
+    f = bm.fit_viscoelastic(t, np.clip(jeff, 0, None) + 1e-3, r, dp, C)
+    assert f['L0_um'] <= bm.VISCO_L0_ZERO_UM
+    assert f['best_model'] in ('Jeffreys', None) and list(f['all_models']) == ['Jeffreys']
+    burg = bm._burgers(t, r, dp, C, 40.0, 50000.0, 300.0, 2000.0)     # instantaneous step
+    f = bm.fit_viscoelastic(t, burg, r, dp, C)
+    assert f['L0_um'] > bm.VISCO_L0_ZERO_UM
+    assert list(f['all_models']) == ['Burgers']
+    assert bm.visco_model_for(0.4) == 'Jeffreys' and bm.visco_model_for(5.0) == 'Burgers'
+
+
+def test_creep_rejects_jumps_and_scatter_but_keeps_flat_clean_lines():
+    t = np.arange(-80, 80, 1.0)
+    rng = np.random.default_rng(3)
+    flat = 25 + rng.normal(0, 0.1, t.size)                  # no creep, clean: R² ~ 0
+    r = bm.creep_rates(t, flat)
+    assert r['Creep_R2_Pre'] < bm.CREEP_R2_FLOOR and r['Creep_Fit_OK']
+    jump = flat.copy(); jump[(t > 20) & (t < 30)] -= 12      # detection drop after the pulse
+    r = bm.creep_rates(t, jump)
+    assert not r['Creep_Fit_OK'] and 'after' in r['Creep_Fit_Reason']
+    noisy = 25 + rng.normal(0, 1.5, t.size)
+    assert not bm.creep_rates(t, noisy)['Creep_Fit_OK']

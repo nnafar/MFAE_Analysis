@@ -373,10 +373,7 @@ def plot_thesis_asp_best_fit_multipanel(all_grouped_data: Dict,
 
         handles = [
             mlines.Line2D([], [], color='black', marker='o', lw=0, label='Data', alpha=0.4, ms=4),
-            mlines.Line2D([], [], color=model_color['Kelvin-Voigt'], lw=2, label='Kelvin-Voigt'),
-            mlines.Line2D([], [], color=model_color['Jeffreys'], lw=2, label='Jeffreys'),
-            mlines.Line2D([], [], color=model_color['Burgers'], lw=2, label='Burgers'),
-        ]
+        ] + [mlines.Line2D([], [], color=c, lw=2, label=m) for m, c in model_color.items()]
         
         # Legend font size set to parameter (14)
         fig.legend(handles=handles, loc='upper center', bbox_to_anchor=(0.5, 1.0), ncol=4, frameon=False, fontsize=legend_size)
@@ -2973,7 +2970,7 @@ def plot_thesis_asp_prot_length_vs_mechanics(mechanics_df: pd.DataFrame,
     panels = [
         ('E_Pa',      r"$E$ (Pa)"),
         ('eta1_Pa_s', r"$\eta_1$ (Pa$\cdot$s)"),
-        ('Tau_s',     r"$\tau$ (s, Kelvin-Voigt only)"),
+        ('Tau_s',     r"$\tau$ (s)"),
     ]
 
     fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.2))

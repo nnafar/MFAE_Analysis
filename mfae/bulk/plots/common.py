@@ -62,11 +62,13 @@ def stripplot_with_markers(ax, data, x, y, hue, palette, marker_for,
         ax.legend(**(legend_kwargs or {}))
 
 
-VISCO_MODEL_PALETTE = {
-    "Kelvin-Voigt": MFA_COLORS['light_blue'],   
-    "Jeffreys":     MFA_COLORS['medium_blue'],  
-    "Burgers":      MFA_COLORS['dark_blue'],    
+_ALL_VISCO_COLOURS = {
+    "Kelvin-Voigt": MFA_COLORS['light_blue'],
+    "Jeffreys":     MFA_COLORS['medium_blue'],
+    "Burgers":      MFA_COLORS['dark_blue'],
 }
+# Only the models the fits compare (mechanics.VISCO_MODELS) appear in legends.
+VISCO_MODEL_PALETTE = {m: _ALL_VISCO_COLOURS[m] for m in bm.VISCO_MODELS}
 
 STYLE_DEFAULT = '-'      
 
@@ -1682,10 +1684,7 @@ def plot_asp_best_fit_multipanel(
 
         handles = [
             mlines.Line2D([], [], color='black', marker='o', lw=0, label='Data', alpha=0.4, ms=4),
-            mlines.Line2D([], [], color=model_color['Kelvin-Voigt'], lw=2, label='Kelvin-Voigt'),
-            mlines.Line2D([], [], color=model_color['Jeffreys'], lw=2, label='Jeffreys'),
-            mlines.Line2D([], [], color=model_color['Burgers'], lw=2, label='Burgers'),
-        ]
+        ] + [mlines.Line2D([], [], color=c, lw=2, label=m) for m, c in model_color.items()]
         
         # Updated legend font size
         fig.legend(handles=handles, loc='upper center', bbox_to_anchor=(0.5, 1.0), ncol=4, frameon=False, fontsize=legend_size)
@@ -1846,7 +1845,7 @@ def plot_asp_parameter_boxplots(
     )
     cols_present = [
         c
-        for c in ["Kelvin-Voigt", "Jeffreys", "Burgers"]
+        for c in VISCO_MODEL_PALETTE
         if c in model_counts.columns
     ]
 

@@ -631,7 +631,7 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         "0_Tables/Cell_attrition_flow.pdf shows the same as a flow figure).",
         "Aspiration = no pulse; pulsed = electroporated. Pulse folders are named <voltage>_<duration>.",
         "Model-free = fits of the protrusion length L(t) without a material model (linear, power law);",
-        "viscoelastic = Kelvin-Voigt / Jeffreys / Burgers fits.",
+        "viscoelastic = Burgers fits, Jeffreys where the trace starts from zero (L(0) <= 1 um).",
     ]
     from mfae.bulk import mechanics as _bm, utils as _ut
     pre, up = _ut.PREPULSE_WINDOW_S, _ut.UPTAKE_WINDOW_S
