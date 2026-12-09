@@ -87,3 +87,21 @@ def test_supplementary_figures_get_their_own_subfolder(name, sub):
     dest = layout.destination(("_staging", "4_Whole_Trace", "All_conditions", name))
     assert dest[1:4] == ("Figures", "Supplementary", sub) and dest[-1] == name
     assert layout.is_core(name)
+
+
+def test_control_brackets_clear_every_column_they_span():
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(1, 1, squeeze=False)
+    ax = axes[0, 0]
+    ax.scatter([0, 1, 2], [0.0, 3.0, 0.5])
+    q._draw_control_brackets(axes[0], {0: [(0, 2, 0.02), (0, 1, 0.0005)]},
+                             {0: {0: 0.0, 1: 3.0, 2: 0.5}})
+    bars = sorted((line.get_ydata()[1], tuple(line.get_xdata())) for line in ax.lines)
+    texts = [t.get_text() for t in ax.texts]
+    plt.close(fig)
+    assert sorted(texts) == ['*', '***']
+    # both brackets pass over column 1 (value 3), the longer one above the shorter
+    assert bars[0][0] > 3.0 and bars[1][0] > bars[0][0]
+    assert bars[1][1][0] < 0.5 and bars[1][1][-1] > 1.5     # the long bracket spans 0 -> 2

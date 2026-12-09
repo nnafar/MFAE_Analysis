@@ -665,6 +665,43 @@ def _arm_order(arms) -> List[str]:
     return asp + ep
 
 
+def _stars(p: float) -> str:
+    return '***' if p < 0.001 else '**' if p < 0.01 else '*' if p < 0.05 else 'ns'
+
+
+def _draw_control_brackets(axes, brackets, tops) -> None:
+    """Significance brackets from the control to each pulse with p < 0.05 (stars), stacked.
+
+    brackets: panel index -> [(x_control, x_pulse, p)]; tops: panel index ->
+    {x: highest value at x}. The panels share their y axis, so the brackets
+    are placed after all the data are drawn, with one fixed spacing taken
+    from the data range of every panel. A bracket clears every column it
+    spans (not only its two ends) and the bracket below it; the shortest
+    bracket is drawn lowest.
+    """
+    if not brackets:
+        return
+    y_lo, y_hi = axes[0].get_ylim()
+    step = 0.05 * (y_hi - y_lo)
+    top_needed = y_hi
+    for i_ax, items in brackets.items():
+        ax = axes[i_ax]
+        level = -np.inf
+        for x_ctrl, x, p in sorted(items, key=lambda b: abs(b[1] - b[0])):
+            lo, hi = sorted((x_ctrl, x))
+            data_top = max(v for k, v in tops[i_ax].items() if lo <= k <= hi)
+            y_leg = max(data_top + step * 0.5, level + step * 0.5)
+            y_bar = y_leg + step * 0.5
+            ax.plot([lo + 0.08, lo + 0.08, hi - 0.08, hi - 0.08],
+                    [y_leg, y_bar, y_bar, y_leg], color='black', lw=0.8, zorder=4)
+            ax.text((lo + hi) / 2, y_bar, _stars(p), ha='center', va='bottom', fontsize=8,
+                    zorder=4)
+            level = y_bar + step * 0.9          # room for the stars above the bar
+            top_needed = max(top_needed, y_bar + step * 1.8)
+    for ax in axes:
+        ax.set_ylim(y_lo, top_needed)
+
+
 def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
                                treatment: str) -> Optional[Path]:
     """Dye dF/F0 of every cell read at the common time after the pulse, per region and condition.
@@ -677,7 +714,8 @@ def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
     with efflux (below -5 % of baseline) or gaps in the trace are left out
     (mechanics.uptake_included); the control is kept. Black bar:
     median. p: Mann-Whitney U against the aspiration-only control at the
-    pulse's pressure. Numbers in the .csv.
+    pulse's pressure, uncorrected; a bracket with stars (* < 0.05,
+    ** < 0.01, *** < 0.001) marks each p < 0.05. Numbers in the .csv.
     """
     from mfae.bulk.plots import dye_regions as dr
     df = _uptake_cells(mechanics_df, treatment)
@@ -691,7 +729,9 @@ def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
                              sharey=True, squeeze=False)
     rng = np.random.default_rng(0)
     rows = []
-    for ax, R in zip(axes[0], regions):
+    brackets = {}                       # panel index -> [(x_control, x_pulse, p)]
+    tops = {}                           # panel index -> {x: highest value in that column}
+    for i_ax, (ax, R) in enumerate(zip(axes[0], regions)):
         col = uptake_col(R)
         ticks = {x: _arm_label(a) for x, a in enumerate(arms)}
         for x, arm in enumerate(arms):
@@ -704,6 +744,8 @@ def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
             p = np.nan
             if ctrl is not None and v.size >= 3 and ctrl.size >= 3:
                 p = stats.mannwhitneyu(v, ctrl, alternative='two-sided').pvalue
+                if p < 0.05 and ck in arms:
+                    brackets.setdefault(i_ax, []).append((arms.index(ck), x, p))
             rows.append(dict(Treatment=treatment, Region=R, Condition=_arm_label(arm), n=int(v.size),
                              Median=np.median(v) if v.size else np.nan,
                              Q25=np.percentile(v, 25) if v.size else np.nan,
@@ -713,6 +755,7 @@ def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
                              p_vs_control=p, Read_Time_s=t_ref))
             if v.size == 0:
                 continue
+            tops.setdefault(i_ax, {})[x] = float(np.max(v))
             colour = utils.get_style_color(treatment, arm)
             ax.scatter(x + rng.uniform(-0.17, 0.17, v.size), v, s=13, color=colour,
                        marker=utils.protocol_marker(arm), alpha=0.8, linewidths=0, zorder=2)
@@ -726,6 +769,7 @@ def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
         ax.set_title(dr.REGION_LABELS[R], fontsize=9)
         ax.spines[['top', 'right']].set_visible(False)
     axes[0, 0].set_ylabel(f"Dye $\\Delta F/F_0$ at {t_ref:.0f} s")
+    _draw_control_brackets(axes[0], brackets, tops)
     fig.tight_layout()
     out = Path(output_dir) / f"Uptake_at_common_time_by_condition_{treatment}.pdf"
     out.parent.mkdir(parents=True, exist_ok=True)
