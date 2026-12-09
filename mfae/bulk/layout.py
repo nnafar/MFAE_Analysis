@@ -58,8 +58,8 @@ CATEGORIES = {
                                              "protrusion length over time before the pulse, intact vs "
                                              "ruptured before the pulse."),
     'electroporation': ("2_Electroporation", "What the pulse did: cell fate (intact / ruptured) per "
-                                             "condition and trap, dye uptake over time, uptake fits and "
-                                             "kinetics, and where the dye enters first (onset and half-rise "
+                                             "condition and trap, dye uptake over time (common window), uptake "
+                                             "read at the common time per condition and per trap, and where the dye enters first (onset and half-rise "
                                              "time per region)."),
     'actin':           ("3_Actin",           "Actin: baseline per treatment, actin over time, around the "
                                              "pulse, and before vs after it."),
@@ -77,9 +77,9 @@ CATEGORY_RULES = [
     ("Protrusion_length_around_pulse",               'combined'),
     ("Actin_vs_viscoelastic",                        'combined'),
     ("Uptake_plateau_vs_",                           'combined'),
-    ("Uptake_at_100s_vs_",                           'combined'),
+    ("Uptake_at_common_time_vs_",                           'combined'),
     ("Uptake_plateau_correlations",                  'combined'),
-    ("Uptake_at_100s_correlations",                  'combined'),
+    ("Uptake_at_common_time_correlations",                  'combined'),
     ("Uptake_vs_mechanics",                          'combined'),
     ("Mechanics_uptake_and_trap_position",           'combined'),
     ("Cell_size_by_trap_position",                   'combined'),
@@ -147,14 +147,15 @@ FIGURE_DATA_NOTE = ("every value behind the figures (traces per channel, mechani
 # and the condition. Abbreviations are written out:
 #     ASP -> aspiration, EP -> pulsed, Visco -> viscoelastic,
 #     MI -> model-free (fits of L(t) without a material model: linear, power law),
-#     U100 -> uptake at 100 s after the pulse, A -> uptake plateau (fitted).
+#     Uref -> uptake read at the common time after the pulse (end of the common
+#     post-pulse window), A -> uptake plateau (fitted; no longer made by the run).
 # (regex on the file stem, replacement); first match wins. \1 etc. is the
 # cohort part of the old name, cleaned by _cohort().
 RENAMES = [
     # 1_Aspiration_Mechanics
     (r"^Thesis_ASP_Actin_F0_Boxplots?$",                 "Actin_baseline_by_condition"),
     (r"^Thesis_ASP_Actin_Baselines$",                    "Actin_over_time_aspiration_only"),
-    (r"^Thesis_ASP_Actin_Trace_by_Condition$",           "Actin_over_time_by_condition"),
+    (r"^Thesis_ASP_Actin_Trace_by_Condition$",           "Actin_over_time_before_pulse_by_condition"),
     (r"^Thesis_ASP_Actin_vs_E$",                         "Actin_vs_viscoelastic_parameters"),
     (r"^Thesis_ASP_BodyVolume_vs_E$",                    "Body_volume_vs_stiffness_E"),
     (r"^Thesis_ASP_ProtLength_vs_Mechanics$",            "Max_protrusion_length_vs_viscoelastic_parameters"),
@@ -175,7 +176,7 @@ RENAMES = [
     (r"^Thesis_MI_PerTrap_Params_(.+)$",                 "Model-free_parameters_per_trap_before_pulse_{1}"),
     (r"^Thesis_MI_Parameter_Boxplots$",                  "Model-free_parameters_before_pulse_by_condition"),
     (r"^MI_Fits_Panel_(.+)$",                            "Model-free_fit_per_cell_before_pulse_{1}"),
-    (r"^Thesis_PrePulse_Mechanics_Correlations_(.+?)_U100$", "Uptake_at_100s_vs_viscoelastic_parameters_{1}"),
+    (r"^Thesis_PrePulse_Mechanics_Correlations_(.+?)_Uref$", "Uptake_at_common_time_vs_viscoelastic_parameters_{1}"),
     (r"^Thesis_PrePulse_Mechanics_Correlations_(.+)$",   "Uptake_plateau_vs_viscoelastic_parameters_{1}"),
     # 3_At_Pulse
     (r"^Thesis_Fate_Pie_(.+)$",                          "Fate_pie_{1}"),
@@ -193,11 +194,11 @@ RENAMES = [
     (r"^Thesis_Uptake_BestFit_Panel_(.+)$",              "Uptake_fit_per_cell_{1}"),
     (r"^Thesis_Uptake_Kinetics_(.+?)_tau_only_(.+)$",    "Uptake_kinetics_table_{1}_{2}"),
     (r"^Thesis_Uptake_Kinetics_(.+)$",                   "Uptake_kinetics_table_{1}"),
-    (r"^Thesis_Uptake_vs_ProtLength_(.+?)_U100$",        "Uptake_at_100s_vs_protrusion_length_{1}"),
+    (r"^Thesis_Uptake_vs_ProtLength_(.+?)_Uref$",        "Uptake_at_common_time_vs_protrusion_length_{1}"),
     (r"^Thesis_Uptake_vs_ProtLength_(.+)$",              "Uptake_plateau_vs_protrusion_length_{1}"),
-    (r"^Thesis_Uptake_Correlation_Sweep_(.+?)_U100_dilution_check$",
-                                                         "Uptake_at_100s_correlations_{1}_dilution_check"),
-    (r"^Thesis_Uptake_Correlation_Sweep_(.+?)_U100$",    "Uptake_at_100s_correlations_{1}"),
+    (r"^Thesis_Uptake_Correlation_Sweep_(.+?)_Uref_dilution_check$",
+                                                         "Uptake_at_common_time_correlations_{1}_dilution_check"),
+    (r"^Thesis_Uptake_Correlation_Sweep_(.+?)_Uref$",    "Uptake_at_common_time_correlations_{1}"),
     (r"^Thesis_Uptake_Correlation_Sweep_(.+?)_A$",       "Uptake_plateau_correlations_{1}"),
     (r"^Thesis_Mechanics_vs_Uptake_(.+)$",               "Uptake_vs_mechanics_{1}"),
     (r"^Thesis_Spatial_Mech_Uptake_3D_(.+)$",            "Mechanics_uptake_and_trap_position_3D_{1}"),
@@ -210,7 +211,7 @@ RENAMES = [
     (r"^Thesis_MI_WholeTrace_Protrusion_Dynamics$",      "Protrusion_length_whole_recording_by_condition"),
     (r"^Thesis_MI_WholeTrace_PerTrap_Params_(.+)$",      "Model-free_parameters_per_trap_whole_recording_{1}"),
     (r"^MI_WholeTrace_Fits_Panel_(.+)$",                 "Model-free_fit_per_cell_whole_recording_{1}"),
-    (r"^Thesis_MI_Whole_Mechanics_Correlations_(.+?)_U100$", "Uptake_at_100s_vs_model-free_parameters_{1}"),
+    (r"^Thesis_MI_Whole_Mechanics_Correlations_(.+?)_Uref$", "Uptake_at_common_time_vs_model-free_parameters_{1}"),
     (r"^Thesis_MI_Whole_Mechanics_Correlations_(.+)$",   "Uptake_plateau_vs_model-free_parameters_{1}"),
     # trap position, correlations
     (r"^spatial_cell_size_(.+)$",                        "Cell_size_by_trap_position_{1}"),
@@ -236,12 +237,12 @@ CORE_FIGURES = {
         "Viscoelastic_parameters_by_treatment",
         "Viscoelastic_fit_per_cell",
     ),
-    "Q2 dye uptake per region, mono/bi-exponential fits, aspiration-only control": (
+    "Q2 dye uptake per region over a common window, uptake at the common time per condition and per trap (vs E field), aspiration-only control": (
         "Uptake_over_time_body_and_protrusion",
         "Uptake_over_time_tip_and_pole",
         "Uptake_over_time_by_region",
-        "Uptake_fit_parameters",
-        "Uptake_fit_per_cell",
+        "Uptake_at_common_time_by_condition",
+        "Uptake_at_common_time_vs_trap",
         "Dye_region_onset",
     ),
     "Q3 mechanics after the pulse: creep rate before vs after, power law over the whole recording": (
@@ -255,7 +256,7 @@ CORE_FIGURES = {
     "Q4 actin upon the pulse, aspiration-only control": (
         "Actin_around_pulse_by_fate",
         "Actin_before_vs_after_pulse_by_fate",
-        "Actin_over_time_by_condition",
+        "Actin_over_time_before_pulse_by_condition",
         "Actin_baseline_by_condition",
     ),
     "Q5 relations: trap number, protrusion length, viscoelastic parameters, cell area": (
@@ -339,10 +340,10 @@ PLOT_NOTES = [
     ("Max_protrusion_length_vs_viscoelastic", "maximum protrusion length against fitted parameters"),
     ("Actin_vs_viscoelastic",             "actin baseline F0 (ADU) against the viscoelastic parameters, aspiration-only cells"),
     ("Actin_baseline_by_condition",       "actin baseline (F0, before aspiration) per treatment and condition"),
-    ("Actin_over_time_by_condition",      "actin over time from aspiration onset; pulsed cells up to their pulse"),
+    ("Actin_over_time_before_pulse_by_condition", "actin I/F0 (mean ± SEM) from aspiration onset over the common pre-pulse window: aspiration-only cells and pulsed cells before their pulse, which should overlap"),
     ("Actin_over_time_aspiration_only",   "actin over time of the aspiration-only cells (extra)"),
     ("Actin_around_pulse",                "actin intensity aligned to the pulse"),
-    ("Actin_before_vs_after_pulse",       "actin before vs after the pulse, paired per cell"),
+    ("Actin_before_vs_after_pulse",       "mean actin I/F0 in equal windows just before and just after the pulse (aspiration only: around the typical pulse time), paired per cell; the window is in the title"),
     ("Viscoelastic_model_chosen_counts",  "how often each viscoelastic model fitted best"),
     ("Model-free_model_chosen_counts",    "how often each model-free fit (linear, power law) fitted best"),
     ("Viscoelastic_parameters_by_treatment", "viscoelastic parameters, treatments compared"),
@@ -355,24 +356,26 @@ PLOT_NOTES = [
     ("Model-free_parameters_by_fate",     "model-free parameters, intact vs ruptured"),
     ("Model-free_fit_per_cell",           "model-free fit of L(t) for every cell of one condition"),
     ("Uptake_plateau_vs_viscoelastic",    "dye uptake plateau against pre-pulse viscoelastic parameters"),
-    ("Uptake_at_100s_vs_viscoelastic",    "dye uptake at 100 s against pre-pulse viscoelastic parameters"),
+    ("Uptake_at_common_time_vs_viscoelastic",    "dye uptake at the common time against pre-pulse viscoelastic parameters"),
     ("Uptake_plateau_vs_model-free",      "dye uptake plateau against whole-recording model-free parameters"),
-    ("Uptake_at_100s_vs_model-free",      "dye uptake at 100 s against whole-recording model-free parameters"),
+    ("Uptake_at_common_time_vs_model-free",      "dye uptake at the common time against whole-recording model-free parameters"),
     ("Uptake_plateau_vs_protrusion_length", "dye uptake plateau against protrusion length"),
-    ("Uptake_at_100s_vs_protrusion_length", "dye uptake at 100 s against protrusion length"),
+    ("Uptake_at_common_time_vs_protrusion_length", "dye uptake at the common time against protrusion length"),
     ("Uptake_plateau_correlations",       "dye uptake plateau correlated with each parameter (table)"),
-    ("Uptake_at_100s_correlations",       "dye uptake at 100 s correlated with each parameter (table)"),
+    ("Uptake_at_common_time_correlations",       "dye uptake at the common time correlated with each parameter (table)"),
     ("Uptake_over_time_by_condition",     "mean dye uptake over time, aspiration vs each pulse"),
     ("Uptake_over_time_body_and_protrusion", "mean dye uptake over time, body and protrusion"),
     ("Uptake_over_time_by_fit_quality",   "mean dye uptake over time, cells split by fit quality"),
     ("Uptake_plateau_per_trap",           "dye uptake plateau per trap position"),
     ("Uptake_fit_per_cell",               "dye uptake fit for every cell"),
-    ("Uptake_over_time_by_region",        "mean dye dF/F0 per condition: protrusion (tip, whole) above, body (pole, whole) below; aspiration-only control first"),
-    ("Uptake_over_time_tip_and_pole",     "mean dye dF/F0 of the protrusion tip and the body pole, conditions overlaid with the aspiration-only control"),
+    ("Uptake_over_time_by_region",        "mean dye dF/F0 per condition over the common window: protrusion (tip, whole) above, body (pole, whole) below; aspiration-only control first"),
+    ("Uptake_over_time_tip_and_pole",     "mean dye dF/F0 of the protrusion tip and the body pole over the common window, conditions overlaid with the aspiration-only control"),
     ("Uptake_fit_parameters_by_region",   "fitted plateau, time constant and share of bi-exponential fits per region and condition"),
     ("Creep_rate_before_vs_after_pulse",  "creep rate in equal windows before and after the pulse, per cell; aspiration-only control"),
     ("Power_law_parameters_whole_recording", "power law over the whole recording (exponent b, prefactor a), condition x fate"),
-    ("Parameter_correlation_matrix",      "Spearman correlations: trap number, max. protrusion length, pre-pulse viscoelastic parameters, cell size (BH-corrected); numbers in the .csv"),
+    ("Parameter_correlation_matrix",      "Spearman correlations (BH-corrected). Left: trap number, max. protrusion length, pre-pulse viscoelastic parameters, cell size, actin baseline (all cells, common pre-pulse window). Right: uptake at the common time (protrusion, body) against trap number, E field, protrusion length, viscoelastic parameters, cell size, per pulse (intact cells). Numbers in the .csv and _uptake.csv"),
+    ("Uptake_at_common_time_by_condition", "dye dF/F0 of every cell read at the common time after the pulse (no fit), per region and condition, vs the aspiration-only control; numbers in the .csv"),
+    ("Uptake_at_common_time_vs_trap",     "dye dF/F0 at the common time per trap (mean ± SEM, cells as points) with the simulated E field per trap; Spearman ρ vs trap and vs field; numbers in the .csv"),
     ("Creep_rate_fits_per_cell",          "supplementary: protrusion length and both creep-rate fits of every cell, one file per condition"),
     ("Parameter_correlation_scatter",     "supplementary: the scatter behind every dot of Parameter_correlation_matrix"),
     ("Uptake_vs_mechanics_scatter",       "supplementary: the scatter behind every dot of Uptake_vs_mechanics_correlation_matrix"),
@@ -628,8 +631,23 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         "0_Tables/Cell_attrition_flow.pdf shows the same as a flow figure).",
         "Aspiration = no pulse; pulsed = electroporated. Pulse folders are named <voltage>_<duration>.",
         "Model-free = fits of the protrusion length L(t) without a material model (linear, power law);",
-        "viscoelastic = Kelvin-Voigt / Jeffreys / Burgers fits. Uptake plateau = fitted amplitude A;",
-        "uptake at 100 s = measured 100 s after the pulse.",
+        "viscoelastic = Kelvin-Voigt / Jeffreys / Burgers fits.",
+    ]
+    from mfae.bulk import mechanics as _bm, utils as _ut
+    pre, up = _ut.PREPULSE_WINDOW_S, _ut.UPTAKE_WINDOW_S
+    lines += [
+        "Common windows, the same for every cell, treatment and condition:",
+        (f"  before the pulse: {pre:.1f} s (the last {pre:.1f} s before the pulse; aspiration only: the first "
+         f"{pre:.1f} s), the shortest pre-pulse recording among the cells with at least "
+         f"{_bm.MIN_PREPULSE_S:g} s; cells with less are left out of the pre-pulse analyses."
+         if pre else f"  before the pulse: not set (no cell with {_bm.MIN_PREPULSE_S:g} s before the pulse)."),
+        (f"  after the pulse (uptake): {up:.1f} s, the shortest dye recording after the pulse among the "
+         f"cells with at least {_bm.MIN_POSTPULSE_S:g} s; uptake curves end there, and 'uptake at the "
+         f"common time' is each cell's dF/F0 read off its own trace at {up:.1f} s (no fit: the traces "
+         "do not plateau, so exponential plateaus are not reported)."
+         if up else "  after the pulse (uptake): not set."),
+    ]
+    lines += [
         "Each category has Tables/ (every .csv and .tex) and Figures/, split into",
         "Figures/Conditions_compared/ (cohorts pooled and compared: SuperPlots, mean traces, correlations)",
         "and Figures/Single_condition/<cohort>/ (one cohort: fit of every cell, a value per trap, fate pie);",

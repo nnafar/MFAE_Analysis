@@ -138,7 +138,14 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
     pulse == ASP_PULSE gives the aspiration-only cells (any fate), aligned
     to their pulse frame if the folder gives one, else to control_t seconds
     after the start of the recording (the typical pulse time).
+
+    Common window: when the run has set one (utils.UPTAKE_WINDOW_S), every
+    condition is shown over the same span, from utils.UPTAKE_PRE_S before
+    the pulse to UPTAKE_WINDOW_S after it, and a cell whose dye record ends
+    before the end of the window is left out, so the late part of a curve
+    is not carried by the few longest recordings.
     """
+    window = utils.UPTAKE_WINDOW_S
     is_ctrl = utils.is_asp_key(pulse)
     ctrl_p = utils.asp_pressure(pulse)   # 'ASP_1900Pa': only the controls at 1900 Pa
     per_region: Dict[str, List[Tuple[np.ndarray, np.ndarray]]] = {R: [] for R in DYE_REGIONS}
@@ -174,8 +181,17 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
                     continue
                 y = np.asarray(ud[col], dtype=float)[:t.size]
                 ok = np.isfinite(t[:y.size]) & np.isfinite(y)
-                if ok.sum() >= 3:
-                    per_region[R].append((t[:y.size][ok], y[ok]))
+                if ok.sum() < 3:
+                    continue
+                tt, yy = t[:y.size][ok], y[ok]
+                if window is not None:
+                    if tt[-1] < window - 1e-6:
+                        continue          # too short for the common window
+                    keep = (tt >= -utils.UPTAKE_PRE_S - step_s) & (tt <= window + step_s)
+                    tt, yy = tt[keep], yy[keep]
+                    if tt.size < 3:
+                        continue
+                per_region[R].append((tt, yy))
 
     out = {}
     for R, traces in per_region.items():
@@ -183,7 +199,11 @@ def mean_region_traces(grouped_data: Dict, treatment: str, pulse: str,
             continue
         lo = min(tt[0] for tt, _ in traces)
         hi = max(tt[-1] for tt, _ in traces)
+        if window is not None:
+            lo, hi = max(lo, -utils.UPTAKE_PRE_S), window
         grid = np.arange(np.floor(lo / step_s) * step_s, hi + step_s / 2, step_s)
+        if window is not None:
+            grid = np.unique(np.append(grid[grid < window], window))   # end exactly at the window
         stack = np.full((len(traces), grid.size), np.nan)
         for i, (tt, yy) in enumerate(traces):
             inside = (grid >= tt[0]) & (grid <= tt[-1])

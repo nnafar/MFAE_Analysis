@@ -40,7 +40,7 @@ def _sweep(metric):
 def test_correlation_matrix_written(tmp_path):
     from mfae.bulk.plots import uptake as up
     utils.set_durations(['5ms', '100us'])
-    out = up.plot_uptake_correlation_matrix({'A': _sweep('A'), 'U100': _sweep('U100')},
+    out = up.plot_uptake_correlation_matrix({'A': _sweep('A'), 'Uref': _sweep('Uref')},
                                             tmp_path, treatment='WT')
     assert out is not None and out.exists()
     assert out.name == "Uptake_vs_mechanics_correlation_matrix_WT.pdf"

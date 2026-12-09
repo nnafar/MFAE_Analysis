@@ -48,7 +48,7 @@ def test_examples_read_as_what_they_show():
     assert bl.plain_name("Thesis_Combined_PrePulse_Trace_by_Fate.pdf") == "Protrusion_length_before_pulse_by_fate.pdf"
     assert bl.plain_name("Thesis_MI_Boxplot_EP-pre_100V_1ms_(intact).pdf") == "Max_protrusion_length_per_trap_100V_1ms_intact.pdf"
     assert bl.plain_name("Thesis_MI_Boxplot_ASP.pdf") == "Max_protrusion_length_per_trap_aspiration.pdf"
-    assert bl.plain_name("Thesis_Uptake_vs_ProtLength_WT_U100.pdf") == "Uptake_at_100s_vs_protrusion_length_WT.pdf"
+    assert bl.plain_name("Thesis_Uptake_vs_ProtLength_WT_Uref.pdf") == "Uptake_at_common_time_vs_protrusion_length_WT.pdf"
     assert bl.plain_name("README.txt") == "README.txt" and bl.plain_name("mechanics_results_all_traps.csv") == \
         "mechanics_results_all_traps.csv"
 
@@ -136,7 +136,7 @@ def test_every_output_has_a_category(old):
     ("Thesis_MI_Parameter_Boxplots.pdf", "combined"),
     ("Thesis_Fate_PrePulse_Visco_Boxplots.pdf", "mechanics"),
     ("Thesis_ASP_Actin_vs_E.pdf", "combined"),
-    ("Thesis_Uptake_vs_ProtLength_WT_U100.pdf", "combined"),
+    ("Thesis_Uptake_vs_ProtLength_WT_Uref.pdf", "combined"),
     ("spatial_heatmap_EP-pre_50V_1ms_(ruptured)_Body.png", "combined"),
 ])
 def test_categories(name, cat):

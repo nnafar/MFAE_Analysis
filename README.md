@@ -700,6 +700,7 @@ Spyder (IPython console):
 | Results stored somewhere other than `Output/` | Terminal: `python run_bulk_analysis.py --output-root D:/MFAE_Output`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--output-root D:/MFAE_Output" --wdir` |
 | Only some parts, e.g. uptake and actin ([details](#rerunning-some-parts)) | Terminal: `python run_bulk_analysis.py --parts uptake actin`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--parts uptake actin" --wdir` |
 | Every figure, not only those for the central questions ([details](#the-central-questions)) | Terminal: `python run_bulk_analysis.py --extras`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--extras" --wdir` |
+| Change the shortest pre-pulse / post-pulse recording a cell may have ([details](#common-time-windows)) | Terminal: `python run_bulk_analysis.py --min-prepulse-s 200 --min-postpulse-s 100`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--min-prepulse-s 200 --min-postpulse-s 100" --wdir` |
 | Compare the setups again from their latest runs, without analysing again ([details](#comparing-setups)) | Terminal: `python run_bulk_analysis.py --compare-only`<br>Spyder: `%runfile C:/GitHub/MFAE_Analysis/run_bulk_analysis.py --args "--compare-only" --wdir` |
 
 It reads the experiment results, groups the cells by condition (cell type, treatment, pressure,
@@ -734,8 +735,8 @@ Output/Bulk_Analysis_results/
 │                          cells; pulsed cells before the pulse), maximum protrusion length, cell size
 │                          and solidity, protrusion length before the pulse, trap-position and
 │                          body-volume controls
-├── 2_Electroporation/     fate (intact / ruptured) per pulse and trap, dye uptake over time, uptake
-│                          fits and kinetics, dye timing per region (Dye_region_*)
+├── 2_Electroporation/     fate (intact / ruptured) per pulse and trap, dye uptake over time (common
+│                          window), uptake at the common time, dye timing per region (Dye_region_*)
 ├── 3_Actin/               actin baseline, over time, around the pulse, before vs after
 └── 4_Combined/            model-free fits (linear, power law), and everything relating two of the
                            above: mechanics by fate, uptake vs mechanics, actin vs mechanics, protrusion
@@ -800,7 +801,7 @@ Name one or more parts, separated by spaces or commas; upper / lower case and hy
 | `prepulse` | mechanics before the pulse: viscoelastic fits per cell, SuperPlots, protrusion length by fate |
 | `wholetrace` | mechanics over the whole recording: model-free fits (linear, power law), protrusion length by fate and around the pulse |
 | `fate` | fate (intact / ruptured) per pulse and per trap |
-| `uptake` | dye uptake: mean traces, fits and kinetics tables, uptake vs mechanics, dye timing per region |
+| `uptake` | dye uptake: mean traces over the common window, uptake at the common time per condition and per trap (vs E field), uptake vs mechanics, dye timing per region |
 | `actin` | actin: baseline, over time, around the pulse, before vs after, actin vs mechanics |
 | `shape` | cell size and solidity |
 
@@ -829,18 +830,23 @@ quality, per-condition boxplots, ...); the log says how many figures were left o
 |---|---|
 | 0. How many cells were analysed? | `Cell_attrition_flow` |
 | 1. Mechanics before the pulse. Aspiration-only and pulsed cells overlap, because no pulse has been applied yet; intact vs ruptured | `Protrusion_length_before_pulse_by_fate`, `Viscoelastic_parameters_before_pulse_by_fate`, `Viscoelastic_parameters_by_treatment`, `Viscoelastic_fit_per_cell` |
-| 2. Dye uptake per region, mono- or bi-exponential, aspiration-only control | `Uptake_over_time_body_and_protrusion`, `Uptake_over_time_tip_and_pole`, `Uptake_over_time_by_region`, `Uptake_fit_parameters_by_region`, `Uptake_fit_per_cell`, `Dye_region_onset_t50` |
+| 2. Dye uptake per region over a common window, aspiration-only control; does uptake follow the field at each trap? | `Uptake_over_time_body_and_protrusion`, `Uptake_over_time_tip_and_pole`, `Uptake_over_time_by_region`, `Uptake_at_common_time_by_condition`, `Uptake_at_common_time_vs_trap`, `Dye_region_onset_t50` |
 | 3. Mechanics after the pulse: does the pulse change the creep rate? | `Creep_rate_before_vs_after_pulse` (fit of every cell: `Creep_rate_fits_per_cell_<condition>`), `Protrusion_length_around_pulse`, `Protrusion_length_whole_recording_by_pulse_and_fate`, `Power_law_parameters_whole_recording`, `Model-free_fit_per_cell_whole_recording` |
-| 4. Actin upon the pulse, aspiration-only control | `Actin_around_pulse_by_fate`, `Actin_before_vs_after_pulse_by_fate`, `Actin_over_time_by_condition`, `Actin_baseline_by_condition` |
-| 5. Relations between trap number, protrusion length, viscoelastic parameters and cell size | `Parameter_correlation_matrix`, `Uptake_vs_mechanics_correlation_matrix` (scatter behind every dot: `Parameter_correlation_scatter`, `Uptake_vs_mechanics_scatter_<metric>`) |
+| 4. Actin upon the pulse, aspiration-only control | `Actin_around_pulse_by_fate`, `Actin_before_vs_after_pulse_by_fate`, `Actin_over_time_before_pulse_by_condition`, `Actin_baseline_by_condition` |
+| 5. Relations between trap number, protrusion length, viscoelastic parameters, cell size and uptake | `Parameter_correlation_matrix`, `Uptake_vs_mechanics_correlation_matrix` (scatter behind every dot: `Parameter_correlation_scatter`, `Uptake_vs_mechanics_scatter_<metric>`) |
 
 The uptake-over-time figures:
 
 | Figure | Quantity | Cells | Aligned to | Layout |
 |---|---|---|---|---|
-| `Uptake_over_time_body_and_protrusion` | volume-normalised uptake (I(t) − F0)/V(t), median and IQR | pulsed, intact, uptake fit R² ≥ 0.85, no runaway fits | the pulse | one panel per compartment, conditions overlaid |
+| `Uptake_over_time_body_and_protrusion` | volume-normalised uptake (I(t) − F0)/V(t), median and IQR | pulsed, intact (no fit gate) | the pulse | one panel per compartment, conditions overlaid |
 | `Uptake_over_time_tip_and_pole` | dye ΔF/F0 from the kymograph, mean ± SEM | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one panel each for the protrusion tip and the body pole, conditions overlaid |
 | `Uptake_over_time_by_region` | dye ΔF/F0, mean ± SEM | pulsed, intact; aspiration-only control | the pulse (control: typical pulse time) | one column per condition; protrusion (tip, whole) above, body (pole, whole) below |
+
+All three run over the common post-pulse window (see [Common time windows](#common-time-windows)):
+every condition from 30 s before the pulse to the end of the window, and only cells whose dye
+recording reaches the end of the window, so the late part of a curve is not carried by the few
+longest recordings.
 
 `Uptake_over_time_by_condition` (volume-normalised, every accepted cell, aligned to the start of
 aspiration, with the whole cell as a third panel) overlaps with these and is made only with
@@ -861,6 +867,37 @@ every cell around the pulse with both straight-line fits and rates, one file per
 fate), `Parameter_correlations/` and `Uptake_vs_mechanics_correlations/` (the scatter behind each
 dot of the matrix, with the same ρ, p and n, points coloured by condition).
 
+#### Common time windows
+
+Every cell, treatment and condition is compared over the same span of time:
+
+- **Before the pulse.** Cells with less than 200 s of recording before the pulse
+  (`--min-prepulse-s`; aspiration-only cells: of recording) are left out of every pre-pulse
+  analysis. The window is the shortest pre-pulse recording among the cells that remain, so each of
+  them covers it in full: pulsed cells are fitted over the last *window* seconds before the pulse,
+  aspiration-only cells over the first *window* seconds of aspiration. This applies to the
+  pre-pulse viscoelastic fits (`PrePulse_*`), the maximum protrusion length before the pulse
+  (`Max_Prot_length_PrePulse_um`, now the maximum within the window, so a longer recording does
+  not give a larger value), the before-the-pulse figures and `Actin_over_time_before_pulse_by_condition`.
+  (It used to be the shortest of the per-group median pre-pulse durations, so up to half the cells
+  of a group had less than the window.)
+- **After the pulse (uptake).** The same with a 100 s minimum (`--min-postpulse-s`): the window is
+  the shortest dye recording after the pulse among the cells with at least 100 s (pulsed cells of
+  either fate, and the aspiration-only controls aligned to the typical pulse time). The uptake
+  curves end there, and every cell's dye ΔF/F0 is read off its own trace at that time
+  (`Uptake_<Tip|Prot|Pole|Body>_dFF0_at_T`, time in `Uptake_Read_Time_s`; the volume-normalised
+  readings in the uptake correlation figures and tables, file names `Uptake_at_common_time_...`).
+  The uptake traces do not plateau within the recording, so the exponential plateau A and time
+  constant τ are extrapolations: the run no longer draws or tabulates them (the fit columns stay
+  in `mechanics_results_all_traps.csv`).
+- **Actin before vs after the pulse.** Mean I/F0 in two equal windows just before and just after
+  the pulse (aspiration-only cells: around the typical pulse time), each as long as the shorter
+  of the two windows above; cells that do not cover both are left out
+  (`Actin_<Body|Prot>_<Before|After>Window_F0Norm`, `Actin_Window_s`). It used to compare the mean
+  of the whole recording before the pulse with the mean of the whole recording after it.
+
+The log and README.txt of each run give both windows and how many cells were left out.
+
 How the new numbers are made:
 
 - **Creep rate (question 3).** A straight line is fitted to the protrusion length in two windows
@@ -880,11 +917,26 @@ How the new numbers are made:
   body pole and the whole body (each trap's `Trap_XX_dye_uptake.csv`) is fitted with a mono- and a
   bi-exponential rise, and AICc picks one. Columns `Uptake_<Tip|Prot|Pole|Body>_dFF0_A`, `_tau`,
   `_Best_Model`, `_R2`. The volume-normalised body and protrusion fits are kept as before.
-- **Parameter correlation matrix (question 5).** Spearman ρ between trap number, maximum
-  protrusion length before the pulse, the pre-pulse E, E1, η1, η2, τ (fits that passed the R²
-  check), cell body area and solidity and actin F0, pooled over aspiration-only and pulsed cells
-  (all are measured before the pulse). A filled dot is p < 0.05 after Benjamini-Hochberg
-  correction over the whole matrix. The numbers are in `Parameter_correlation_matrix.csv`.
+- **Uptake at the common time (question 2).** `Uptake_at_common_time_by_condition`: each cell's
+  ΔF/F0 at the end of the common post-pulse window, per region (tip, protrusion, body pole, body)
+  and condition, intact cells, with a Mann-Whitney p against the aspiration-only control at the
+  same pressure. `Uptake_at_common_time_vs_trap`: the same reading per trap number (mean ± SEM,
+  cells as points), one line per pulse, with the simulated electric field per trap on the right
+  axis and Spearman ρ of uptake against trap number and against each field series. The field is
+  read from `config/efield_per_trap.csv` (one column per series, the header is the legend; the
+  series whose header starts with `All pockets filled` are drawn, `SHOWN_SERIES` in
+  `mfae/bulk/efield.py`). The values in that file were read off the simulation plot by eye;
+  replace them with the exported simulation values. Numbers per trap in the `.csv` next to the
+  figure.
+- **Parameter correlation matrix (question 5).** Left: Spearman ρ between trap number, maximum
+  protrusion length, the pre-pulse E, η1, τ (fits that passed the R² check), cell body area and
+  solidity and actin F0, pooled over aspiration-only and pulsed cells (all are measured before the
+  pulse, over the common window). E1 and η2 exist only for some models and are left out. Right:
+  the uptake at the common time of the protrusion and the body against trap number, the simulated
+  field at the trap, protrusion length, E, η1, τ and cell body area, one column per pulse
+  condition (intact cells; pooling pulses would mix their different uptake levels). A filled dot
+  is p < 0.05 after Benjamini-Hochberg correction, each panel on its own. The numbers are in
+  `Parameter_correlation_matrix.csv` and `Parameter_correlation_matrix_uptake.csv`.
 
 ### Comparing setups
 
@@ -961,7 +1013,8 @@ a pulse pressure with no aspiration-only control.
 
 **Any pulse duration.** The figures, tables and statistics take whatever durations are in the
 experiment names (`100us`, `1ms`, `5ms`, `20ms`, ...), not only 5 ms and 100 µs. The uptake
-kinetics table (`Uptake_kinetics_table_...csv/.tex`) has one column per duration, shortest first. With two
+kinetics table (`write_uptake_kinetics_table`; no longer made by the run, since the fits
+extrapolate) has one column per duration, shortest first. With two
 durations it compares the shorter with the longer as before (`p_MannWhitney`, `Cliffs_delta`).
 With more, it compares each duration with the shortest one (`p_100us_vs_1ms`,
 `delta_100us_vs_1ms`, ...; `p_MannWhitney` and `Cliffs_delta` hold the first of these pairs). The
@@ -975,7 +1028,7 @@ Three figures give the whole picture at a glance; the numbers stay in the tables
 | File | Shows |
 |---|---|
 | `0_Tables/Cell_attrition_flow.pdf` | where the n of every plot comes from, as a flow from left to right: each condition (`No pulse`, `50 V, 1 ms`, ...; treatment and pressure added when there are several) → analysed (intact, ruptured after the pulse) or excluded (ruptured before the pulse, not viable, arrived after the pulse, detection failure) → viscoelastic fit with R² ≥ 0.85, R² < 0.85, or not fitted (record too short). Band width = number of cells; every node is labelled with its count. Small groups get a minimum height so their label fits, so a very small node is drawn a little larger than its share. |
-| `4_Combined/Figures/Conditions_compared/Uptake_vs_mechanics_correlation_matrix_<treatment>.pdf` | the whole uptake correlation sweep in one figure: rows = predictors (body volume, protrusion length, whole-trace slope, trap ID, pre-pulse E, E1, η1, η2, τ; region in brackets), columns = plateau A and uptake at 100 s, for each pulse (and pooled). Dot area = \|Spearman ρ\|, red = positive, blue = negative, filled = p < 0.05, open = not significant, blank = fewer than 3 cells. The p values are not corrected for the number of tests; ρ, p and n are in `4_Combined/Tables/Uptake_plateau_correlations_<treatment>.csv` and `Uptake_at_100s_correlations_<treatment>.csv`. |
+| `4_Combined/Figures/Conditions_compared/Uptake_vs_mechanics_correlation_matrix_<treatment>.pdf` | the whole uptake correlation sweep in one figure: rows = predictor and region (trap ID, protrusion length, body volume, whole-trace slope, pre-pulse E, η1, τ, each against protrusion and body uptake), columns = each pulse; uptake is the volume-normalised reading at the common time. Dot area = \|Spearman ρ\|, red = positive, blue = negative, filled = p < 0.05, open = not significant, blank = fewer than 3 cells. The p values are not corrected for the number of tests; ρ, p and n are in `4_Combined/Tables/Uptake_at_common_time_correlations_<treatment>.csv`. |
 
 In every SuperPlot the cell dots are laid out as a **beeswarm**: each dot is moved sideways only as
 far as needed not to overlap the others, so the width of the swarm shows where the values cluster.

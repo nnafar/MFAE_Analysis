@@ -151,6 +151,18 @@ def _parse_args(argv=None):
              "model-free winner figures, scatter grids, ...). Off by default; tables are always written.",
     )
     parser.add_argument(
+        "--min-prepulse-s", type=float, default=bm.MIN_PREPULSE_S, metavar="S",
+        help="Shortest pre-pulse recording a cell may have (default: %(default)g s). Cells with "
+             "less are left out of the pre-pulse analyses; the common pre-pulse window of every "
+             "cell, treatment and condition is the shortest pre-pulse recording among the rest.",
+    )
+    parser.add_argument(
+        "--min-postpulse-s", type=float, default=bm.MIN_POSTPULSE_S, metavar="S",
+        help="Shortest dye recording after the pulse a cell may have (default: %(default)g s). "
+             "The common post-pulse window of the uptake curves is the shortest post-pulse "
+             "recording among the cells with at least this much; uptake is read at its end.",
+    )
+    parser.add_argument(
         "--compare-only", action="store_true",
         help="Only compare the setups (e.g. symmetric vs asymmetric) on the conditions they share, "
              "from the latest full bulk run of each setup; nothing is analysed again.",
@@ -190,6 +202,8 @@ def main(argv=None) -> int:
         logger.error(f"Output folder not found: {output_root_dir}. "
                      "Run run_experiment.py on your experiments first, or pass --output-root.")
         return 1
+    bm.MIN_PREPULSE_S = float(args.min_prepulse_s)
+    bm.MIN_POSTPULSE_S = float(args.min_postpulse_s)
     try:
         chosen = bparts.parse(args.parts)
     except ValueError as e:
@@ -305,6 +319,7 @@ def run_setup(output_root_dir: Path, control_dirs: Optional[List[Path]] = None,
                 bl.write_readme(results_dir, output_root_dir, controls=control_dirs)
             except Exception as e:
                 logger.error(f"README failed: {e}")
+        utils.set_common_windows(None, None)
         logger.info(f"Results: {results_dir}  (see README.txt)")
     return results_dir
 
@@ -412,42 +427,49 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     logger.info(f"Conditions: aspiration {sorted(asp_treatments) or '-'}; "
                 f"pulses {[bl.pulse_folder(v, d) for v, d in sorted(pulses)] or '-'}")
 
-    # --- Phase 1.5: Compute shortest median duration for each trace type ---
-    asp_meds, pre_meds, whole_meds = [], [], []
-    
+    # --- Phase 1.5: common windows -------------------------------------------
+    # Aspiration-only and whole-recording windows: within each group the
+    # median trace duration over traps with at least 15 points, then the
+    # minimum of those medians across groups.
+    asp_meds, whole_meds = [], []
     for gk, traps in all_grouped_data.items():
         if not traps: continue
         ctype = traps[0].metadata.condition_type
-        
-        # Only evaluate traces that meet the 15-point limit
         valid_traps = [t for t in traps if len(t.protrusion_data.get('Time_s', [])) >= 15]
         if not valid_traps: continue
-
-        # Whole-trace durations (for MI Whole)
         w_durs = [float(t.protrusion_data['Time_s'][-1] - t.protrusion_data['Time_s'][0]) for t in valid_traps]
         if w_durs: whole_meds.append(np.median(w_durs))
-
-        if ctype == 'ASP':
-            # ASP Viscoelastic durations
-            if w_durs: asp_meds.append(np.median(w_durs))
-            
-        elif ctype == 'EP':
-            # Pre-pulse durations (for MI Pre-pulse)
-            p_durs = []
-            for t in valid_traps:
-                pf = t.metadata.pulse_frame
-                times = t.protrusion_data['Time_s']
-                if 15 <= pf < len(times): 
-                    p_durs.append(float(times[pf] - times[0]))
-            if p_durs: pre_meds.append(np.median(p_durs))
+        if ctype == 'ASP' and w_durs:
+            asp_meds.append(np.median(w_durs))
 
     global_asp_dur   = min(asp_meds) if asp_meds else None
     global_whole_dur = min(whole_meds) if whole_meds else None
-    global_pre_dur   = min(pre_meds) if pre_meds else None
+    # Pre-pulse window: one duration for every cell, treatment and condition.
+    # Cells with less than MIN_PREPULSE_S of pre-pulse recording are left out
+    # of the pre-pulse analyses; the window is the shortest pre-pulse
+    # recording among the rest (mechanics.common_prepulse_duration).
+    global_pre_dur, n_pre_kept, n_pre_out = bm.common_prepulse_duration(all_grouped_data)
+    # Post-pulse window of the uptake curves, the same way (MIN_POSTPULSE_S).
+    uptake_window, n_up_kept, n_up_out = bm.common_postpulse_duration(all_grouped_data)
+    utils.set_common_windows(global_pre_dur, uptake_window)
 
     logger.info(f"Global Common ASP Duration: {global_asp_dur:.1f} s" if global_asp_dur else "Global Common ASP Duration: None")
-    logger.info(f"Global Common MI Pre-Pulse Duration: {global_pre_dur:.1f} s" if global_pre_dur else "Global Common MI Pre-Pulse Duration: None")
     logger.info(f"Global Common MI Whole-Trace Duration: {global_whole_dur:.1f} s" if global_whole_dur else "Global Common MI Whole-Trace Duration: None")
+    if global_pre_dur:
+        logger.info(f"Common pre-pulse window: {global_pre_dur:.1f} s for every cell "
+                    f"({n_pre_kept} cells; {n_pre_out} with less than {bm.MIN_PREPULSE_S:g} s "
+                    "before the pulse left out of the pre-pulse analyses)")
+    else:
+        logger.warning(f"No cell has {bm.MIN_PREPULSE_S:g} s of recording before the pulse: "
+                       "pre-pulse window not set (lower --min-prepulse-s).")
+    if uptake_window:
+        logger.info(f"Common post-pulse uptake window: {uptake_window:.1f} s for every cell "
+                    f"({n_up_kept} cells; {n_up_out} with less than {bm.MIN_POSTPULSE_S:g} s "
+                    "of dye recording after the pulse left out of the uptake curves); "
+                    f"uptake is read at {uptake_window:.1f} s after the pulse")
+    elif n_up_out:
+        logger.warning(f"No cell has {bm.MIN_POSTPULSE_S:g} s of dye recording after the pulse: "
+                       "uptake window not set (lower --min-postpulse-s).")
 
     logger.info("\n" + "=" * 50)
     logger.info("PHASE 2: PER-GROUP MECHANICS")
@@ -485,6 +507,12 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
 
     mechanics_df = pd.concat(all_mechanics_dfs, ignore_index=True)
     df_scalars   = pd.concat(all_scalars_dfs,   ignore_index=True)
+    # Readouts on the common windows, without any fit: dye dF/F0 of every
+    # region at the end of the uptake window, and actin in equal windows just
+    # before and after the pulse.
+    mechanics_df = bm.attach_uptake_at_common_time(all_grouped_data, mechanics_df, uptake_window)
+    actin_window = min(w for w in (global_pre_dur, uptake_window) if w) if (global_pre_dur or uptake_window) else None
+    mechanics_df = bm.attach_actin_pulse_windows(all_grouped_data, mechanics_df, actin_window)
 
     raw_path = bl.table(out, 'results')
     mechanics_df.to_csv(raw_path, index=False)
@@ -545,6 +573,14 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
              filtered_grouped_data, mechanics_df,
              claim1_combined_dir, global_asp_dur,
              claim1_treatment_map)
+
+    # Actin before the pulse over time, aspiration-only and pulsed cells over
+    # the common pre-pulse window (needs every cell, not only the
+    # aspiration-only cohort above).
+    if bparts.enabled('actin'):
+        _try("Actin over time before the pulse",
+             tp.plot_thesis_asp_actin_trace_by_condition,
+             all_grouped_data, mechanics_df, claim1_combined_dir, global_pre_dur)
 
     # Cell size and solidity per cohort (before the pulse): 1_Mechanics.
     if bparts.enabled('shape'):
@@ -716,7 +752,11 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
                  all_grouped_data, at_pulse_combined_dir, _t)
             _try(f"Uptake tip and pole ({_t})", questions.plot_uptake_tip_and_pole,
                  all_grouped_data, at_pulse_combined_dir, _t)
-            _try(f"Uptake fit parameters per region ({_t})", questions.plot_uptake_fit_parameters,
+            # Uptake read off every trace at the common time after the pulse
+            # (no fit: the traces do not plateau), per condition and per trap.
+            _try(f"Uptake at the common time ({_t})", questions.plot_uptake_at_common_time,
+                 mechanics_df, at_pulse_combined_dir, _t)
+            _try(f"Uptake at the common time vs trap and E field ({_t})", questions.plot_uptake_vs_trap,
                  mechanics_df, at_pulse_combined_dir, _t)
 
         _try("Uptake plots (mean trace, per-trap A, correlations)",

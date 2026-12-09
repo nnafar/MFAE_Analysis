@@ -1,0 +1,26 @@
+# Simulated electric field (V/cm) at each pocket (trap) of the chip, used by the
+# bulk figure Uptake_at_common_time_vs_trap to set uptake per trap against the field.
+# Values were read off the simulation plot by eye (about +/- 15 V/cm): replace them
+# with the exported simulation values when available.
+# Two series per filling: "+" markers (dotted line) and "x" markers (solid line) of the plot.
+# Every column after Trap_ID is one series; its header is the legend text. Series whose
+# header starts with an entry of efield.SHOWN_SERIES are drawn (default: All pockets filled).
+Trap_ID,"All pockets filled, +","All pockets filled, x","Alternating pockets filled, +","Alternating pockets filled, x","Random from experiment, +","Random from experiment, x"
+1,1150,160,1495,190,1005,100
+2,990,162,765,85,1405,225
+3,870,165,1120,200,735,105
+4,770,172,560,95,640,110
+5,695,185,885,235,570,120
+6,640,200,440,115,505,130
+7,600,220,755,290,455,140
+8,570,245,380,145,775,335
+9,558,278,700,365,740,375
+10,558,315,375,195,740,430
+11,570,360,725,490,415,240
+12,600,415,410,290,440,285
+13,650,480,820,670,855,670
+14,695,560,410,500,520,415
+15,775,650,1010,900,595,500
+16,870,770,610,600,680,600
+17,990,905,1320,1250,1310,1210
+18,1150,1075,960,915,1505,1435

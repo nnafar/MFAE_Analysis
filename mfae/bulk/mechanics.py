@@ -413,12 +413,23 @@ def prepulse_visco_window(time_raw: np.ndarray, length_raw: np.ndarray, meta,
     (time, length) of the pre-pulse viscoelastic fit (PrePulse_* columns), or
     (None, None) with fewer than 15 points. Aspiration-only cells: from entry,
     capped at global_pre_dur. Pulsed cells: the frames before the pulse with a
-    protrusion, the last global_pre_dur seconds.
+    protrusion, the last global_pre_dur seconds. A cell with less than
+    global_pre_dur seconds of pre-pulse recording (aspiration-only: of
+    recording) is left out, so every cell is fitted over the same window.
     """
     time_raw = np.asarray(time_raw, dtype=float)
     length_raw = np.asarray(length_raw, dtype=float)
     if len(time_raw) < 15 or len(length_raw) != len(time_raw):
         return None, None
+    if global_pre_dur is not None:
+        if meta.condition_type == "ASP":
+            span = time_raw[-1] - time_raw[0]
+        elif meta.condition_type == "EP" and 0 < meta.pulse_frame < len(time_raw):
+            span = time_raw[meta.pulse_frame] - time_raw[0]
+        else:
+            span = None
+        if span is not None and span < global_pre_dur - _WINDOW_TOL_S:
+            return None, None
     if meta.condition_type == "ASP":
         t0 = time_raw - time_raw[0]
         mask = t0 <= global_pre_dur if global_pre_dur is not None else np.ones_like(t0, dtype=bool)
@@ -872,6 +883,229 @@ def compute_common_ep_post_duration(traps: List[bfh.TrapData],
     common = float(min(min(post_durations), max_window_s))
     return common
 
+# ---------------------------------------------------------------------------
+# Common windows: one pre-pulse and one post-pulse duration for every cell,
+# treatment and condition of a run.
+# ---------------------------------------------------------------------------
+MIN_PREPULSE_S: float = 200.0    # shortest pre-pulse recording a cell may have
+MIN_POSTPULSE_S: float = 100.0   # shortest post-pulse (uptake) recording a cell may have
+_WINDOW_TOL_S = 1e-6
+
+
+def prepulse_duration(trap) -> Optional[float]:
+    """Seconds of recording before the pulse (pulsed cells) or of aspiration
+    (aspiration-only cells), from the protrusion trace; None below 15 points."""
+    t = np.asarray(trap.protrusion_data.get('Time_s', []), dtype=float)
+    if t.size < 15:
+        return None
+    meta = trap.metadata
+    if meta.condition_type == 'EP':
+        pf = meta.pulse_frame
+        if not (0 < pf < t.size):
+            return None
+        return float(t[pf] - t[0])
+    if meta.condition_type == 'ASP':
+        return float(t[-1] - t[0])
+    return None
+
+
+def common_prepulse_duration(grouped_data: Dict, min_s: Optional[float] = None
+                             ) -> Tuple[Optional[float], int, int]:
+    """
+    Pre-pulse window shared by every cell, treatment and condition.
+
+    Cells with less than `min_s` (default MIN_PREPULSE_S) of pre-pulse
+    recording are left out; the window is the shortest pre-pulse recording
+    among the cells that remain, so each of them covers it in full and every
+    cell enters the pre-pulse comparisons with the same length of trace.
+    Returns (window in s or None, cells kept, cells left out).
+    """
+    min_s = MIN_PREPULSE_S if min_s is None else float(min_s)
+    durs = [d for traps in grouped_data.values() for trap in traps or []
+            if (d := prepulse_duration(trap)) is not None]
+    kept = [d for d in durs if d >= min_s]
+    return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
+
+
+def covers_prepulse_window(trap, window_s: Optional[float] = None) -> bool:
+    """True when the cell has at least the common pre-pulse window of recording
+    (always True while no window is set)."""
+    window_s = utils.PREPULSE_WINDOW_S if window_s is None else window_s
+    if window_s is None:
+        return True
+    d = prepulse_duration(trap)
+    return d is not None and d >= window_s - _WINDOW_TOL_S
+
+
+def uptake_time_from_pulse(trap, control_t: Optional[float] = None) -> Optional[np.ndarray]:
+    """Time of the dye trace from the pulse (s). Aspiration-only cells without a
+    pulse frame: from `control_t` s after the start (the typical pulse time)."""
+    ud = getattr(trap, 'uptake_data', None) or {}
+    if 'Time_s' not in ud:
+        return None
+    t = np.asarray(ud['Time_s'], dtype=float)
+    if t.size == 0:
+        return None
+    meta = trap.metadata
+    pf = getattr(meta, 'pulse_frame', None)
+    if pf is not None and 0 < int(pf) < t.size:
+        return t - t[int(pf)]
+    if meta.condition_type == 'ASP' and control_t:
+        return t - t[0] - control_t
+    if meta.condition_type == 'EP' and pf is not None and int(pf) == 0:
+        return t - t[0]
+    return None
+
+
+def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
+                              ) -> Tuple[Optional[float], int, int]:
+    """
+    Post-pulse window of the uptake curves, shared by every cell, treatment
+    and condition (pulsed cells of either fate and the aspiration-only
+    controls, aligned to the typical pulse time at their pressure).
+
+    Cells with less than `min_s` (default MIN_POSTPULSE_S) of dye recording
+    after the pulse are left out; the window is the shortest post-pulse
+    recording among the rest. Returns (window or None, kept, left out).
+    """
+    min_s = MIN_POSTPULSE_S if min_s is None else float(min_s)
+    control = {}
+    durs = []
+    for traps in grouped_data.values():
+        for trap in traps or []:
+            meta = trap.metadata
+            ct = None
+            if meta.condition_type == 'ASP':
+                k = utils.asp_key(getattr(meta, 'pressure', None))
+                if k not in control:
+                    control[k] = typical_pulse_time(grouped_data, getattr(meta, 'pressure', None))
+                ct = control[k]
+            t = uptake_time_from_pulse(trap, ct)
+            if t is None or not np.isfinite(t).any():
+                continue
+            end = float(np.nanmax(t))
+            if end > 0:
+                durs.append(end)
+    kept = [d for d in durs if d >= min_s]
+    return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
+
+
+def attach_uptake_at_common_time(grouped_data: Dict, mechanics_df: pd.DataFrame,
+                                 t_ref: Optional[float] = None) -> pd.DataFrame:
+    """
+    Add Uptake_<region>_dFF0_at_T (region: Tip, Prot, Pole, Body) and
+    Uptake_Read_Time_s to a copy of mechanics_df: each cell's dye dF/F0
+    read off its own trace (linear interpolation, never extrapolated) at
+    t_ref s after the pulse (default: the common post-pulse window). No fit
+    is involved. Cells whose record ends before t_ref stay NaN.
+    """
+    t_ref = utils.UPTAKE_WINDOW_S if t_ref is None else t_ref
+    df = mechanics_df.copy()
+    cols = {R: f'Uptake_{R}_dFF0_at_T' for R in REGION_FIT_COLUMNS}
+    for c in cols.values():
+        df[c] = np.nan
+    df['Uptake_Read_Time_s'] = t_ref if t_ref is not None else np.nan
+    if t_ref is None or df.empty or grouped_data is None:
+        return df
+    control, found = {}, {}
+    for traps in grouped_data.values():
+        for trap in traps or []:
+            meta = trap.metadata
+            ct = None
+            if meta.condition_type == 'ASP':
+                k = utils.asp_key(getattr(meta, 'pressure', None))
+                if k not in control:
+                    control[k] = typical_pulse_time(grouped_data, getattr(meta, 'pressure', None))
+                ct = control[k]
+            t = uptake_time_from_pulse(trap, ct)
+            if t is None:
+                continue
+            ud = trap.uptake_data
+            vals = {}
+            for R in REGION_FIT_COLUMNS:
+                col = f'{R}_dF_F0'
+                if col not in ud:
+                    continue
+                y = np.asarray(ud[col], dtype=float)[:t.size]
+                tt = t[:y.size]
+                ok = np.isfinite(tt) & np.isfinite(y)
+                if ok.sum() < 3:
+                    continue
+                tt, y = tt[ok], y[ok]
+                order = np.argsort(tt)
+                tt, y = tt[order], y[order]
+                if tt[0] <= t_ref <= tt[-1] + _WINDOW_TOL_S:
+                    vals[R] = float(np.interp(t_ref, tt, y))
+            if vals:
+                found[(meta.full_path.name, int(trap.trap_id))] = vals
+    keys = list(zip(df['Experiment_Folder'], pd.to_numeric(df['Trap_ID'], errors='coerce')))
+    for R, c in cols.items():
+        df[c] = [found.get((f, int(i)) if np.isfinite(i) else None, {}).get(R, np.nan)
+                 for f, i in keys]
+    return df
+
+
+def attach_actin_pulse_windows(grouped_data: Dict, mechanics_df: pd.DataFrame,
+                               window_s: Optional[float]) -> pd.DataFrame:
+    """
+    Add Actin_<Body|Prot>_<Before|After>Window_F0Norm and Actin_Window_s to a
+    copy of mechanics_df: the mean actin I/F0 in equal windows of `window_s`
+    seconds just before and just after the pulse (aspiration-only cells:
+    around the typical pulse time at their pressure). A cell whose record
+    does not cover both windows in full stays NaN, so every cell is compared
+    over the same span.
+    """
+    df = mechanics_df.copy()
+    cols = [f'Actin_{R}_{w}Window_F0Norm' for R in ('Body', 'Prot') for w in ('Before', 'After')]
+    for c in cols:
+        df[c] = np.nan
+    df['Actin_Window_s'] = window_s if window_s else np.nan
+    if not window_s or df.empty or grouped_data is None:
+        return df
+    control, found = {}, {}
+    for traps in grouped_data.values():
+        for trap in traps or []:
+            meta = trap.metadata
+            ad = getattr(trap, 'actin_data', None) or {}
+            t = np.asarray(ad.get('Time_s', []), dtype=float)
+            if t.size < 3:
+                continue
+            if 0 < meta.pulse_frame < t.size:
+                ta = t - t[meta.pulse_frame]
+            elif meta.condition_type == 'ASP':
+                k = utils.asp_key(getattr(meta, 'pressure', None))
+                if k not in control:
+                    control[k] = typical_pulse_time(grouped_data, getattr(meta, 'pressure', None))
+                if not control[k]:
+                    continue
+                ta = t - t[0] - control[k]
+            else:
+                continue
+            if ta[0] > -window_s + _WINDOW_TOL_S or ta[-1] < window_s - _WINDOW_TOL_S:
+                continue
+            vals = {}
+            for R in ('Body', 'Prot'):
+                y = ad.get(f'Actin_{R}_Mean')
+                f0 = next((float(v) for v in (ad.get(f'F0_{R}') if ad.get(f'F0_{R}') is not None else [])
+                           if np.isfinite(v) and v > 0), None)
+                if y is None or f0 is None:
+                    continue
+                y = np.asarray(y, dtype=float)[:ta.size]
+                for w, m in (('Before', (ta[:y.size] >= -window_s) & (ta[:y.size] < 0)),
+                             ('After', (ta[:y.size] >= 0) & (ta[:y.size] <= window_s))):
+                    v = y[m]
+                    v = v[np.isfinite(v) & (v > 0)]   # 0 = empty mask, not a measurement
+                    if v.size:
+                        vals[f'Actin_{R}_{w}Window_F0Norm'] = float(np.mean(v)) / f0
+            if vals:
+                found[(meta.full_path.name, int(trap.trap_id))] = vals
+    keys = list(zip(df['Experiment_Folder'], pd.to_numeric(df['Trap_ID'], errors='coerce')))
+    for c in cols:
+        df[c] = [found.get((f, int(i)) if np.isfinite(i) else None, {}).get(c, np.nan)
+                 for f, i in keys]
+    return df
+
+
 def _make_condition_label(meta: bfh.ExperimentMetadata) -> str:
     if meta.condition_type == "ASP":
         return f"{bfh.condition_prefix(meta.cell_type, meta.treatment)}_{meta.pressure}Pa_ASP"
@@ -1095,6 +1329,12 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         pre_pulse_lengths = length_raw[:pf]
     else:
         pre_pulse_lengths = length_raw
+    if global_pre_dur is not None:
+        # Over the common pre-pulse window only, the same window as the
+        # pre-pulse viscoelastic fit: a longer recording must not give a
+        # larger maximum. Cells shorter than the window get none.
+        _t_w, l_w = prepulse_visco_window(time_raw, length_raw, meta, global_pre_dur)
+        pre_pulse_lengths = l_w if l_w is not None else np.array([])
 
     valid_lengths = pre_pulse_lengths[np.isfinite(pre_pulse_lengths) & (pre_pulse_lengths > 0)]
     if len(valid_lengths) > 0:

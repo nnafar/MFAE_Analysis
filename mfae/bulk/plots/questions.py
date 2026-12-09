@@ -9,7 +9,16 @@ figure answered directly:
       to the whole recording, every cell (not only those where it won).
 * Q5  Parameter_correlation_matrix: Spearman correlations between trap
       number, maximum protrusion length before the pulse, the pre-pulse
-      viscoelastic parameters and the cell size.
+      viscoelastic parameters and the cell size; and, in a second panel, of
+      the uptake at the common time against trap number, the simulated field
+      per trap, protrusion length, the viscoelastic parameters and cell size,
+      per pulse condition.
+* Q2  Uptake_over_time_by_region / _tip_and_pole: mean dye dF/F0 per region
+      over the common post-pulse window.
+* Q2  Uptake_at_common_time_by_condition / _vs_trap: every cell's dye dF/F0
+      read off its trace at the end of the common window (no fit: the traces
+      do not plateau), per condition, and per trap against the simulated
+      electric field (config/efield_per_trap.csv).
 """
 from __future__ import annotations
 
@@ -182,16 +191,22 @@ def plot_power_law_whole(mechanics_df: pd.DataFrame, output_dir: Path,
 # --------------------------------------------------------------------------
 MATRIX_VARIABLES = [
     ('Trap_ID',                       'Trap number'),
-    ('Max_Prot_length_PrePulse_um',   'Max. protrusion length before pulse'),
+    ('Max_Prot_length_PrePulse_um',   'Max. protrusion length'),
     ('PrePulse_E_Pa',                 r'$E$'),
-    ('PrePulse_E1_Pa',                r'$E_1$'),
     ('PrePulse_eta1_Pa_s',            r'$\eta_1$'),
-    ('PrePulse_eta2_Pa_s',            r'$\eta_2$'),
     ('PrePulse_Tau_s',                r'$\tau$'),
     ('Cell_Body_Area_PrePulse_um2',   'Cell body area'),
     ('Cell_Body_Solidity',            'Cell body solidity'),
     ('F0_Body',                       'Actin F0 (body)'),
 ]
+# E1 and eta2 exist only for the models that have them (a minority of cells),
+# so they are left out of the matrix; they are in mechanics_results_all_traps.csv.
+VISCO_COLUMNS = ('PrePulse_E_Pa', 'PrePulse_E1_Pa', 'PrePulse_eta1_Pa_s',
+                 'PrePulse_eta2_Pa_s', 'PrePulse_Tau_s')
+# Predictors of the uptake panel (rows), and the uptake regions (column groups).
+UPTAKE_PREDICTORS = ['Trap_ID', 'Max_Prot_length_PrePulse_um', 'PrePulse_E_Pa',
+                     'PrePulse_eta1_Pa_s', 'PrePulse_Tau_s', 'Cell_Body_Area_PrePulse_um2']
+UPTAKE_MATRIX_REGIONS = (('Prot', 'Protrusion'), ('Body', 'Body'))
 
 
 def bh_adjust(p: np.ndarray) -> np.ndarray:
@@ -209,6 +224,17 @@ def bh_adjust(p: np.ndarray) -> np.ndarray:
     adj[order] = np.minimum(ranked, 1.0)
     out[ok] = adj
     return out
+
+
+def _gate_visco(mechanics_df: pd.DataFrame) -> pd.DataFrame:
+    """Copy with the pre-pulse viscoelastic parameters blanked where the fit failed its R² gate."""
+    df = mechanics_df.copy()
+    if 'PrePulse_Visco_R2_Flag' in df.columns:
+        bad = df['PrePulse_Visco_R2_Flag'] != True
+        for c in VISCO_COLUMNS:
+            if c in df.columns:
+                df.loc[bad, c] = np.nan
+    return df
 
 
 def correlation_table(df: pd.DataFrame, min_n: int = 6) -> pd.DataFrame:
@@ -232,67 +258,198 @@ def correlation_table(df: pd.DataFrame, min_n: int = 6) -> pd.DataFrame:
     return tab
 
 
-def plot_parameter_correlation_matrix(mechanics_df: pd.DataFrame, output_dir: Path) -> Optional[Path]:
-    """Lower-triangle dot matrix of Spearman rho; filled dots: BH-adjusted p < 0.05.
+def _field_predictors(df: pd.DataFrame) -> List[tuple]:
+    """(column, label) of the simulated field per trap, added to df in place (efield.SHOWN_SERIES)."""
+    from mfae.bulk import efield as ef
+    field = ef.load_efield()
+    out = []
+    if field.empty or 'Trap_ID' not in df.columns:
+        return out
+    tid = pd.to_numeric(df['Trap_ID'], errors='coerce')
+    for j, name in enumerate(ef.shown_series(field)):
+        col = f'EField_{j}'
+        df[col] = tid.map(field[name])
+        out.append((col, f"E field ({name.split(',')[-1].strip()})"))
+    return out
 
-    Pooled over aspiration-only and pulsed cells: every variable is measured
-    before the pulse, so the pulse cannot have changed it.
-    """
+
+def uptake_correlation_table(mechanics_df: pd.DataFrame, min_n: int = 6) -> pd.DataFrame:
+    """Spearman ρ of the uptake read at the common time against each predictor, per region and
+    pulse condition (intact cells), with BH-adjusted p over the whole table."""
     if mechanics_df is None or mechanics_df.empty:
-        return None
-    df = mechanics_df.copy()
-    if 'PrePulse_Visco_R2_Flag' in df.columns:
-        bad = df['PrePulse_Visco_R2_Flag'] != True
-        for c in ('PrePulse_E_Pa', 'PrePulse_E1_Pa', 'PrePulse_eta1_Pa_s',
-                  'PrePulse_eta2_Pa_s', 'PrePulse_Tau_s'):
-            if c in df.columns:
-                df.loc[bad, c] = np.nan
-    tab = correlation_table(df)
-    if tab.empty or tab['rho'].notna().sum() == 0:
-        logger.warning("Parameter correlation matrix skipped: too few cells.")
-        return None
-    labels = list(dict.fromkeys(list(tab['Label_A']) + list(tab['Label_B'])))
-    idx = {l: i for i, l in enumerate(labels)}
-    n = len(labels)
-    fig, ax = plt.subplots(figsize=(1.6 + 0.48 * n, 1.0 + 0.42 * n))
+        return pd.DataFrame()
+    df = _gate_visco(mechanics_df)
+    df = df[(df['Condition_Type'] == 'EP') & (df['Fate_Status'] == 'intact')].copy()
+    if df.empty:
+        return pd.DataFrame()
+    labels = dict(MATRIX_VARIABLES)
+    preds = [(c, labels.get(c, c)) for c in UPTAKE_PREDICTORS if c in df.columns]
+    preds += _field_predictors(df)
+    df['Arm'] = df.apply(_arm_of_row, axis=1)
+    recs = []
+    for treatment in utils.order_treatments(df['Treatment'].dropna().unique()):
+        for arm in _arm_order(df.loc[df['Treatment'] == treatment, 'Arm']):
+            sub = df[(df['Treatment'] == treatment) & (df['Arm'] == arm)]
+            for R, rlab in UPTAKE_MATRIX_REGIONS:
+                ycol = uptake_col(R)
+                if ycol not in sub.columns:
+                    continue
+                y = pd.to_numeric(sub[ycol], errors='coerce')
+                for xcol, xlab in preds:
+                    x = pd.to_numeric(sub[xcol], errors='coerce')
+                    ok = x.notna() & y.notna()
+                    n = int(ok.sum())
+                    rho = p = np.nan
+                    if n >= min_n and x[ok].nunique() > 1 and y[ok].nunique() > 1:
+                        rho, p = stats.spearmanr(x[ok], y[ok])
+                    recs.append(dict(Treatment=treatment, Condition=arm,
+                                     Condition_label=_arm_label(arm), Region=rlab,
+                                     Predictor=xcol, Predictor_label=xlab, n=n, rho=rho, p=p))
+    tab = pd.DataFrame(recs)
+    if not tab.empty:
+        tab['p_BH'] = bh_adjust(tab['p'].to_numpy())
+        tab['Read_Time_s'] = uptake_read_time(mechanics_df)
+    return tab
+
+
+def _matrix_dot(ax, x, y, rho, p_adj):
     neg, pos = utils.BLUE_TO_RED[0], utils.BLUE_TO_RED[-1]
-    for i in range(n):
-        ax.axhline(i, color='0.92', lw=0.6, zorder=0, xmax=(i + 0.5) / n)
-        ax.axvline(i, color='0.92', lw=0.6, zorder=0, ymin=0, ymax=(n - 0.5 - i) / n)
-    for _, r in tab.iterrows():
-        if not np.isfinite(r['rho']):
-            continue
-        row, col = sorted((idx[r['Label_A']], idx[r['Label_B']]), reverse=True)
-        colour = pos if r['rho'] >= 0 else neg
-        filled = np.isfinite(r['p_BH']) and r['p_BH'] < MATRIX_ALPHA
-        ax.scatter(col, row, s=max(abs(r['rho']), 0.03) * MATRIX_MAX_AREA,
-                   facecolor=colour if filled else 'white', edgecolor=colour,
-                   linewidth=1.2, zorder=3)
-    ax.set_xticks(range(n - 1))
-    ax.set_xticklabels(labels[:-1], rotation=45, ha='right', fontsize=8)
-    ax.set_yticks(range(1, n))
-    ax.set_yticklabels(labels[1:], fontsize=8)
-    ax.set_xlim(-0.6, n - 1.4)
-    ax.set_ylim(n - 0.4, 0.4)
+    colour = pos if rho >= 0 else neg
+    filled = np.isfinite(p_adj) and p_adj < MATRIX_ALPHA
+    ax.scatter(x, y, s=max(abs(rho), 0.03) * MATRIX_MAX_AREA,
+               facecolor=colour if filled else 'white', edgecolor=colour, linewidth=1.2, zorder=3)
+
+
+def _plain_axes(ax):
     ax.tick_params(length=0)
     for side in ax.spines.values():
         side.set_visible(False)
+
+
+def plot_parameter_correlation_matrix(mechanics_df: pd.DataFrame, output_dir: Path) -> Optional[Path]:
+    """Spearman correlations of the pre-pulse parameters, and of uptake against them.
+
+    Left: lower-triangle dot matrix between trap number, maximum protrusion
+    length, the pre-pulse viscoelastic parameters, cell size and actin
+    baseline, pooled over aspiration-only and pulsed cells (every variable
+    is measured before the pulse, over the common pre-pulse window, so the
+    pulse cannot have changed it).
+    Right: uptake (dye dF/F0 read at the common time after the pulse) of the
+    protrusion and the body against trap number, the simulated field at the
+    trap, protrusion length, viscoelastic parameters and cell size; one
+    column per pulse condition, intact cells only (pooling pulses would mix
+    their very different uptake levels).
+    Dot area = |ρ|, red positive, blue negative, filled = BH-adjusted p <
+    0.05 (each panel corrected on its own), open = not significant, blank =
+    fewer than 6 cells. Numbers in the .csv (and _uptake.csv).
+    """
+    if mechanics_df is None or mechanics_df.empty:
+        return None
+    df = _gate_visco(mechanics_df)
+    tab = correlation_table(df)
+    up = uptake_correlation_table(mechanics_df)
+    have_up = not up.empty and up['rho'].notna().any()
+    if (tab.empty or tab['rho'].notna().sum() == 0) and not have_up:
+        logger.warning("Parameter correlation matrix skipped: too few cells.")
+        return None
+    labels = list(dict.fromkeys(list(tab['Label_A']) + list(tab['Label_B']))) if not tab.empty else []
+    n = len(labels)
+
+    up_rows, up_cols = [], []
+    if have_up:
+        up = up[up.groupby(['Treatment', 'Condition'])['rho'].transform(lambda r: r.notna().any())]
+        up_rows = list(dict.fromkeys(up['Predictor_label']))
+        several_t = up['Treatment'].nunique() > 1
+        for (_, rlab) in UPTAKE_MATRIX_REGIONS:
+            for (t, c, cl) in dict.fromkeys(zip(up['Treatment'], up['Condition'], up['Condition_label'])):
+                if ((up['Region'] == rlab) & (up['Condition'] == c) & (up['Treatment'] == t)).any():
+                    up_cols.append((rlab, t, c, f"{t}: {cl}" if several_t else cl))
+    w_left = 0.48 * max(n - 1, 1) if n > 1 else 0.0
+    w_right = 0.5 * len(up_cols) + 0.6 if up_cols else 0.0
+    height = 1.4 + 0.42 * max(n, len(up_rows) + 1)
+    fig = plt.figure(figsize=(1.8 + w_left + (1.8 if up_cols else 0) + w_right + 1.6, height))
+    gs = fig.add_gridspec(1, 2 if (n > 1 and up_cols) else 1,
+                          width_ratios=[w_left, w_right] if (n > 1 and up_cols) else None,
+                          wspace=0.9)
+    k = 0
+    if n > 1:
+        ax = fig.add_subplot(gs[0, k]); k += 1
+        idx = {l: i for i, l in enumerate(labels)}
+        for i in range(n):
+            ax.axhline(i, color='0.92', lw=0.6, zorder=0, xmax=(i + 0.5) / n)
+            ax.axvline(i, color='0.92', lw=0.6, zorder=0, ymin=0, ymax=(n - 0.5 - i) / n)
+        for _, r in tab.iterrows():
+            if np.isfinite(r['rho']):
+                row, col = sorted((idx[r['Label_A']], idx[r['Label_B']]), reverse=True)
+                _matrix_dot(ax, col, row, r['rho'], r['p_BH'])
+        ax.set_xticks(range(n - 1))
+        ax.set_xticklabels(labels[:-1], rotation=45, ha='right', fontsize=8)
+        ax.set_yticks(range(1, n))
+        ax.set_yticklabels(labels[1:], fontsize=8)
+        ax.set_xlim(-0.6, n - 1.4)
+        ax.set_ylim(n - 0.4, 0.4)
+        _plain_axes(ax)
+        win = f", first/last {utils.PREPULSE_WINDOW_S:.0f} s" if utils.PREPULSE_WINDOW_S else ""
+        ax.set_title(f"Before the pulse (all cells{win})", fontsize=9, loc='left')
+    if up_cols:
+        ax = fig.add_subplot(gs[0, k])
+        t_ref = uptake_read_time(mechanics_df)
+        ri = {l: i for i, l in enumerate(up_rows)}
+        x_of, x, last = {}, 0.0, None
+        for key in up_cols:
+            if last is not None and key[0] != last:
+                x += 0.8                                 # gap between the region groups
+            x_of[key] = x
+            last = key[0]
+            x += 1.0
+        for xx in x_of.values():
+            ax.axvline(xx, color='0.92', lw=0.6, zorder=0)
+        for y in range(len(up_rows)):
+            ax.axhline(y, color='0.92', lw=0.6, zorder=0)
+        for key, xx in x_of.items():
+            rlab, t, c, _ = key
+            hit = up[(up['Region'] == rlab) & (up['Treatment'] == t) & (up['Condition'] == c)]
+            for _, r in hit.iterrows():
+                if np.isfinite(r['rho']):
+                    _matrix_dot(ax, xx, ri[r['Predictor_label']], r['rho'], r['p_BH'])
+        ax.set_yticks(range(len(up_rows)))
+        ax.set_yticklabels(up_rows, fontsize=8)
+        ax.set_ylim(len(up_rows) - 0.4, -0.6)
+        ax.set_xticks(list(x_of.values()))
+        ns = {key: int(up[(up['Region'] == key[0]) & (up['Treatment'] == key[1])
+                          & (up['Condition'] == key[2])]['n'].max()) for key in up_cols}
+        ax.set_xticklabels([f"{k_[3]} (n={ns[k_]})" for k_ in up_cols], rotation=45, ha='right',
+                           fontsize=7.5, rotation_mode='anchor')
+        lo, hi = min(x_of.values()) - 0.6, max(x_of.values()) + 0.6
+        ax.set_xlim(lo, hi)
+        _plain_axes(ax)
+        for _, rlab in UPTAKE_MATRIX_REGIONS:
+            xs = [v for k_, v in x_of.items() if k_[0] == rlab]
+            if xs:
+                ax.annotate(f"Uptake, {rlab.lower()}", xy=((np.mean(xs) - lo) / (hi - lo), 1.0),
+                            xycoords='axes fraction', xytext=(0, 4), textcoords='offset points',
+                            ha='center', va='bottom', fontsize=8.5, fontweight='bold')
+        ax.set_title(f"Uptake at {t_ref:.0f} s after the pulse (intact cells)\n\n" if t_ref
+                     else "Uptake (intact cells)\n\n", fontsize=9, loc='left')
 
     def _dot(face, edge, area, label):
         return mlines.Line2D([], [], ls='', marker='o', markersize=np.sqrt(area),
                              markerfacecolor=face, markeredgecolor=edge,
                              markeredgewidth=1.2, label=label)
+    neg, pos = utils.BLUE_TO_RED[0], utils.BLUE_TO_RED[-1]
     handles = [_dot('0.4', '0.4', v * MATRIX_MAX_AREA, f"|ρ| = {v:g}") for v in (0.2, 0.5, 0.8)]
     handles += [_dot(pos, pos, 60, 'positive'), _dot(neg, neg, 60, 'negative'),
                 _dot('0.4', '0.4', 60, f'p < {MATRIX_ALPHA:g} (BH)'),
                 _dot('white', '0.4', 60, 'not significant')]
-    ax.legend(handles=handles, loc='upper right', bbox_to_anchor=(1.0, 1.0),
-              frameon=False, fontsize=8, labelspacing=0.9, title='Spearman ρ', title_fontsize=8)
+    fig.legend(handles=handles, loc='center left', bbox_to_anchor=(0.995, 0.5),
+               frameon=False, fontsize=8, labelspacing=0.9, title='Spearman ρ', title_fontsize=8)
     out = Path(output_dir) / "Parameter_correlation_matrix.pdf"
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, bbox_inches='tight')
     plt.close(fig)
     tab.to_csv(out.with_suffix('.csv'), index=False)
+    if not up.empty:
+        up.to_csv(out.with_name(out.stem + '_uptake.csv'), index=False)
     logger.info(f"  Saved: {out.name}")
     return out
 
@@ -452,18 +609,248 @@ def plot_uptake_tip_and_pole(grouped_data, output_dir: Path, treatment: str) -> 
     return out
 
 
-UPTAKE_FIT_R2_FLOOR = 0.85
+UPTAKE_FIT_R2_FLOOR = 0.85     # kept for old callers of the fit figures
+UPTAKE_REGIONS = ('Tip', 'Prot', 'Pole', 'Body')
+
+
+def uptake_col(region: str) -> str:
+    """Column of the dye dF/F0 read at the common post-pulse time (mechanics.attach_uptake_at_common_time)."""
+    return f'Uptake_{region}_dFF0_at_T'
+
+
+def uptake_read_time(df: pd.DataFrame) -> Optional[float]:
+    """Time after the pulse at which uptake was read (s)."""
+    if utils.UPTAKE_WINDOW_S is not None:
+        return float(utils.UPTAKE_WINDOW_S)
+    t = pd.to_numeric(df.get('Uptake_Read_Time_s', pd.Series(dtype=float)), errors='coerce').dropna()
+    return float(t.iloc[0]) if len(t) else None
+
+
+def _uptake_cells(mechanics_df: pd.DataFrame, treatment: str, with_control: bool = True) -> pd.DataFrame:
+    """Intact pulsed cells (and, with_control, the aspiration-only controls) of one treatment
+    with an uptake reading, labelled with their condition ('Arm')."""
+    if mechanics_df is None or mechanics_df.empty:
+        return pd.DataFrame()
+    cols = [uptake_col(R) for R in UPTAKE_REGIONS if uptake_col(R) in mechanics_df.columns]
+    if not cols:
+        return pd.DataFrame()
+    df = mechanics_df[mechanics_df['Treatment'] == treatment].copy()
+    keep = (df['Condition_Type'] == 'EP') & (df['Fate_Status'] == 'intact')
+    if with_control:
+        keep |= df['Condition_Type'] == 'ASP'
+    df = df[keep]
+    for c in cols:
+        df[c] = pd.to_numeric(df[c], errors='coerce')
+    df = df.dropna(subset=cols, how='all')
+    if df.empty:
+        return df
+    df['Arm'] = df.apply(_arm_of_row, axis=1)
+    return df
+
+
+def _arm_order(arms) -> List[str]:
+    """Aspiration-only control(s) first, then the pulses, weakest first."""
+    arms = list(dict.fromkeys(arms))
+    asp = sorted((a for a in arms if utils.is_asp_key(a)), key=utils.asp_rank)
+    ep = sorted((a for a in arms if not utils.is_asp_key(a)), key=utils._condition_sort_key)
+    return asp + ep
+
+
+def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
+                               treatment: str) -> Optional[Path]:
+    """Dye dF/F0 of every cell read at the common time after the pulse, per region and condition.
+
+    One panel per region (protrusion tip, whole protrusion, body pole, whole
+    body), one column per condition (aspiration-only control first, then each
+    pulse; intact cells). The value is read off each cell's own trace at the
+    end of the common post-pulse window, which every cell in the figure
+    reaches; no curve is fitted (the traces do not plateau). Black bar:
+    median. p: Mann-Whitney U against the aspiration-only control at the
+    pulse's pressure. Numbers in the .csv.
+    """
+    from mfae.bulk.plots import dye_regions as dr
+    df = _uptake_cells(mechanics_df, treatment)
+    t_ref = uptake_read_time(mechanics_df) if mechanics_df is not None else None
+    if df.empty or t_ref is None or not (df['Condition_Type'] == 'EP').any():
+        logger.warning(f"Uptake at the common time skipped for {treatment}: no readings.")
+        return None
+    regions = [R for R in UPTAKE_REGIONS if uptake_col(R) in df.columns and df[uptake_col(R)].notna().any()]
+    arms = _arm_order(df['Arm'])
+    fig, axes = plt.subplots(1, len(regions), figsize=(1.2 + 1.1 * len(arms) * len(regions), 3.8),
+                             sharey=True, squeeze=False)
+    rng = np.random.default_rng(0)
+    rows = []
+    for ax, R in zip(axes[0], regions):
+        col = uptake_col(R)
+        ticks = {x: _arm_label(a) for x, a in enumerate(arms)}
+        for x, arm in enumerate(arms):
+            sub = df[df['Arm'] == arm]
+            v = sub[col].dropna().to_numpy(float)
+            ctrl = None
+            if not utils.is_asp_key(arm):
+                ck = utils.asp_key(sub['Pressure_Pa'].iloc[0]) if len(sub) else utils.asp_key()
+                ctrl = df.loc[df['Arm'] == ck, col].dropna().to_numpy(float)
+            p = np.nan
+            if ctrl is not None and v.size >= 3 and ctrl.size >= 3:
+                p = stats.mannwhitneyu(v, ctrl, alternative='two-sided').pvalue
+            rows.append(dict(Treatment=treatment, Region=R, Condition=_arm_label(arm), n=int(v.size),
+                             Median=np.median(v) if v.size else np.nan,
+                             Q25=np.percentile(v, 25) if v.size else np.nan,
+                             Q75=np.percentile(v, 75) if v.size else np.nan,
+                             Mean=np.mean(v) if v.size else np.nan,
+                             SEM=(np.std(v, ddof=1) / np.sqrt(v.size)) if v.size > 1 else np.nan,
+                             p_vs_control=p, Read_Time_s=t_ref))
+            if v.size == 0:
+                continue
+            colour = utils.get_style_color(treatment, arm)
+            ax.scatter(x + rng.uniform(-0.17, 0.17, v.size), v, s=13, color=colour,
+                       marker=utils.protocol_marker(arm), alpha=0.8, linewidths=0, zorder=2)
+            ax.plot([x - 0.27, x + 0.27], [np.median(v)] * 2, color='black', lw=1.8, zorder=3)
+            ticks[x] = f"{_arm_label(arm)}\nn = {v.size}" + (f"\n{_p_text(p).replace(' ', '')}" if np.isfinite(p) else '')
+        ax.axhline(0, color='0.75', lw=0.6, zorder=0)
+        ax.set_xticks(range(len(arms)))
+        ax.set_xticklabels([ticks[x].replace(', ', ',\n', 1) if len(ticks[x].split('\n')[0]) > 9 else ticks[x]
+                            for x in range(len(arms))], fontsize=6.5, linespacing=1.1)
+        ax.set_xlim(-0.6, len(arms) - 0.4)
+        ax.set_title(dr.REGION_LABELS[R], fontsize=9)
+        ax.spines[['top', 'right']].set_visible(False)
+    axes[0, 0].set_ylabel(f"Dye $\\Delta F/F_0$ at {t_ref:.0f} s")
+    fig.tight_layout()
+    out = Path(output_dir) / f"Uptake_at_common_time_by_condition_{treatment}.pdf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out.with_suffix('.csv'), index=False)
+    logger.info(f"  Saved: {out.name}")
+    return out
+
+
+def plot_uptake_vs_trap(mechanics_df: pd.DataFrame, output_dir: Path, treatment: str,
+                        efield: Optional[pd.DataFrame] = None) -> Optional[Path]:
+    """Uptake at the common time against trap number, with the simulated field per trap.
+
+    One panel per region; one line per pulse condition (intact cells): mean ±
+    SEM of the cells in each trap, cells as faint points. Grey, on the right
+    axis: the simulated electric field per trap (config/efield_per_trap.csv,
+    the series in efield.SHOWN_SERIES). Per condition the panel gives
+    Spearman ρ of the cells' uptake against trap number and against each
+    field series. Numbers per trap in the .csv.
+    """
+    from mfae.bulk import efield as ef
+    from mfae.bulk.plots import dye_regions as dr
+    df = _uptake_cells(mechanics_df, treatment, with_control=False)
+    t_ref = uptake_read_time(mechanics_df) if mechanics_df is not None else None
+    if df.empty or t_ref is None:
+        logger.warning(f"Uptake vs trap skipped for {treatment}: no readings.")
+        return None
+    df['Trap_ID'] = pd.to_numeric(df['Trap_ID'], errors='coerce')
+    df = df.dropna(subset=['Trap_ID'])
+    field = ef.load_efield() if efield is None else efield
+    series = ef.shown_series(field) if not field.empty else []
+    regions = [R for R in UPTAKE_REGIONS if uptake_col(R) in df.columns and df[uptake_col(R)].notna().any()]
+    arms = _arm_order(df['Arm'])
+    rows_n, cols_n = _grid(len(regions), 2)
+    fig, axes = plt.subplots(rows_n, cols_n, figsize=(5.2 * cols_n + 1.6, 3.3 * rows_n),
+                             sharex=True, squeeze=False)
+    rng = np.random.default_rng(1)
+    traps = np.arange(1, int(max(18, df['Trap_ID'].max())) + 1)
+    field_styles = [':', '-', '--', '-.']
+    rows = []
+    for ax, R in zip(axes.flat, regions):
+        col = uptake_col(R)
+        notes = []
+        for k, arm in enumerate(arms):
+            sub = df[(df['Arm'] == arm)].dropna(subset=[col])
+            if sub.empty:
+                continue
+            colour, marker = utils.get_style_color(treatment, arm), utils.protocol_marker(arm)
+            off = (k - (len(arms) - 1) / 2) * 0.12          # side by side, not on top of each other
+            ax.scatter(sub['Trap_ID'] + off + rng.uniform(-0.04, 0.04, len(sub)), sub[col],
+                       s=8, color=colour, marker=marker, alpha=0.35, linewidths=0, zorder=2)
+            g = sub.groupby('Trap_ID')[col]
+            mean, n = g.mean(), g.count()
+            sem = g.std(ddof=1) / np.sqrt(n)
+            ax.errorbar(mean.index + off, mean.values, yerr=sem.fillna(0).values, color=colour,
+                        marker=marker, ms=utils.SYMBOL_SIZE * 0.8, lw=1.3, capsize=2, zorder=3,
+                        markeredgecolor='white', markeredgewidth=0.4, label=_arm_label(arm))
+            txt = []
+            x, y = sub['Trap_ID'].to_numpy(float), sub[col].to_numpy(float)
+            rho_t = p_t = np.nan
+            if len(sub) >= 5 and np.unique(x).size > 1:
+                rho_t, p_t = stats.spearmanr(x, y)
+                txt.append(f"trap ρ={rho_t:.2f}")
+            rec = dict(Treatment=treatment, Region=R, Condition=_arm_label(arm), n=int(len(sub)),
+                       rho_trap=rho_t, p_trap=p_t, Read_Time_s=t_ref)
+            for j, sname in enumerate(series):
+                e = field[sname].reindex(sub['Trap_ID'].astype(int)).to_numpy(float)
+                ok = np.isfinite(e)
+                rho_e = p_e = np.nan
+                if ok.sum() >= 5 and np.unique(e[ok]).size > 1:
+                    rho_e, p_e = stats.spearmanr(e[ok], y[ok])
+                    txt.append(f"E{'+×'[j] if j < 2 else j} ρ={rho_e:.2f}")
+                rec[f'rho_field[{sname}]'] = rho_e
+                rec[f'p_field[{sname}]'] = p_e
+            rows.append(rec)
+            for tid in mean.index:
+                rows.append(dict(Treatment=treatment, Region=R, Condition=_arm_label(arm),
+                                 Trap_ID=int(tid), n=int(n[tid]), Mean=float(mean[tid]),
+                                 SEM=float(sem[tid]) if np.isfinite(sem[tid]) else np.nan,
+                                 Read_Time_s=t_ref,
+                                 **{f'E_V_cm[{sn}]': float(field.at[int(tid), sn])
+                                    for sn in series if int(tid) in field.index}))
+            if txt:
+                notes.append((colour, f"{_arm_label(arm)}: " + ", ".join(txt)))
+        for i, (colour, t) in enumerate(notes):
+            ax.text(0.02, 0.97 - 0.075 * i, t, transform=ax.transAxes, ha='left', va='top',
+                    fontsize=6, color=colour)
+        ax.set_title(dr.REGION_LABELS[R], fontsize=9)
+        ax.set_ylabel(f"Dye $\\Delta F/F_0$ at {t_ref:.0f} s")
+        ax.spines[['top']].set_visible(False)
+        if series:
+            ax2 = ax.twinx()
+            for j, sname in enumerate(series):
+                e = field[sname].reindex(traps)
+                ax2.plot(traps, e.values, color='0.55', lw=1.0, ls=field_styles[j % 4],
+                         marker='+' if j == 0 else 'x', ms=4, zorder=1, label=f"E field: {sname}")
+            ax2.set_ylabel('Simulated E field (V/cm)', color='0.4', fontsize=8)
+            ax2.tick_params(axis='y', colors='0.4', labelsize=7)
+            ax2.set_ylim(bottom=0)
+            ax2.spines[['top']].set_visible(False)
+            ax.set_zorder(ax2.get_zorder() + 1)
+            ax.patch.set_visible(False)
+    for ax in axes.flat[len(regions):]:
+        ax.set_visible(False)
+    for ax in axes[-1]:
+        ax.set_xlabel('Trap number')
+        ax.set_xticks(traps)
+        ax.tick_params(axis='x', labelsize=7)
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    if series:
+        handles += [mlines.Line2D([], [], color='0.55', ls=field_styles[j % 4], marker='+' if j == 0 else 'x',
+                                  ms=4, label=f"E field: {s_}") for j, s_ in enumerate(series)]
+    fig.tight_layout(rect=(0, 0, 0.83, 1))
+    fig.legend(handles, [h.get_label() for h in handles], loc='center left',
+               bbox_to_anchor=(0.83, 0.5), frameon=False, fontsize=7)
+    fig.text(0.42, -0.01, f"Intact cells; mean ± SEM per trap of dF/F0 read at {t_ref:.0f} s after the "
+                          "pulse (no fit), cells as points. ρ: Spearman, cells pooled per condition."
+                          + (" E field: simulation, config/efield_per_trap.csv." if series else ""),
+             ha='center', va='top', fontsize=6.5)
+    out = Path(output_dir) / f"Uptake_at_common_time_vs_trap_{treatment}.pdf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out.with_suffix('.csv'), index=False)
+    logger.info(f"  Saved: {out.name}")
+    return out
 
 
 def plot_uptake_fit_parameters(mechanics_df: pd.DataFrame, output_dir: Path,
                                treatment: str) -> Optional[Path]:
     """Fitted plateau A, time constant τ and share of bi-exponential fits, per region.
 
-    Columns: tip, protrusion, body pole, body. Within a panel, one group per
-    condition (aspiration-only control first, then each pulse; intact
-    cells). τ is the amplitude-weighted mean when the bi-exponential won.
-    Only fits with R² ≥ UPTAKE_FIT_R2_FLOOR are shown, except the plateau
-    of the aspiration-only control, which is shown for every cell.
+    No longer part of the bulk run: the uptake traces do not plateau within
+    the recording, so A and τ are extrapolations. See
+    plot_uptake_at_common_time for the readout that replaces it.
     """
     from mfae.bulk import mechanics as bm
     from mfae.bulk.plots import dye_regions as dr
@@ -483,18 +870,15 @@ def plot_uptake_fit_parameters(mechanics_df: pd.DataFrame, output_dir: Path,
         if c in set(df['Category'])]
     if not cats:
         return None
-    fig, axes = plt.subplots(3, len(regions), figsize=(2.2 * len(regions) + 0.8, 7.2),
+    fig, axes = plt.subplots(2, len(regions), figsize=(2.2 * len(regions) + 0.8, 5.0),
                              sharex=True, squeeze=False)
     xs = np.arange(len(cats))
     for j, R in enumerate(regions):
         A, tau = f'Uptake_{R}_dFF0_A', f'Uptake_{R}_dFF0_tau'
-        model, r2 = f'Uptake_{R}_dFF0_Best_Model', f'Uptake_{R}_dFF0_R2'
-        good = pd.to_numeric(df.get(r2), errors='coerce') >= UPTAKE_FIT_R2_FLOOR
+        good = pd.to_numeric(df.get(f'Uptake_{R}_dFF0_R2'), errors='coerce') >= UPTAKE_FIT_R2_FLOOR
         for i, (col, ylab) in enumerate(((A, r'Plateau $A$ ($\Delta F/F_0$)'), (tau, r'$\tau$ (s)'))):
             ax = axes[i, j]
             for x, cat in zip(xs, cats):
-                # The control's plateau is shown whatever its R²: a flat
-                # trace fits badly, and A near 0 is the point.
                 keep = good | ((df['Condition_Type'] == 'ASP') & (i == 0))
                 sub = df[(df['Category'] == cat) & keep]
                 v = pd.to_numeric(sub[col], errors='coerce').dropna().to_numpy()
@@ -508,23 +892,9 @@ def plot_uptake_fit_parameters(mechanics_df: pd.DataFrame, output_dir: Path,
                 ax.set_yscale('log')
             if j == 0:
                 ax.set_ylabel(ylab)
-        ax = axes[2, j]
-        shares, ns = [], []
-        for cat in cats:
-            m = df.loc[(df['Category'] == cat) & good, model].dropna()
-            shares.append((m == 'Bi').mean() if len(m) else np.nan)
-            ns.append(len(m))
-        ax.bar(xs, shares, color='0.55', width=0.6)
-        for x, s_, n_ in zip(xs, shares, ns):
-            if n_:
-                ax.text(x, (s_ if np.isfinite(s_) else 0) + 0.02, f"n={n_}", ha='center', va='bottom', fontsize=6)
-        ax.set_ylim(0, 1.1)
-        if j == 0:
-            ax.set_ylabel('Bi-exponential\n(fraction of fits)')
-        ax.set_xticks(xs)
-        ax.set_xticklabels(cats, rotation=40, ha='right', fontsize=7)
-        axes[0, j].text(0.5, 1.03, dr.REGION_LABELS[R], transform=axes[0, j].transAxes,
-                        ha='center', va='bottom', fontsize=9)
+        axes[1, j].set_xticks(xs)
+        axes[1, j].set_xticklabels(cats, rotation=40, ha='right', fontsize=7)
+        axes[0, j].set_title(dr.REGION_LABELS[R], fontsize=9)
     fig.tight_layout()
     out = Path(output_dir) / f"Uptake_fit_parameters_by_region_{treatment}.pdf"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -609,13 +979,7 @@ def plot_parameter_correlation_scatter(mechanics_df: pd.DataFrame, output_dir: P
     """
     if mechanics_df is None or mechanics_df.empty:
         return None
-    df = mechanics_df.copy()
-    if 'PrePulse_Visco_R2_Flag' in df.columns:
-        bad = df['PrePulse_Visco_R2_Flag'] != True
-        for c in ('PrePulse_E_Pa', 'PrePulse_E1_Pa', 'PrePulse_eta1_Pa_s',
-                  'PrePulse_eta2_Pa_s', 'PrePulse_Tau_s'):
-            if c in df.columns:
-                df.loc[bad, c] = np.nan
+    df = _gate_visco(mechanics_df)
     tab = correlation_table(df)
     if tab.empty:
         return None

@@ -2,6 +2,14 @@
 """
 Thesis plotting for volume-normalised dye uptake.
 
+Current bulk run (register_uptake_plots): the mean trace over the common
+post-pulse window, and the correlations of the uptake read at the common
+time ('Uref', reference_time()) with mechanics. The traces do not plateau
+within the recording, so the run no longer makes anything from the
+exponential fits (plateau A, tau); the fit-based functions below are kept
+for older analyses. The notes that follow describe the module as written
+for the thesis chapter, with 'U100' since renamed 'Uref'.
+
 Three top-level figures called from mfae/bulk/run.py:
 
     plot_thesis_mean_uptake_body_prot
@@ -42,11 +50,11 @@ criterion and the summary table built from it:
         into the footnotes.
 
     attach_uptake_reference_time_columns
-        Per-cell U(100 s), read directly off each trace rather than
+        Per-cell U(t_ref), read directly off each trace rather than
         fitted, joined onto a copy of mechanics_df as
-        Uptake_{Body,Prot}_VolNorm_U100. `plot_thesis_prepulse_
+        Uptake_{Body,Prot}_VolNorm_Uref. `plot_thesis_prepulse_
         correlations` and `plot_thesis_mi_whole_correlations` both take
-        a `uptake_metric='A'|'U100'` argument that switches between the
+        a `uptake_metric='A'|'Uref'` argument that switches between the
         fitted amplitude and these columns; `register_uptake_plots`
         produces both variants of each figure.
 
@@ -309,12 +317,24 @@ RUNAWAY_A: float = 100.0
 # reference-time readout sidesteps that: it reports the volume-normalised
 # uptake actually recorded at a fixed time after the pulse.
 #
-# 100 s is chosen because it is the shortest post-pulse record in the
-# dataset, so every retained cell reaches it without extrapolation.
-# Cells whose record stops short are dropped, never extrapolated; the
-# count of such cells is carried into the table footnote.
+# The reference time is the end of the run's common post-pulse window
+# (utils.UPTAKE_WINDOW_S, set by the bulk run: the shortest post-pulse
+# record among the cells with at least mechanics.MIN_POSTPULSE_S), so
+# every retained cell reaches it without extrapolation. REFERENCE_TIME_S
+# is used only when no window is set (a figure drawn outside a bulk run).
+# Cells whose record stops short are dropped, never extrapolated.
+# 'Uref' in column, metric and file names stands for this reading.
 # --------------------------------------------------------------------- #
 REFERENCE_TIME_S: float = 100.0
+
+
+def reference_time() -> float:
+    """Time after the pulse at which uptake is read (s)."""
+    return float(utils.UPTAKE_WINDOW_S) if utils.UPTAKE_WINDOW_S else REFERENCE_TIME_S
+
+
+def _ref(t: Optional[float]) -> float:
+    return reference_time() if t is None else float(t)
 
 # The rule used by every uptake figure and by the kinetics table.
 # This is the single point of control: change this line and the whole
@@ -632,8 +652,7 @@ def measure_uptake_at_reference_time(grouped_data: Dict,
                                      fate_states: Tuple[str, ...] = (
                                          ANALYSIS_FATE_STATES),
                                      rule: str = DEFAULT_RUNAWAY_RULE,
-                                     reference_time_s: float = (
-                                         REFERENCE_TIME_S)
+                                     reference_time_s: Optional[float] = None
                                      ) -> Tuple[np.ndarray, Dict[str, int]]:
     """
     Return the volume-normalised uptake measured at a fixed time after
@@ -683,6 +702,7 @@ def measure_uptake_at_reference_time(grouped_data: Dict,
         post-pulse trace in the pickle) and 'short_record' (record ends
         before `reference_time_s`).
     """
+    reference_time_s = _ref(reference_time_s)
     canonical = _resolve_region(region)
 
     # Column holding the volume-normalised trace for this region.
@@ -715,20 +735,19 @@ def measure_uptake_at_reference_time(grouped_data: Dict,
 
 def attach_uptake_reference_time_columns(grouped_data: Dict,
                                          mechanics_df: pd.DataFrame,
-                                         reference_time_s: float = (
-                                             REFERENCE_TIME_S)
+                                         reference_time_s: Optional[float] = None
                                          ) -> pd.DataFrame:
     """
     Add the per-cell reference-time uptake as two new columns on a copy
     of `mechanics_df`:
 
-        Uptake_Body_VolNorm_U100
-        Uptake_Prot_VolNorm_U100
+        Uptake_Body_VolNorm_Uref
+        Uptake_Prot_VolNorm_Uref
 
     `measure_uptake_at_reference_time` returns a flat array for one
     region/pulse-arm/cohort combination and discards the
     (Experiment_Folder, Trap_ID) key needed to join the value back onto
-    a specific row. This function keeps the key, so U(100 s) can sit
+    a specific row. This function keeps the key, so U(t_ref) can sit
     next to the fitted amplitude A as an ordinary mechanics_df column
     and be used in a correlation figure the same way A is.
 
@@ -750,7 +769,7 @@ def attach_uptake_reference_time_columns(grouped_data: Dict,
         The full mechanics_results_all_traps table.
     reference_time_s : float
         Time after the pulse at which to read the trace. Defaults to
-        the module-wide `REFERENCE_TIME_S`, so a figure built with this
+        `reference_time()` (the run's common post-pulse window), so a figure built with this
         function's default and the kinetics table always describe the
         same instant unless a caller deliberately overrides both.
 
@@ -760,9 +779,10 @@ def attach_uptake_reference_time_columns(grouped_data: Dict,
         A copy of `mechanics_df` with the two new columns appended.
         `mechanics_df` itself is not modified.
     """
+    reference_time_s = _ref(reference_time_s)
     df = mechanics_df.copy()
-    region_to_col = {'Body': 'Uptake_Body_VolNorm_U100',
-                     'Protrusion': 'Uptake_Prot_VolNorm_U100'}
+    region_to_col = {'Body': 'Uptake_Body_VolNorm_Uref',
+                     'Protrusion': 'Uptake_Prot_VolNorm_Uref'}
     for out_col in region_to_col.values():
         df[out_col] = np.nan
 
@@ -788,8 +808,7 @@ def attach_uptake_reference_time_columns(grouped_data: Dict,
 
 def attach_uptake_dilution_check_columns(grouped_data: Dict,
                                          mechanics_df: pd.DataFrame,
-                                         reference_time_s: float = (
-                                             REFERENCE_TIME_S)
+                                         reference_time_s: Optional[float] = None
                                          ) -> pd.DataFrame:
     """
     Add four columns to a copy of `mechanics_df`, needed to check whether
@@ -846,7 +865,7 @@ def attach_uptake_dilution_check_columns(grouped_data: Dict,
         The full mechanics_results_all_traps table.
     reference_time_s : float
         Time after the pulse at which to read every quantity. Defaults
-        to REFERENCE_TIME_S so this lines up with the U100 columns from
+        to reference_time() so this lines up with the Uref columns from
         `attach_uptake_reference_time_columns` at the same instant.
 
     Returns
@@ -854,6 +873,7 @@ def attach_uptake_dilution_check_columns(grouped_data: Dict,
     DataFrame
         A copy of `mechanics_df` with the four columns appended.
     """
+    reference_time_s = _ref(reference_time_s)
     df = mechanics_df.copy()
     out_cols = ('Uptake_Prot_VolAtRef_um3', 'Uptake_Body_VolAtRef_um3',
                'Uptake_Prot_RawCorrected', 'Uptake_Body_RawCorrected')
@@ -1166,6 +1186,9 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
                     continue
                 t_ok = t_pulse_aligned[m]
                 y_ok = y[m] - baseline
+                window = utils.UPTAKE_WINDOW_S
+                if window is not None and t_ok[-1] < window - 1e-6:
+                    continue      # shorter than the common window: left out
                 traces[cond_key][region].append((t_ok, y_ok))
                 all_post_ends.append(float(t_ok[-1]))  # most positive
 
@@ -1180,7 +1203,12 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
     # post-pulse ends, so a couple of very long-tracked cells don't
     # stretch the axis.  The `min_frac_contributing` trim below drops
     # bins that fall past the point where too few cells remain.
-    t_max = float(np.percentile(all_post_ends, 95)) if all_post_ends else 0.0
+    # With a common window (utils.UPTAKE_WINDOW_S) every condition runs
+    # from 0 to the window, which every cell shown reaches.
+    if utils.UPTAKE_WINDOW_S is not None:
+        t_max = float(utils.UPTAKE_WINDOW_S)
+    else:
+        t_max = float(np.percentile(all_post_ends, 95)) if all_post_ends else 0.0
     if t_max <= 0:
         logger.warning("Mean uptake trace skipped: time grid collapsed.")
         return
@@ -1246,7 +1274,7 @@ def plot_thesis_mean_uptake_body_prot(grouped_data: Dict,
         # NEW: Inject resolved fonts into standard formatting functions
         ax.set_xlabel("Time since pulse (s)", fontsize=l_font)
         ax.set_title(region_titles[region], fontsize=t_font)
-        ax.set_xlim(left=0.0)
+        ax.set_xlim(0.0, t_max)
         ax.spines[['top', 'right']].set_visible(False)
         ax.tick_params(axis='both', labelsize=tk_font)
         ax.legend(frameon=False, loc='best', fontsize=leg_font)
@@ -1733,8 +1761,8 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
     from scipy import stats
     import matplotlib.pyplot as plt
 
-    if uptake_metric not in ('A', 'U100'):
-        raise ValueError(f"uptake_metric must be 'A' or 'U100', got "
+    if uptake_metric not in ('A', 'Uref'):
+        raise ValueError(f"uptake_metric must be 'A' or 'Uref', got "
                          f"{uptake_metric!r}.")
 
     if mechanics_df is None or mechanics_df.empty:
@@ -1774,19 +1802,19 @@ def plot_thesis_prepulse_correlations(mechanics_df: pd.DataFrame,
              'Uptake_Prot_VolNorm_R2_Flag', 'EP_only', True),
         ]
     else:
-        for req_col in ('Uptake_Body_VolNorm_U100',
-                        'Uptake_Prot_VolNorm_U100'):
+        for req_col in ('Uptake_Body_VolNorm_Uref',
+                        'Uptake_Prot_VolNorm_Uref'):
             if req_col not in df.columns:
                 logger.warning(
-                    "Pre-pulse correlations (U100) skipped: mechanics_df "
+                    "Pre-pulse correlations (Uref) skipped: mechanics_df "
                     f"has no {req_col} column. Call "
                     "attach_uptake_reference_time_columns() first.")
                 return
         outcome_cols = [
-            ('Uptake_Body_VolNorm_U100',
+            ('Uptake_Body_VolNorm_Uref',
              r"Body uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
-            ('Uptake_Prot_VolNorm_U100',
+            ('Uptake_Prot_VolNorm_Uref',
              r"Protrusion uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
         ]
@@ -1948,8 +1976,8 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
     from scipy import stats
     import matplotlib.pyplot as plt
 
-    if uptake_metric not in ('A', 'U100'):
-        raise ValueError(f"uptake_metric must be 'A' or 'U100', got "
+    if uptake_metric not in ('A', 'Uref'):
+        raise ValueError(f"uptake_metric must be 'A' or 'Uref', got "
                          f"{uptake_metric!r}.")
 
     if mechanics_df is None or mechanics_df.empty:
@@ -1991,19 +2019,19 @@ def plot_thesis_mi_whole_correlations(mechanics_df: pd.DataFrame,
              'Uptake_Prot_VolNorm_R2_Flag', 'EP_only', True),
         ]
     else:
-        for req_col in ('Uptake_Body_VolNorm_U100',
-                        'Uptake_Prot_VolNorm_U100'):
+        for req_col in ('Uptake_Body_VolNorm_Uref',
+                        'Uptake_Prot_VolNorm_Uref'):
             if req_col not in df.columns:
                 logger.warning(
-                    "MI-whole correlations (U100) skipped: mechanics_df "
+                    "MI-whole correlations (Uref) skipped: mechanics_df "
                     f"has no {req_col} column. Call "
                     "attach_uptake_reference_time_columns() first.")
                 return
         outcome_cols = [
-            ('Uptake_Body_VolNorm_U100',
+            ('Uptake_Body_VolNorm_Uref',
              r"Body uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
-            ('Uptake_Prot_VolNorm_U100',
+            ('Uptake_Prot_VolNorm_Uref',
              r"Protrusion uptake $U(100\mathrm{s})$ (a.u./$\mathrm{\mu m}^{3}$)",
              None, 'EP_only', True),
         ]
@@ -2169,8 +2197,8 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
     from scipy import stats
     import matplotlib.pyplot as plt
 
-    if uptake_metric not in ('A', 'U100'):
-        raise ValueError(f"uptake_metric must be 'A' or 'U100', got "
+    if uptake_metric not in ('A', 'Uref'):
+        raise ValueError(f"uptake_metric must be 'A' or 'Uref', got "
                          f"{uptake_metric!r}.")
 
     if mechanics_df is None or mechanics_df.empty:
@@ -2197,18 +2225,18 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
         xlabel_unit = r"  (a.u. / $\mathrm{\mu m}^{3}$)"
         x_log = True
     else:
-        for req_col in ('Uptake_Body_VolNorm_U100',
-                        'Uptake_Prot_VolNorm_U100'):
+        for req_col in ('Uptake_Body_VolNorm_Uref',
+                        'Uptake_Prot_VolNorm_Uref'):
             if req_col not in df.columns:
                 logger.warning(
-                    "Uptake-vs-protlength (U100) skipped: mechanics_df "
+                    "Uptake-vs-protlength (Uref) skipped: mechanics_df "
                     f"has no {req_col} column. Call "
                     "attach_uptake_reference_time_columns() first.")
                 return
         region_spec = {
-            'Body': ('Uptake_Body_VolNorm_U100', None,
+            'Body': ('Uptake_Body_VolNorm_Uref', None,
                      r"Body uptake $U(100\mathrm{s})$"),
-            'Prot': ('Uptake_Prot_VolNorm_U100', None,
+            'Prot': ('Uptake_Prot_VolNorm_Uref', None,
                      r"Protrusion uptake $U(100\mathrm{s})$"),
         }
         xlabel_unit = r"  (a.u. / $\mathrm{\mu m}^{3}$)"
@@ -2321,7 +2349,7 @@ def plot_thesis_uptake_vs_prot_length(mechanics_df: pd.DataFrame,
         fig.legend(handles, labels, loc='lower center', ncol=2,
                    bbox_to_anchor=(0.5, -0.08), frameon=False, fontsize=legend_size)
 
-    metric_label = 'uptake plateau A' if uptake_metric == 'A' else 'U(100s)'
+    metric_label = 'uptake plateau A' if uptake_metric == 'A' else f'U({reference_time():g} s)'
     fig.suptitle(f"{treatment} — {metric_label} vs max pre-pulse "
                  "protrusion length",
                  y=1.02, fontweight='bold', fontsize=title_size)
@@ -2655,7 +2683,7 @@ def build_uptake_kinetics_table(mechanics_df: pd.DataFrame,
                                 regions: Tuple[str, ...] = ('Body',
                                                             'Protrusion'),
                                 grouped_data: Optional[Dict] = None,
-                                reference_time_s: float = REFERENCE_TIME_S
+                                reference_time_s: Optional[float] = None
                                 ) -> pd.DataFrame:
     """
     Build the Chapter 3 uptake-kinetics table as a tidy DataFrame, one
@@ -2697,6 +2725,7 @@ def build_uptake_kinetics_table(mechanics_df: pd.DataFrame,
     median / q25 / q75 / n per pulse arm; p_MannWhitney; Cliffs_delta;
     and candidates / gate_pass / runaway per pulse arm.
     """
+    reference_time_s = _ref(reference_time_s)
     if rule not in VALID_RUNAWAY_RULES:
         raise ValueError(f"Unknown runaway rule {rule!r}; expected one of "
                          f"{VALID_RUNAWAY_RULES}.")
@@ -2865,7 +2894,7 @@ def format_uptake_kinetics_latex(table: pd.DataFrame,
         elif descriptor == 'I_ref':
             # Direct readout, not a fitted parameter.  Named separately
             # so the reader is not tempted to read it as an asymptote.
-            t_ref = float(row.get('Reference_Time_s', REFERENCE_TIME_S))
+            t_ref = float(row.get('Reference_Time_s', reference_time()))
             printed = (r'uptake at \SI{' + f'{t_ref:g}'
                        + r'}{\second}')
         else:
@@ -2949,7 +2978,7 @@ def write_uptake_kinetics_table(mechanics_df: pd.DataFrame,
                                 rule: str = DEFAULT_RUNAWAY_RULE,
                                 filename_stem: Optional[str] = None,
                                 grouped_data: Optional[Dict] = None,
-                                reference_time_s: float = REFERENCE_TIME_S
+                                reference_time_s: Optional[float] = None
                                 ) -> pd.DataFrame:
     """
     Build the table, write both the tidy CSV and the LaTeX source, and
@@ -2964,6 +2993,7 @@ def write_uptake_kinetics_table(mechanics_df: pd.DataFrame,
     under a different rule produces a differently named pair of files
     rather than silently overwriting the last one.
     """
+    reference_time_s = _ref(reference_time_s)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -3016,7 +3046,7 @@ def build_uptake_correlation_sweep_table(
         uptake_metric: str = 'A',
         rule: str = DEFAULT_RUNAWAY_RULE,
         fate_states: Tuple[str, ...] = ANALYSIS_FATE_STATES,
-        reference_time_s: float = REFERENCE_TIME_S,
+        reference_time_s: Optional[float] = None,
         include_dilution_check: bool = False,
         points_out: Optional[list] = None) -> pd.DataFrame:
     """
@@ -3026,12 +3056,12 @@ def build_uptake_correlation_sweep_table(
 
     Parameters
     ----------
-    uptake_metric : {'A', 'U100'}
+    uptake_metric : {'A', 'Uref'}
         'A' reproduces the numbers as fitted (extrapolated amplitude).
-        'U100' recomputes every row against the reference-time uptake
+        'Uref' recomputes every row against the reference-time uptake
         instead; this is the rerun requested for the whole-trace-slope
         row in §3.9 and Discussion, and is offered for every other row
-        for consistency. If 'U100' and `mechanics_df` does not already
+        for consistency. If 'Uref' and `mechanics_df` does not already
         carry the reference-time columns, they are attached here from
         `grouped_data` (which must then be supplied).
     include_dilution_check : bool, default False
@@ -3054,18 +3084,19 @@ def build_uptake_correlation_sweep_table(
     n, Uptake_Metric — one row per predictor/region/arm combination,
     ready to write out with `.to_csv()`.
     """
-    if uptake_metric not in ('A', 'U100'):
-        raise ValueError(f"uptake_metric must be 'A' or 'U100', got "
+    reference_time_s = _ref(reference_time_s)
+    if uptake_metric not in ('A', 'Uref'):
+        raise ValueError(f"uptake_metric must be 'A' or 'Uref', got "
                          f"{uptake_metric!r}.")
 
     df = mechanics_df
-    if uptake_metric == 'U100':
-        has_cols = {'Uptake_Body_VolNorm_U100',
-                    'Uptake_Prot_VolNorm_U100'}.issubset(df.columns)
+    if uptake_metric == 'Uref':
+        has_cols = {'Uptake_Body_VolNorm_Uref',
+                    'Uptake_Prot_VolNorm_Uref'}.issubset(df.columns)
         if not has_cols:
             if grouped_data is None:
                 raise ValueError(
-                    "uptake_metric='U100' needs either mechanics_df with "
+                    "uptake_metric='Uref' needs either mechanics_df with "
                     "the reference-time columns already attached, or "
                     "grouped_data to attach them from.")
             df = attach_uptake_reference_time_columns(
@@ -3085,7 +3116,7 @@ def build_uptake_correlation_sweep_table(
                 grouped_data, df, reference_time_s=reference_time_s)
 
     df = df[df['Treatment'] == treatment].copy()
-    y_suffix = 'A' if uptake_metric == 'A' else 'U100'
+    y_suffix = 'A' if uptake_metric == 'A' else 'Uref'
     y_cols = {'Body': f'Uptake_Body_VolNorm_{y_suffix}',
              'Protrusion': f'Uptake_Prot_VolNorm_{y_suffix}'}
 
@@ -3098,7 +3129,7 @@ def build_uptake_correlation_sweep_table(
         cohort — reused rather than re-derived, so this table cannot
         drift from the figures and the kinetics table the way the
         hand-assembled version of this comparison once did (see
-        `build_uptake_kinetics_table`). For 'U100' there is no R2 or
+        `build_uptake_kinetics_table`). For 'Uref' there is no R2 or
         runaway gate to apply (see `attach_uptake_reference_time_
         columns`), so membership and fate are applied directly.
         """
@@ -3143,47 +3174,32 @@ def build_uptake_correlation_sweep_table(
 
     rows = []
 
-    # --- Geometric checks: body volume, protrusion length (pooled) ----
-    for region, xcol in (('Body', 'Cell_Body_Volume_PrePulse_um3'),
-                         ('Protrusion', 'Max_Prot_length_PrePulse_um')):
-        sub = _uptake_cohort(region, arm=None)
-        rows.append(_spearman_row(
-            'Body volume' if region == 'Body' else 'Protrusion length',
-            xcol, y_cols[region], region, None, sub))
-
-    # --- Whole-trace linear slope, by region and arm -------------------
-    for region in ('Body', 'Protrusion'):
-        for arm in PULSE_ORDER:
-            sub = _uptake_cohort(region, arm=arm)
-            sub = sub[utils.flag_mask(sub['MI_Whole_R2_Flag'])]
-            rows.append(_spearman_row(
-                'Whole-trace slope m', 'MI_Whole_Linear_Slope',
-                y_cols[region], region, arm, sub))
-
-    # --- Trap ID (protrusion) and pre-pulse viscoelastic parameters
-    # (body), for every pulse present.  (These were once quoted for
-    # 100 us only, because 5 ms had too few cells; an arm with too few
-    # cells now simply gets rho = p = NaN and its n.) ----------------------
+    # --- Every predictor against both regions, per pulse condition --------
+    # (Pooling the pulses would mix their very different uptake levels into
+    # the correlation, so there is no pooled column. E1 and eta2 exist only
+    # for the models that have them and are left out.)
     ep_here = df[(df['Treatment'] == treatment) & (df['Condition_Type'] == 'EP')]
     arms_present = [a for a in PULSE_ORDER
                     if (_arm_series(ep_here) == a).any()]
-    for arm in arms_present:
-        sub = _uptake_cohort('Protrusion', arm=arm)
-        rows.append(_spearman_row('Trap ID', 'Trap_ID',
-                                  y_cols['Protrusion'], 'Protrusion',
-                                  arm, sub))
-
-    for arm in arms_present:
-        body = _uptake_cohort('Body', arm=arm)
-        body = body[utils.flag_mask(body['PrePulse_Visco_R2_Flag'])]
-        for pcol, plabel in (('PrePulse_E_Pa', 'Pre-pulse E'),
-                             ('PrePulse_E1_Pa', 'Pre-pulse E1'),
-                             ('PrePulse_eta1_Pa_s', 'Pre-pulse eta1'),
-                             ('PrePulse_eta2_Pa_s', 'Pre-pulse eta2'),
-                             ('PrePulse_Tau_s', 'Pre-pulse tau')):
-            if pcol in body.columns:
-                rows.append(_spearman_row(plabel, pcol, y_cols['Body'],
-                                          'Body', arm, body))
+    predictors = (
+        ('Trap ID', 'Trap_ID', None),
+        ('Protrusion length', 'Max_Prot_length_PrePulse_um', None),
+        ('Body volume', 'Cell_Body_Volume_PrePulse_um3', None),
+        ('Whole-trace slope m', 'MI_Whole_Linear_Slope', 'MI_Whole_R2_Flag'),
+        ('Pre-pulse E', 'PrePulse_E_Pa', 'PrePulse_Visco_R2_Flag'),
+        ('Pre-pulse eta1', 'PrePulse_eta1_Pa_s', 'PrePulse_Visco_R2_Flag'),
+        ('Pre-pulse tau', 'PrePulse_Tau_s', 'PrePulse_Visco_R2_Flag'),
+    )
+    for plabel, pcol, flag in predictors:
+        if pcol not in df.columns:
+            continue
+        for region in ('Protrusion', 'Body'):
+            for arm in arms_present:
+                sub = _uptake_cohort(region, arm=arm)
+                if flag is not None and flag in sub.columns:
+                    sub = sub[utils.flag_mask(sub[flag])]
+                rows.append(_spearman_row(plabel, pcol, y_cols[region],
+                                          region, arm, sub))
 
     # --- Dilution check: is the whole-trace-slope correlation real, or
     # an artifact of dividing by a volume that grows over the same
@@ -3287,7 +3303,7 @@ _MATRIX_PREDICTOR_LABEL = {
     'Pre-pulse eta2': r'Pre-pulse $\eta_2$',
     'Pre-pulse tau': r'Pre-pulse $\tau$',
 }
-_MATRIX_METRIC_LABEL = {'A': 'Plateau $A$', 'U100': f'Uptake at {REFERENCE_TIME_S:g} s'}
+_MATRIX_METRIC_LABEL = {'A': 'Plateau $A$', 'Uref': 'Uptake at {t:g} s'}   # {t}: reference_time()
 _MATRIX_ALPHA = 0.05
 _MATRIX_MAX_AREA = 150.0          # pt², dot area at |rho| = 1
 
@@ -3299,7 +3315,7 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
     """
     Dot matrix of the uptake correlation sweep (build_uptake_correlation_
     sweep_table), one column group per uptake metric in `tables`
-    ({'A': table, 'U100': table}).
+    ({'A': table, 'Uref': table}).
     """
     import matplotlib.lines as mlines
     frames = [t.assign(Uptake_Metric=m) for m, t in tables.items()
@@ -3376,7 +3392,7 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
     # metric headers above the pulse labels
     for mtr in metrics:
         xs = [x_of[k] for k in col_keys if k[0] == mtr]
-        ax.annotate(_MATRIX_METRIC_LABEL.get(mtr, mtr),
+        ax.annotate(_MATRIX_METRIC_LABEL.get(mtr, mtr).format(t=reference_time()),
                     xy=((np.mean(xs) - lo) / (hi - lo), 1.0), xycoords='axes fraction',
                     xytext=(0, 6), textcoords='offset points',
                     ha='center', va='bottom', fontsize=9, fontweight='bold')
@@ -3435,13 +3451,13 @@ def plot_uptake_correlation_scatter(points: list, output_dir: Path, treatment: s
                  + ('pooled' if arm == 'pooled' else _pretty_duration(arm)))
         panels.append(dict(df=pts, x='x', y='y', title=title,
                            xlabel=_SCATTER_X_LABEL.get(xcol, xcol),
-                           ylabel=('Uptake plateau A' if metric == 'A' else 'Uptake at 100 s')
+                           ylabel=('Uptake plateau A' if metric == 'A' else f'Uptake at {reference_time():g} s')
                                   + f" ({str(rec['Region']).lower()})",
                            logx=xcol in _LOG_X, rho=rec['rho'], p=rec['p'],
                            colour_of=lambda a, t=treatment: _condition_color(a, t),
                            marker_of=utils.protocol_marker,
                            label_of=lambda a: CONDITION_LABEL[a]))
-    name = "Uptake_plateau" if metric == 'A' else "Uptake_at_100s"
+    name = "Uptake_plateau" if metric == 'A' else "Uptake_at_common_time"
     return questions.scatter_grid(
         panels, Path(output_dir) / f"Uptake_vs_mechanics_scatter_{name}_{treatment}.pdf",
         note="Spearman ρ, p (uncorrected, as in the matrix) and n per panel.")
@@ -3453,11 +3469,17 @@ def register_uptake_plots(grouped_data: Dict,
                             output_dir: Path,
                             treatments: Tuple[str, ...] = ('WT',)) -> None:
     """
-    Runner exposing all three uptake plots with matched error handling.
+    Runner for the volume-normalised uptake figures and tables.
 
-    Called from mfae/bulk/run.py after the mechanics dataframe
-    is written.  Iterates over the supplied treatments so that CytD
-    figures can be produced by passing `treatments=('WT', 'CytD')`.
+    The uptake traces do not plateau within the recording, so the
+    exponential fits (plateau A, tau) are extrapolations: the run makes
+    no figure or table from them any more (the functions are kept for
+    old analyses: plot_thesis_mean_uptake_by_fit_subset,
+    plot_thesis_uptake_amplitude_per_trap, plot_thesis_uptake_bestfit_
+    multipanel, write_uptake_kinetics_table and every uptake_metric='A'
+    variant). Uptake is read off each trace at the common post-pulse
+    time instead (reference_time(); 'Uref'), and the mean traces are
+    drawn over that common window for every condition.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -3469,132 +3491,57 @@ def register_uptake_plots(grouped_data: Dict,
             logger.error(f"Uptake plot '{label}' failed: {e}",
                          exc_info=False)
 
-    # Reference-time uptake columns (U100), attached once here rather
-    # than inside each correlation figure, so every U100 caller below
-    # reads off the same values and a re-run under a different
-    # reference_time_s only requires changing this one line.
-    mechanics_df_u100 = attach_uptake_reference_time_columns(
+    # Reference-time uptake columns (Uref), attached once so every caller
+    # below reads off the same values.
+    mechanics_df_uref = attach_uptake_reference_time_columns(
         grouped_data, mechanics_df)
 
     for treatment in treatments:
-        # --- Mean trace: two variants ---------------------------------
-        # Default (loose): all EP + fate cells, so the population shape
-        # isn't skewed by dropping cells whose mechanics fit happens to
-        # be poor.  Strict: MI + PrePulse cohort, matching the
-        # correlation figures.
-        # --- Mean trace ------------------------------------------------
-        # Analysis cohort throughout: intact, per-region uptake R2 gate,
-        # runaway exclusion under DEFAULT_RUNAWAY_RULE.  Same cells as
-        # the kinetics table below, so the two always agree on cohort.
+        # --- Mean trace over the common window -------------------------
+        # Intact cells, no fit-quality gate (a gate on a fit that does not
+        # describe the data would select cells for the wrong reason).
         _try(f"Mean uptake trace ({treatment})",
-            plot_thesis_mean_uptake_body_prot,  # Uncalled function reference
-            grouped_data, mechanics_df, output_dir, 
-            treatment=treatment,
-            filename_suffix='',
-            title_fontsize=12,                  # Font arguments passed as keyword args
-            label_fontsize=12,
-            tick_fontsize=12,
-            legend_fontsize=12)
+             plot_thesis_mean_uptake_body_prot,
+             grouped_data, mechanics_df, output_dir,
+             treatment=treatment, require_uptake_flag=False, runaway_rule='none',
+             filename_suffix='', title_fontsize=12, label_fontsize=12,
+             tick_fontsize=12, legend_fontsize=12)
 
-        # Supplementary: every cell in the intact cohort, split into
-        # analysed / runaway / R2-failed, so the gates above are visible
-        # rather than silent.
-        _try(f"Uptake trace by fit subset ({treatment})",
-             plot_thesis_mean_uptake_by_fit_subset,
-             grouped_data, mechanics_df, output_dir, treatment=treatment,
-             filename_suffix='')
-
-        # --- Amplitude vs Trap ID -------------------------------------
-        _try(f"Uptake amplitude per trap ({treatment})",
-             plot_thesis_uptake_amplitude_per_trap,
-             mechanics_df, output_dir, treatment=treatment,
-             filename_suffix='')
-
-        # --- Correlations: three figures, each against both uptake
-        # metrics (A and U100) -------------------------------------------
-        # PrePulse-visco parameters → PrePulse R² gate; uptake gated by
-        #   its own R² + runaway rule for 'A', ungated for 'U100'.
-        # MI whole-trace descriptors → MI R² gate; uptake as above.
-        # Uptake vs pre-pulse protrusion length: no mechanics gate
-        #   (only uptake's own gate for 'A'), on the natural EP cohort.
-        # The 'A' calls use the original mechanics_df; the 'U100' calls
-        # use the copy with the reference-time columns attached above.
-        _try(f"Pre-pulse correlations, A ({treatment})",
+        # --- Correlations against the uptake at the common time ---------
+        _try(f"Pre-pulse correlations ({treatment})",
              plot_thesis_prepulse_correlations,
-             mechanics_df, output_dir, treatment=treatment,
-             uptake_metric='A')
-        _try(f"Pre-pulse correlations, U100 ({treatment})",
-             plot_thesis_prepulse_correlations,
-             mechanics_df_u100, output_dir, treatment=treatment,
-             uptake_metric='U100')
-        _try(f"MI whole-trace correlations, A ({treatment})",
+             mechanics_df_uref, output_dir, treatment=treatment,
+             uptake_metric='Uref')
+        _try(f"MI whole-trace correlations ({treatment})",
              plot_thesis_mi_whole_correlations,
-             mechanics_df, output_dir, treatment=treatment,
-             uptake_metric='A')
-        _try(f"MI whole-trace correlations, U100 ({treatment})",
-             plot_thesis_mi_whole_correlations,
-             mechanics_df_u100, output_dir, treatment=treatment,
-             uptake_metric='U100')
-        _try(f"Uptake vs protrusion length, A ({treatment})",
+             mechanics_df_uref, output_dir, treatment=treatment,
+             uptake_metric='Uref')
+        _try(f"Uptake vs protrusion length ({treatment})",
              plot_thesis_uptake_vs_prot_length,
-             mechanics_df, output_dir, treatment=treatment,
-             uptake_metric='A')
-        _try(f"Uptake vs protrusion length, U100 ({treatment})",
-             plot_thesis_uptake_vs_prot_length,
-             mechanics_df_u100, output_dir, treatment=treatment,
-             uptake_metric='U100')
-
-        # --- Best-fit multipanel --------------------------------------
-        _try(f"Uptake best-fit multipanel ({treatment})",
-             plot_thesis_uptake_bestfit_multipanel,
-             grouped_data, mechanics_df, output_dir, treatment=treatment,
-             require_mi_flag=True, require_prepulse_flag=False,
-             filename_suffix='')
-
-        # --- Uptake-kinetics table ------------------------------------
-        # Same cohort and same runaway rule as every figure above.
-        _try(f"Uptake kinetics table ({treatment})",
-             write_uptake_kinetics_table,
-             mechanics_df, output_dir, treatment=treatment,
-             grouped_data=grouped_data)
-
-        # --- Correlation-sweep table, both metrics ---------------------
-        # The CSV every §3.9 / Discussion Spearman number and the two
-        # SI correlation tables should be copied from, rather than read
-        # off a figure-panel text box by eye.
-        _try(f"Correlation sweep table, A ({treatment})",
+             mechanics_df_uref, output_dir, treatment=treatment,
+             uptake_metric='Uref')
+        _try(f"Correlation sweep table ({treatment})",
              write_uptake_correlation_sweep_table,
-             mechanics_df, output_dir, treatment=treatment,
-             uptake_metric='A')
-        _try(f"Correlation sweep table, U100 ({treatment})",
-             write_uptake_correlation_sweep_table,
-             mechanics_df_u100, output_dir, treatment=treatment,
-             uptake_metric='U100')
+             mechanics_df_uref, output_dir, treatment=treatment,
+             uptake_metric='Uref')
 
-        # --- The sweep as one dot matrix ---------------------------------
+        # --- The sweep as one dot matrix, and the scatter behind it --------
         def _matrix():
-            points = {'A': [], 'U100': []}
-            tables = {
-                'A': build_uptake_correlation_sweep_table(
-                    mechanics_df, treatment=treatment, uptake_metric='A',
-                    points_out=points['A']),
-                'U100': build_uptake_correlation_sweep_table(
-                    mechanics_df_u100, treatment=treatment, uptake_metric='U100',
-                    points_out=points['U100']),
-            }
-            plot_uptake_correlation_matrix(tables, output_dir, treatment=treatment)
-            # Supplementary: the scatter behind every dot of the matrix.
-            for metric, pts in points.items():
-                plot_uptake_correlation_scatter(pts, output_dir, treatment, metric)
+            points = []
+            table = build_uptake_correlation_sweep_table(
+                mechanics_df_uref, treatment=treatment, uptake_metric='Uref',
+                points_out=points)
+            plot_uptake_correlation_matrix({'Uref': table}, output_dir, treatment=treatment)
+            plot_uptake_correlation_scatter(points, output_dir, treatment, 'Uref')
         _try(f"Correlation matrix ({treatment})", _matrix)
 
         # --- Dilution check ----------------------------------------------
-        # Tests whether the whole-trace-slope vs U100 correlation is a
+        # Tests whether the whole-trace-slope vs Uref correlation is a
         # real effect or an artifact of dividing by a protrusion volume
         # that grows over the same window (see
         # attach_uptake_dilution_check_columns for the full argument).
         _try(f"Correlation sweep, dilution check ({treatment})",
              write_uptake_correlation_sweep_table,
              mechanics_df, output_dir, treatment=treatment,
-             uptake_metric='U100', grouped_data=grouped_data,
+             uptake_metric='Uref', grouped_data=grouped_data,
              include_dilution_check=True)

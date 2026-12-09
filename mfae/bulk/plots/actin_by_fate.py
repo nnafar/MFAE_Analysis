@@ -172,11 +172,30 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
             "Paired actin (by fate) plot skipped: no EP cells pass filter.")
         return
 
+    # Windows compared. With the window columns (mechanics.attach_actin_
+    # pulse_windows): mean actin over equal windows of W s just before and
+    # just after the pulse, every cell covering both in full. Without them
+    # (older tables): the mean over the whole recording before the pulse vs
+    # the whole recording after it.
+    use_windows = all(f'Actin_{r}_{w}Window_F0Norm' in mechanics_df.columns
+                      for r in ('Body', 'Prot') for w in ('Before', 'After'))
+    window_s = None
+    if use_windows:
+        ws = pd.to_numeric(mechanics_df.get('Actin_Window_s'), errors='coerce').dropna()
+        window_s = float(ws.iloc[0]) if len(ws) else None
+        use_windows = window_s is not None
+    if use_windows:
+        for region in ('Body', 'Prot'):
+            df[f'Actin_{region}_PrePulse_F0Norm'] = df[f'Actin_{region}_BeforeWindow_F0Norm']
+            df[f'Actin_{region}_PostPulse_F0Norm'] = df[f'Actin_{region}_AfterWindow_F0Norm']
+
     # Aspiration-only control: the same cells' actin before and after the
-    # typical pulse time (mechanics.actin_control_split), shown first.
+    # typical pulse time, shown first.
     asp = mechanics_df.loc[mechanics_df['Condition_Type'] == 'ASP'].copy()
     for region in ('Body', 'Prot'):
-        for a, b in (('PrePulse', 'ControlBefore'), ('PostPulse', 'ControlAfter')):
+        pairs = ((('PrePulse', 'BeforeWindow'), ('PostPulse', 'AfterWindow')) if use_windows
+                 else (('PrePulse', 'ControlBefore'), ('PostPulse', 'ControlAfter')))
+        for a, b in pairs:
             src = f'Actin_{region}_{b}_F0Norm'
             asp[f'Actin_{region}_{a}_F0Norm'] = asp[src] if src in asp.columns else np.nan
     asp['Fate_Status'] = _ASP_FATE
@@ -246,7 +265,7 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
                 parts = _arm_label(dur).split(', ')
                 head = ', '.join(parts[:2])
                 block_labels.append((cursor + 0.5, '\n'.join([head] + parts[2:] + [_FATE_TICK_LABEL[fate]])))
-                xticklabels.extend(["pre", "post"])
+                xticklabels.extend(["before", "after"])
             cursor += 2.6  # duration-block width
         cursor += 1.6 + 2.4  # extra gap between treatments
 
@@ -435,6 +454,13 @@ def plot_thesis_actin_prepulse_vs_postpulse_paired_by_fate(
     if xticks:
         bottom_ax.set_xlim(min(xticks) - 0.7, max(xticks) + 0.7)
 
+    if use_windows:
+        what = (f"mean actin over {window_s:.0f} s just before vs {window_s:.0f} s just after the pulse "
+                "(aspiration only: around the typical pulse time); every cell covers both windows")
+    else:
+        what = ("mean actin over the whole recording before the pulse vs the whole recording "
+                "after it (no common window in this table)")
+    fig.suptitle(f"Actin before vs after the pulse: {what}", fontsize=8.5)
     plt.tight_layout()
     utils.save_plot_pdf(
         output_dir / "Thesis_EP_Actin_PrePost_Paired_ByFate.pdf"

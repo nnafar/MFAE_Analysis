@@ -441,6 +441,29 @@ def duration_rank(protocol: Any) -> int:
     return DURATION_ORDER.index(p)
 
 
+# Common time windows of this run, the same for every cell, treatment and
+# condition (set once by the bulk run, see mechanics.common_prepulse_duration
+# and mechanics.common_postpulse_duration):
+#   PREPULSE_WINDOW_S  length of the pre-pulse window (the last seconds before
+#                      the pulse; aspiration-only cells: the first seconds of
+#                      aspiration). Cells with less pre-pulse recording are
+#                      left out of every pre-pulse analysis.
+#   UPTAKE_WINDOW_S    length of the post-pulse window of the uptake curves;
+#                      uptake is read off every cell at this time
+#                      (Uptake_<region>_dFF0_at_T). Cells with a shorter
+#                      post-pulse recording are left out of the uptake curves.
+#   UPTAKE_PRE_S       seconds before the pulse shown on the uptake curves.
+PREPULSE_WINDOW_S: Optional[float] = None
+UPTAKE_WINDOW_S: Optional[float] = None
+UPTAKE_PRE_S: float = 30.0
+
+
+def set_common_windows(prepulse_s: Optional[float], uptake_s: Optional[float]) -> None:
+    global PREPULSE_WINDOW_S, UPTAKE_WINDOW_S
+    PREPULSE_WINDOW_S = None if prepulse_s is None else float(prepulse_s)
+    UPTAKE_WINDOW_S = None if uptake_s is None else float(uptake_s)
+
+
 # Pulse conditions of this run: voltage and duration, and the aspiration
 # pressure when the pulsed experiments use more than one ('50V_1ms',
 # '50V_1ms_1100Pa'). Several voltages of one duration (50, 100, 150 V at 1 ms)

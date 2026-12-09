@@ -18,7 +18,8 @@ PARTS: Dict[str, str] = {
     "wholetrace": "mechanics over the whole recording: model-free fits (linear, power law), "
                   "protrusion length by fate and around the pulse",
     "fate":       "fate (intact / ruptured) per pulse and per trap",
-    "uptake":     "dye uptake: mean traces, fits and kinetics, uptake vs mechanics, dye timing per region",
+    "uptake":     "dye uptake: mean traces over the common window, uptake at the common time per "
+                  "condition and per trap (vs E field), uptake vs mechanics, dye timing per region",
     "actin":      "actin: baseline, over time, around the pulse, before vs after, actin vs mechanics",
     "shape":      "cell size and solidity",
 }

@@ -43,7 +43,7 @@ def test_correlation_table_finds_planted_relation():
 def test_new_figures_are_core():
     for name in ("Creep_rate_before_vs_after_pulse.pdf", "Power_law_parameters_whole_recording.pdf",
                  "Parameter_correlation_matrix.pdf", "Uptake_over_time_by_region_WT.pdf",
-                 "Uptake_fit_parameters_by_region_WT.pdf", "Uptake_over_time_tip_and_pole_WT.pdf"):
+                 "Uptake_at_common_time_by_condition_WT.pdf", "Uptake_at_common_time_vs_trap_WT.pdf", "Uptake_over_time_tip_and_pole_WT.pdf"):
         assert layout.is_core(name), name
     assert not layout.is_core("Trap_position_heatmap_WT.pdf")
     # overlaps with the other uptake-over-time figures: extras only
@@ -81,7 +81,7 @@ def test_creep_fits_give_the_lines_behind_the_rates():
     ("Creep_rate_fits_per_cell_50V_1ms_intact.pdf", "Creep_rate_fits_per_cell"),
     ("Creep_rate_fits_per_cell_aspiration.pdf", "Creep_rate_fits_per_cell"),
     ("Parameter_correlation_scatter.pdf", "Parameter_correlations"),
-    ("Uptake_vs_mechanics_scatter_Uptake_at_100s_WT.pdf", "Uptake_vs_mechanics_correlations"),
+    ("Uptake_vs_mechanics_scatter_Uptake_at_common_time_WT.pdf", "Uptake_vs_mechanics_correlations"),
 ])
 def test_supplementary_figures_get_their_own_subfolder(name, sub):
     dest = layout.destination(("_staging", "4_Whole_Trace", "All_conditions", name))

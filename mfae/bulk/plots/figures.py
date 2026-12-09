@@ -2448,23 +2448,32 @@ def _actin_f0_trace(trap: bfh.TrapData, region: str):
 def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
                                               mechanics_df: pd.DataFrame,
                                               output_dir: Path,
-                                              global_asp_dur: Optional[float] = None) -> None:
+                                              global_pre_dur: Optional[float] = None) -> None:
     """
-    Mean ± SD of F0-normalised actin fluorescence during aspiration,
-    WT vs CytD, for the body and protrusion regions.
+    Actin before the pulse, over time: mean ± SEM of the F0-normalised actin
+    intensity I(t)/F0 from aspiration onset, body and protrusion, one line
+    per treatment and condition.
 
-    Body region is the primary panel (no geometric confound during
-    aspiration).  Protrusion is plotted alongside with a caveat: as L(t)
-    grows, protrusion actin gets stretched along a longer tube, so a
-    drop in the trace mixes actin content changes with geometric dilution.
-    The comparison remains valid across matched conditions.
+    What it shows: before the pulse every cell is only aspirated, so the
+    pulsed cells (intact and ruptured pooled, up to their pulse) should
+    overlap the aspiration-only cells of the same treatment; a difference
+    would mean the cohorts already differed before the pulse. Across
+    treatments it shows the effect of the treatment (e.g. CytD) on actin
+    during aspiration.
+
+    Window: the common pre-pulse window (utils.PREPULSE_WINDOW_S), the same
+    for every cell; only cells with at least that much recording before the
+    pulse (aspiration-only: of recording) are included, so each line is
+    averaged over the same cells from start to end.
+
+    The protrusion trace mixes actin content with geometric dilution as the
+    protrusion lengthens; the comparison holds between matched conditions.
     """
-    # Aspiration-only cells over the whole recording, and every pulse
-    # condition up to its pulse: before the pulse those cells are only
-    # aspirated, so their curves should overlap the aspiration-only one.
+    from mfae.bulk import mechanics as bm
     if mechanics_df is None or mechanics_df.empty:
         logger.warning("Actin trace plot skipped: empty mechanics_df.")
         return
+    window = global_pre_dur if global_pre_dur is not None else utils.PREPULSE_WINDOW_S
 
     keep = mechanics_df.loc[
         ((mechanics_df['Condition_Type'] == 'ASP') & (mechanics_df['Fate_Status'] == 'intact'))
@@ -2477,12 +2486,14 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
         return
 
     groups: Dict[Tuple[str, str], Dict[str, list]] = {}
-    max_t_seen: float = 0.0
+    longest = 0.0
     for gk, traps in grouped_data.items():
         for trap in traps or []:
             meta = trap.metadata
             key = (meta.full_path.name, trap.trap_id)
             if key not in accepted or meta.treatment not in _TREATMENT_ORDER:
+                continue
+            if window is not None and not bm.covers_prepulse_window(trap, window):
                 continue
             if meta.condition_type == 'ASP':
                 cond, t_pulse = utils.asp_key(meta.pressure), None
@@ -2497,39 +2508,34 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
                 t, y = _actin_f0_trace(trap, region)
                 if t is None:
                     continue
-                if t_pulse is not None:
-                    m = t < t_pulse
-                    t, y = t[m], y[m]
-                    if t.size < 5:
-                        continue
+                m = (t < t_pulse) if t_pulse is not None else np.ones(t.size, bool)
+                if window is not None:
+                    m &= t <= window
+                t, y = t[m], y[m]
+                if t.size < 5:
+                    continue
                 groups.setdefault((meta.treatment, cond), {'Body': [], 'Prot': []})[region].append((t, y))
-                if utils.is_asp_key(cond) and len(t) and t[-1] > max_t_seen:
-                    max_t_seen = float(t[-1])
-                elif not utils.is_asp_key(cond):
-                    max_t_seen = max(max_t_seen, float(t[-1]))
+                longest = max(longest, float(t[-1]))
 
-    t_cap = global_asp_dur if global_asp_dur is not None else max_t_seen
-    if t_cap <= 0 or not groups:
+    t_cap = window if window is not None else longest
+    if not t_cap or t_cap <= 0 or not groups:
         logger.warning("Actin trace plot skipped: no valid traces.")
         return
     common_t = np.linspace(0.0, t_cap, 60)
 
-    def _aggregate(traces, need_long):
-        stack = []
-        for t, y in traces:
-            if need_long and t[-1] < t_cap * 0.5:
-                continue   # too short to contribute
-            f = interp1d(t, y, bounds_error=False, fill_value=np.nan, assume_sorted=True)
-            stack.append(f(common_t))
+    def _aggregate(traces):
+        stack = [interp1d(t, y, bounds_error=False, fill_value=np.nan, assume_sorted=True)(common_t)
+                 for t, y in traces]
         if not stack:
             return None, None, 0
         arr = np.vstack(stack)
+        n_here = np.sum(np.isfinite(arr), axis=0)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            mu, sd = np.nanmean(arr, axis=0), np.nanstd(arr, axis=0)
-        n_here = np.sum(np.isfinite(arr), axis=0)
+            mu = np.nanmean(arr, axis=0)
+            se = np.nanstd(arr, axis=0, ddof=1) / np.sqrt(np.maximum(n_here, 1))
         mu[n_here < 3] = np.nan
-        return mu, sd, len(stack)
+        return mu, se, len(stack)
 
     def _order(k):
         t, c = k
@@ -2542,7 +2548,7 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
     for ax, region in zip(axes, ('Body', 'Prot')):
         for (treatment, cond) in sorted(groups, key=_order):
             is_asp = utils.is_asp_key(cond)
-            mu, sd, n = _aggregate(groups[(treatment, cond)][region], is_asp)
+            mu, se, n = _aggregate(groups[(treatment, cond)][region])
             if mu is None:
                 continue
             colour = utils.get_style_color(treatment, cond)
@@ -2552,21 +2558,24 @@ def plot_thesis_asp_actin_trace_by_condition(grouped_data: Dict,
             ax.plot(common_t, mu, color=colour, lw=1.6, ls='-' if is_asp else '--',
                     marker=utils.protocol_marker(cond), markevery=max(1, len(common_t) // 10),
                     markersize=utils.SYMBOL_SIZE * 0.8, label=f"{label} (n={n})")
-            ax.fill_between(common_t, mu - sd, mu + sd, color=colour, alpha=0.12, linewidth=0)
+            ax.fill_between(common_t, mu - se, mu + se, color=colour, alpha=0.15, linewidth=0)
 
         ax.axhline(1.0, color='0.6', lw=0.8, ls='--', zorder=0)
         ax.set_title(region_titles[region], fontsize=10)
         ax.set_xlabel("Time from aspiration onset (s)")
+        ax.set_xlim(0, t_cap)
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
 
-    axes[0].set_ylabel(r"Actin intensity $I(t)/F_0$")
+    axes[0].set_ylabel(r"Actin $I(t)/F_0$ (mean ± SEM)")
     axes[1].legend(frameon=False, fontsize=7, loc='center left', bbox_to_anchor=(1.02, 0.5))
-
+    fig.suptitle("Actin before the pulse" + (f" (common window, first {t_cap:.0f} s of aspiration)"
+                                              if window is not None else ""), fontsize=10)
     plt.tight_layout()
     utils.save_plot_pdf(output_dir / "Thesis_ASP_Actin_Trace_by_Condition.pdf")
     plt.close()
     logger.info("Actin trace plot written.")
+
 
 def plot_thesis_asp_actin_vs_mechanics(mechanics_df: pd.DataFrame,
                                         output_dir: Path,
@@ -3113,8 +3122,9 @@ def run_thesis_claim1_plots(grouped_data: Dict,
     del output_dir_map  # reserved
     output_dir.mkdir(parents=True, exist_ok=True)
     if parts.enabled('actin'):
-        plot_thesis_asp_actin_trace_by_condition(
-            grouped_data, mechanics_df, output_dir, global_asp_dur)
+        # The actin-over-time figure needs the pulsed cells as well, so the
+        # bulk run calls plot_thesis_asp_actin_trace_by_condition itself
+        # with every cell (this suite gets the aspiration-only cohort only).
         plot_thesis_asp_actin_vs_mechanics(mechanics_df, output_dir)
     if parts.enabled('aspiration'):
         plot_thesis_asp_trap_dependency(mechanics_df, output_dir)

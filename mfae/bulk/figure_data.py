@@ -597,16 +597,17 @@ def window_durations_from_bundle(grouped_data) -> Dict[str, Optional[float]]:
     instead of the common window and the figure will not match the one in
     the chapter.
 
-    The rule reproduced here is the pipeline's: within each group, take the
-    median trace duration over traps with at least 15 points, then take the
-    minimum of those medians across groups, so every group enters a
-    comparison with an equal-length trajectory.
+    The rules reproduced here are the pipeline's. 'asp' and 'whole': within
+    each group, the median trace duration over traps with at least 15
+    points, then the minimum of those medians across groups. 'pre': one
+    window for every cell, treatment and condition, the shortest pre-pulse
+    recording among the cells with at least mechanics.MIN_PREPULSE_S of it
+    (mechanics.common_prepulse_duration).
 
     Returns a dict with keys 'asp', 'pre' and 'whole', each in seconds or
     None when no group qualified.
     """
     asp_meds: List[float] = []
-    pre_meds: List[float] = []
     whole_meds: List[float] = []
 
     for group_key, traps in grouped_data.items():
@@ -624,21 +625,13 @@ def window_durations_from_bundle(grouped_data) -> Dict[str, Optional[float]]:
         if w_durs:
             whole_meds.append(float(np.median(w_durs)))
 
-        if ctype == "ASP":
-            if w_durs:
-                asp_meds.append(float(np.median(w_durs)))
-        elif ctype == "EP":
-            p_durs = []
-            for t in valid:
-                pf = t.metadata.pulse_frame
-                times = t.protrusion_data["Time_s"]
-                if 15 <= pf < len(times):
-                    p_durs.append(float(times[pf] - times[0]))
-            if p_durs:
-                pre_meds.append(float(np.median(p_durs)))
+        if ctype == "ASP" and w_durs:
+            asp_meds.append(float(np.median(w_durs)))
 
+    from mfae.bulk import mechanics as bm
+    pre, _kept, _out = bm.common_prepulse_duration(grouped_data)
     return {
         "asp":   min(asp_meds) if asp_meds else None,
-        "pre":   min(pre_meds) if pre_meds else None,
+        "pre":   pre,
         "whole": min(whole_meds) if whole_meds else None,
     }

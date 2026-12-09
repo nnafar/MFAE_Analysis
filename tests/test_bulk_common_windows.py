@@ -1,0 +1,169 @@
+# -*- coding: utf-8 -*-
+"""Common pre- and post-pulse windows, uptake read at the common time, actin windows."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import matplotlib
+matplotlib.use('Agg')
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from mfae.bulk import efield, mechanics as bm, utils  # noqa: E402
+from mfae.bulk.loader import ExperimentMetadata, TrapData  # noqa: E402
+from mfae.bulk.plots import dye_regions as dr, questions as q  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_windows():
+    utils.set_common_windows(None, None)
+    yield
+    utils.set_common_windows(None, None)
+
+
+def _meta(tmp_path, name, ctype='EP', pulse_frame=0, voltage=100, label='5ms'):
+    return ExperimentMetadata(date='250101', cell_type='HL60', treatment='WT', chip='1',
+                              experiment_number='1', pressure=100,
+                              voltage=voltage if ctype == 'EP' else 0,
+                              duration=5.0 if ctype == 'EP' else 0.0,
+                              duration_label=label if ctype == 'EP' else 'ASP',
+                              pulse_frame=pulse_frame, condition_type=ctype,
+                              full_path=tmp_path / name)
+
+
+def _trap(meta, tid, pre_s, post_s, dt=2.0, rise=1.0, fate='intact'):
+    """A cell with pre_s seconds before the pulse and post_s after it (aspiration only:
+    pre_s + post_s of recording); dye dF/F0 rises linearly after the pulse."""
+    n_pre, n_post = int(round(pre_s / dt)), int(round(post_s / dt))
+    t = np.arange(n_pre + n_post + 1) * dt
+    if meta.condition_type == 'EP':
+        meta.pulse_frame = n_pre
+    tp = t - t[n_pre]
+    up = {'Time_s': t}
+    for R in dr.DYE_REGIONS:
+        up[f'{R}_dF_F0'] = np.clip(tp, 0, None) * 0.01 * rise
+    prot = {'Time_s': t, 'Protrusion_Length_um': 1 + 0.01 * t}
+    actin = {'Time_s': t, 'Actin_Body_Mean': np.where(tp < 0, 100.0, 150.0),
+             'Actin_Prot_Mean': np.where(tp < 0, 50.0, 25.0),
+             'F0_Body': np.full(t.size, 100.0), 'F0_Prot': np.full(t.size, 50.0)}
+    return TrapData(trap_id=tid, metadata=meta, protrusion_data=prot, uptake_data=up,
+                    actin_data=actin, fate_status=fate)
+
+
+def _grouped(tmp_path):
+    ep = [_trap(_meta(tmp_path, f'ep{i}'), i + 1, pre, post)
+          for i, (pre, post) in enumerate([(300, 150), (250, 200), (220, 120), (150, 300), (400, 60)])]
+    asp = [_trap(_meta(tmp_path, f'asp{i}', ctype='ASP'), i + 1, 500, 0) for i in range(2)]
+    return {('HL60', 'WT', 100, 100, 5.0): ep, ('HL60', 'WT', 100, 0, 0.0): asp}
+
+
+def test_prepulse_window_is_shortest_cell_above_the_threshold(tmp_path):
+    g = _grouped(tmp_path)
+    window, kept, out = bm.common_prepulse_duration(g, min_s=200)
+    assert window == pytest.approx(220)          # 150 s cell left out; aspiration-only cells are longer
+    assert (kept, out) == (6, 1)
+    short = g[('HL60', 'WT', 100, 100, 5.0)][3]
+    assert not bm.covers_prepulse_window(short, window)
+    t, L = short.protrusion_data['Time_s'], short.protrusion_data['Protrusion_Length_um']
+    assert bm.prepulse_visco_window(t, L, short.metadata, window) == (None, None)
+    ok = g[('HL60', 'WT', 100, 100, 5.0)][0]
+    tw, _ = bm.prepulse_visco_window(ok.protrusion_data['Time_s'],
+                                     ok.protrusion_data['Protrusion_Length_um'], ok.metadata, window)
+    assert tw[-1] - tw[0] <= window + 1e-9
+
+
+def test_postpulse_window_and_reading_at_the_common_time(tmp_path):
+    g = _grouped(tmp_path)
+    window, kept, out = bm.common_postpulse_duration(g, min_s=100)
+    assert window == pytest.approx(120)          # the 60 s cell is left out
+    assert out >= 1
+    rows = [dict(Experiment_Folder=t.metadata.full_path.name, Trap_ID=t.trap_id)
+            for traps in g.values() for t in traps]
+    df = bm.attach_uptake_at_common_time(g, pd.DataFrame(rows), window)
+    got = df.set_index('Experiment_Folder')['Uptake_Tip_dFF0_at_T']
+    assert got['ep0'] == pytest.approx(1.2)      # 0.01 / s * 120 s, read off the trace
+    assert np.isnan(got['ep4'])                  # record ends at 60 s: never extrapolated
+    assert (df['Uptake_Read_Time_s'] == window).all()
+
+
+def test_mean_traces_use_the_common_window(tmp_path):
+    g = _grouped(tmp_path)
+    utils.set_common_windows(220, 120)
+    d = dr.mean_region_traces(g, 'WT', '100V_5ms')
+    t, m, se, n = d['Tip']
+    assert t[0] >= -utils.UPTAKE_PRE_S - 1e-9 and t[-1] == pytest.approx(120)
+    assert n.max() == 4                          # the 60 s cell is left out
+
+
+def test_actin_windows_are_equal_before_and_after(tmp_path):
+    g = _grouped(tmp_path)
+    rows = [dict(Experiment_Folder=t.metadata.full_path.name, Trap_ID=t.trap_id)
+            for t in g[('HL60', 'WT', 100, 100, 5.0)]]
+    df = bm.attach_actin_pulse_windows(g, pd.DataFrame(rows), 100).set_index('Experiment_Folder')
+    assert df.loc['ep0', 'Actin_Body_BeforeWindow_F0Norm'] == pytest.approx(1.0)
+    assert df.loc['ep0', 'Actin_Body_AfterWindow_F0Norm'] == pytest.approx(1.5)
+    assert df.loc['ep0', 'Actin_Prot_AfterWindow_F0Norm'] == pytest.approx(0.5)
+    assert np.isnan(df.loc['ep4', 'Actin_Body_AfterWindow_F0Norm'])   # 60 s after: not covered
+
+
+def test_efield_file_has_every_trap():
+    f = efield.load_efield()
+    assert list(f.index) == list(range(1, 19))
+    assert len(efield.shown_series(f)) == 2
+
+
+def _uptake_df(n_per_trap=3, seed=0):
+    rng = np.random.default_rng(seed)
+    field = efield.load_efield()[efield.shown_series(efield.load_efield())[1]]
+    rows = []
+    for arm_v in (50, 100):
+        for tid in range(1, 19):
+            for k in range(n_per_trap):
+                u = field[tid] / 1000 * arm_v / 50 + rng.normal(0, 0.02)
+                rows.append(dict(Experiment_Folder=f'e{arm_v}_{k}', Trap_ID=tid, Treatment='WT',
+                                 Condition_Type='EP', Fate_Status='intact', Voltage_V=arm_v,
+                                 Duration_label='5ms', Pressure_Pa=100,
+                                 Max_Prot_length_PrePulse_um=rng.normal(10, 1),
+                                 Uptake_Tip_dFF0_at_T=u, Uptake_Prot_dFF0_at_T=u,
+                                 Uptake_Pole_dFF0_at_T=u / 2, Uptake_Body_dFF0_at_T=u / 2,
+                                 Uptake_Read_Time_s=120.0))
+    for k in range(8):
+        rows.append(dict(Experiment_Folder=f'a{k}', Trap_ID=k + 1, Treatment='WT', Condition_Type='ASP',
+                         Fate_Status='intact', Voltage_V=0, Duration_label='ASP', Pressure_Pa=100,
+                         Max_Prot_length_PrePulse_um=rng.normal(10, 1),
+                         **{f'Uptake_{R}_dFF0_at_T': rng.normal(0, 0.01) for R in q.UPTAKE_REGIONS},
+                         Uptake_Read_Time_s=120.0))
+    return pd.DataFrame(rows)
+
+
+def test_uptake_figures_and_matrix(tmp_path):
+    utils.set_pulse_conditions([(50, '5ms', 100), (100, '5ms', 100)])
+    df = _uptake_df()
+    assert q.plot_uptake_at_common_time(df, tmp_path, 'WT').exists()
+    out = q.plot_uptake_vs_trap(df, tmp_path, 'WT')
+    assert out.exists()
+    per = pd.read_csv(out.with_suffix('.csv'))
+    summary = per[per['Trap_ID'].isna() & (per['Region'] == 'Tip')]
+    col = [c for c in per.columns if c.startswith('rho_field[') and ', x' in c][0]
+    assert (summary[col] > 0.8).all()           # uptake planted to follow the field
+    tab = q.uptake_correlation_table(df)
+    assert {'Trap number', 'Max. protrusion length'} <= set(tab['Predictor_label'])
+    assert any(lbl.startswith('E field') for lbl in tab['Predictor_label'])
+    assert q.plot_parameter_correlation_matrix(df, tmp_path).exists()
+    assert (tmp_path / 'Parameter_correlation_matrix_uptake.csv').exists()
+
+
+def test_actin_over_time_uses_the_common_window(tmp_path):
+    from mfae.bulk.plots import figures as tp
+    g = _grouped(tmp_path)
+    utils.set_treatments(['WT'])
+    utils.set_pulse_conditions([(100, '5ms', 100)])
+    rows = [dict(Experiment_Folder=t.metadata.full_path.name, Trap_ID=t.trap_id,
+                 Condition_Type=t.metadata.condition_type, Fate_Status='intact')
+            for traps in g.values() for t in traps]
+    window, _, _ = bm.common_prepulse_duration(g, min_s=200)
+    tp.plot_thesis_asp_actin_trace_by_condition(g, pd.DataFrame(rows), tmp_path, window)
+    assert (tmp_path / "Thesis_ASP_Actin_Trace_by_Condition.pdf").exists()
