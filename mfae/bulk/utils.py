@@ -453,9 +453,15 @@ def duration_rank(protocol: Any) -> int:
 #                      (Uptake_<region>_dFF0_at_T). Cells with a shorter
 #                      post-pulse recording are left out of the uptake curves.
 #   UPTAKE_PRE_S       seconds before the pulse shown on the uptake curves.
+#   WHOLE_POST_S       post-pulse part of the whole-trace window: the power
+#                      law is fitted from cell entry to this many seconds after
+#                      the pulse (aspiration-only cells: after the typical
+#                      pulse time). Cells whose protrusion recording ends
+#                      earlier are left out of the whole-trace analyses.
 PREPULSE_WINDOW_S: Optional[float] = None
 UPTAKE_WINDOW_S: Optional[float] = None
 UPTAKE_PRE_S: float = 30.0
+WHOLE_POST_S: Optional[float] = None
 
 
 def median_iqr(matrix, axis: int = 0):
@@ -476,6 +482,11 @@ def set_common_windows(prepulse_s: Optional[float], uptake_s: Optional[float]) -
     global PREPULSE_WINDOW_S, UPTAKE_WINDOW_S
     PREPULSE_WINDOW_S = None if prepulse_s is None else float(prepulse_s)
     UPTAKE_WINDOW_S = None if uptake_s is None else float(uptake_s)
+
+
+def set_whole_window(post_s: Optional[float]) -> None:
+    global WHOLE_POST_S
+    WHOLE_POST_S = None if post_s is None else float(post_s)
 
 
 # Pulse conditions of this run: voltage and duration, and the aspiration

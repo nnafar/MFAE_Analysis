@@ -183,6 +183,9 @@ class TrapData:
     # per-region onset and half-rise times after the pulse and the delays
     # between regions (see DYE_SUMMARY_COLUMNS). Empty for older results.
     dye_summary: Dict[str, float] = field(default_factory=dict)
+    # Aspiration-only cells: the typical entry-to-pulse time of the pulsed
+    # cells at their pressure, set by the mechanics run (whole-trace window).
+    control_pulse_time_s: Optional[float] = None
 
     def __repr__(self):
         fate_tag = f"|{self.fate_status.upper()}" if self.fate_status != 'intact' else ''

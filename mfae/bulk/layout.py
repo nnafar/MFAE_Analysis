@@ -351,8 +351,9 @@ PLOT_NOTES = [
     ("Viscoelastic_parameters_before_pulse_by_fate", "viscoelastic parameters before the pulse, intact vs ruptured"),
     ("Model-free_parameters_per_trap",    "model-free fit parameters per trap"),
     ("Model-free_parameters_before_pulse_by_condition", "model-free parameters before the pulse, cohorts compared"),
-    ("Model-free_parameters_whole_recording_by_condition", "model-free parameters of the whole recording, cohorts compared"),
-    ("Model-free_parameters_whole_recording_by_fate", "model-free parameters of the whole recording, intact vs ruptured"),
+    ("Model-free_parameters_whole_recording_by_condition", "power-law exponent b and prefactor a of the whole trace (cell entry to the common time after the pulse), cohorts compared"),
+    ("Model-free_parameters_whole_recording_by_fate", "power-law exponent b and prefactor a of the whole trace, aspiration-only control vs intact pulsed cells"),
+    ("Model-free_fit_per_cell_whole_recording", "power law of L(t) for every cell of one condition, cell entry to the common time after the pulse (dashed line: pulse; aspiration only: typical pulse time)"),
     ("Model-free_parameters_by_fate",     "model-free parameters, intact vs ruptured"),
     ("Model-free_fit_per_cell",           "model-free fit of L(t) for every cell of one condition"),
     ("Uptake_plateau_vs_viscoelastic",    "dye uptake plateau against pre-pulse viscoelastic parameters"),
@@ -372,7 +373,7 @@ PLOT_NOTES = [
     ("Uptake_over_time_tip_and_pole",     "mean dye dF/F0 of the protrusion tip and the body pole over the common window, conditions overlaid with the aspiration-only control"),
     ("Uptake_fit_parameters_by_region",   "fitted plateau, time constant and share of bi-exponential fits per region and condition"),
     ("Creep_rate_before_vs_after_pulse",  "creep rate in equal windows before and after the pulse, per cell; aspiration-only control"),
-    ("Power_law_parameters_whole_recording", "power law over the whole recording (exponent b, prefactor a), condition x fate"),
+    ("Power_law_parameters_whole_recording", "power law L = a t^b + c of the whole trace, cell entry to the common time after the pulse (aspiration only: after the typical pulse time); exponent b and prefactor a, each pulse vs the aspiration-only control and intact vs ruptured; R^2 >= 0.80"),
     ("Parameter_correlation_matrix",      "Spearman correlations (BH-corrected). Left: trap number, max. protrusion length, pre-pulse viscoelastic parameters, cell size, actin baseline (all cells, common pre-pulse window). Right: uptake at the common time (protrusion, body) against trap number, E field, protrusion length, viscoelastic parameters, cell size, per pulse (intact cells). Numbers in the .csv and _uptake.csv"),
     ("Uptake_at_common_time_by_condition", "dye dF/F0 of every cell read at the common time after the pulse (no fit), per region and condition, vs the aspiration-only control; numbers in the .csv"),
     ("Uptake_at_common_time_vs_trap",     "dye dF/F0 at the common time per trap (median with IQR, cells as points) with the simulated E field per trap; Spearman ρ vs trap and vs field; numbers in the .csv"),
@@ -630,11 +631,12 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         "0_Tables/attrition_per_experiment.csv (which cells were analysed and why others were not;",
         "0_Tables/Cell_attrition_flow.pdf shows the same as a flow figure).",
         "Aspiration = no pulse; pulsed = electroporated. Pulse folders are named <voltage>_<duration>.",
-        "Model-free = fits of the protrusion length L(t) without a material model (linear, power law);",
+        "Model-free = fits of the protrusion length L(t) without a material model: the whole trace with a",
+        "power law only; straight lines only for the creep rates before and after the pulse;",
         "viscoelastic = Burgers fits, Jeffreys where the trace starts from zero (L(0) <= 1 um).",
     ]
     from mfae.bulk import mechanics as _bm, utils as _ut
-    pre, up = _ut.PREPULSE_WINDOW_S, _ut.UPTAKE_WINDOW_S
+    pre, up, wh = _ut.PREPULSE_WINDOW_S, _ut.UPTAKE_WINDOW_S, _ut.WHOLE_POST_S
     lines += [
         "Common windows, the same for every cell, treatment and condition:",
         (f"  before the pulse: {pre:.1f} s from cell entry (every cell, pulsed or aspiration only: from "
@@ -646,6 +648,11 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
          f"common time' is each cell's dF/F0 read off its own trace at {up:.1f} s (no fit: the traces "
          "do not plateau, so exponential plateaus are not reported)."
          if up else "  after the pulse (uptake): not set."),
+        (f"  whole trace (power law): from cell entry to {wh:.1f} s after the pulse (aspiration only: after "
+         f"the typical entry-to-pulse time of the pulsed cells), the shortest protrusion recording after the "
+         f"pulse among the cells with at least {_bm.MIN_POSTPULSE_S:g} s; cells whose recording ends earlier "
+         "have no whole-trace fit."
+         if wh else "  whole trace (power law): not set (each cell to the end of its recording)."),
     ]
     lines += [
         "Each category has Tables/ (every .csv and .tex) and Figures/, split into",

@@ -312,3 +312,48 @@ def test_creep_rejects_jumps_and_scatter_but_keeps_flat_clean_lines():
     assert not r['Creep_Fit_OK'] and 'after' in r['Creep_Fit_Reason']
     noisy = 25 + rng.normal(0, 1.5, t.size)
     assert not bm.creep_rates(t, noisy)['Creep_Fit_OK']
+
+
+def test_whole_trace_window_runs_from_entry_to_common_time_after_pulse(tmp_path):
+    # two pulsed cells (post-pulse protrusion 120 s and 160 s), one with too
+    # little after the pulse, and an aspiration-only control
+    ep1 = _late_entry_trap(_meta(tmp_path, 'ep1'), tid=1, dead_s=60, pre_s=240, post_s=120)
+    ep2 = _late_entry_trap(_meta(tmp_path, 'ep2'), tid=2, dead_s=20, pre_s=200, post_s=160)
+    short = _late_entry_trap(_meta(tmp_path, 'ep3'), tid=3, dead_s=20, pre_s=200, post_s=40)
+    asp = _late_entry_trap(_meta(tmp_path, 'asp', ctype='ASP'), tid=4, dead_s=10, pre_s=500, post_s=0)
+    g = {('ep',): [ep1, ep2, short], ('asp',): [asp]}
+    T, kept, out = bm.common_whole_post_duration(g)
+    assert T == pytest.approx(120.0) and kept == 3 and out == 1   # short cell left out
+
+    t, L, off = bm.whole_trace_window(ep2, post_s=T)
+    assert t[0] == pytest.approx(0.0)                    # from cell entry
+    assert off == pytest.approx(200.0)                   # its own pulse
+    assert t[-1] == pytest.approx(200.0 + 120.0)         # pulse + T, not end of recording
+    assert bm.whole_trace_window(short, post_s=T) is None
+
+    ct = bm.typical_pulse_time(g)                        # median entry->pulse: 200 s
+    t, L, off = bm.whole_trace_window(asp, control_t=ct, post_s=T)
+    assert off == pytest.approx(ct) and t[-1] == pytest.approx(ct + T)
+
+
+def test_whole_trace_is_power_law_only_with_controls(tmp_path):
+    ep = _late_entry_trap(_meta(tmp_path, 'ep'), tid=1, dead_s=20, pre_s=200, post_s=160)
+    asp = _late_entry_trap(_meta(tmp_path, 'asp', ctype='ASP'), tid=2, dead_s=10, pre_s=500, post_s=0)
+    for tr in (ep, asp):                                 # a power-law creep
+        t, L = tr.protrusion_data['Time_s'], tr.protrusion_data['Protrusion_Length_um']
+        te = bm.entry_time(tr)
+        tr.protrusion_data['Protrusion_Length_um'] = np.where(L > 0, 1.0 + 0.8 * np.clip(t - te, 0, None) ** 0.4, 0.0)
+    g = {('ep',): [ep], ('asp',): [asp]}
+    utils.set_whole_window(100.0)
+    try:
+        df = bm.run_all_mechanics({('asp',): [asp]}, control_data=g)   # one group, control from the run
+    finally:
+        utils.set_whole_window(None)
+    r = df.iloc[0]
+    assert not any(c.startswith('MI_Whole_Linear') for c in df.columns)
+    assert r['MI_Whole_Best_Model'] == 'Power-Law'
+    assert r['MI_Whole_PL_b'] == pytest.approx(0.4, abs=0.02)
+    assert r['MI_Whole_Pulse_Time_s'] == pytest.approx(200.0)   # typical pulse time of the pulsed cells
+    assert r['MI_Whole_Window_Duration_s'] == pytest.approx(300.0)
+    assert bool(r['MI_Whole_R2_Flag'])
+    assert asp.control_pulse_time_s == pytest.approx(200.0)

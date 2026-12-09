@@ -122,13 +122,9 @@ def _mi_winner_slope(row: pd.Series) -> float:
 
 
 def _mi_whole_winner_slope(row: pd.Series) -> float:
-    """Same 'slope-analogue' idea but for the whole-trace MI fits."""
-    m = row.get('MI_Whole_Best_Model')
-    if m == 'Linear':
-        return row.get('MI_Whole_Linear_Slope', np.nan)
-    if m == 'Power-Law':
-        return row.get('MI_Whole_PL_b', np.nan)
-    return np.nan
+    """Whole-trace exponent b: the whole trace is fitted with a power law
+    only (a straight line is fitted only for the creep rates)."""
+    return row.get('MI_Whole_PL_b', np.nan)
 
 def plot_asp_protrusion_dynamics(grouped_data: Dict,
                                  output_dir: Path,
@@ -1299,38 +1295,27 @@ def run_thesis_mi_wholetrace_plots(mi_whole_grouped_data: Dict,
 MI_EP_POST_COLOR_RAMP = ['#4a3269', '#6b4c9a', '#9077b5', '#b5a1cf']
 
 def _extract_whole_trace(trap: bfh.TrapData):
-    p_data = trap.protrusion_data
-    if 'Time_s' not in p_data or 'Protrusion_Length_um' not in p_data:
+    """The whole-trace window of one cell (time from cell entry, length): from
+    entry to utils.WHOLE_POST_S after the pulse; aspiration-only cells to the
+    typical pulse time plus the same (mechanics.whole_trace_window). (None,
+    None) when the cell does not cover the window."""
+    w = bm.whole_trace_window(trap)
+    if w is None:
         return None, None
-
-    t_raw = np.array(p_data['Time_s'], dtype=float)
-    l_raw = np.array(p_data['Protrusion_Length_um'], dtype=float)
-
-    valid = np.isfinite(t_raw) & np.isfinite(l_raw)
-    t_raw = t_raw[valid]
-    l_raw = l_raw[valid]
-
-    if len(t_raw) < 15:
-        return None, None
-    t0 = _from_entry(t_raw, l_raw)
-    keep = t0 >= 0
-    return t0[keep], l_raw[keep]
+    return w[0], w[1]
 
 def _pulse_time_from_entry(trap: bfh.TrapData) -> float:
+    """Seconds from cell entry to the pulse (pulsed cells only)."""
     if trap.metadata.condition_type != "EP":
         return float('nan')
-    p_data = trap.protrusion_data
-    if 'Time_s' not in p_data:
-        return float('nan')
-    t_raw = np.asarray(p_data['Time_s'], dtype=float)
-    if len(t_raw) == 0:
-        return float('nan')
-    pf = trap.metadata.pulse_frame
-    if pf < 0 or pf >= len(t_raw):
-        return float('nan')
-    L = np.asarray(p_data.get('Protrusion_Length_um', []), dtype=float)
-    k = bm.entry_index(L[:len(t_raw)]) if L.size else None
-    return float(t_raw[pf] - t_raw[k if k is not None else 0])
+    off = bm.whole_trace_pulse_offset(trap)
+    return float(off) if off is not None else float('nan')
+
+def _whole_window_note() -> str:
+    """'entry → pulse + T s' for the axis labels of the whole-trace figures."""
+    if utils.WHOLE_POST_S:
+        return f"window: cell entry → pulse + {utils.WHOLE_POST_S:.0f} s"
+    return "window: cell entry → end of recording"
 
 def _trap_bucket_wholetrace(trap: bfh.TrapData) -> str:
     meta = trap.metadata
@@ -1341,12 +1326,7 @@ def _trap_bucket_wholetrace(trap: bfh.TrapData) -> str:
     return f"{prefix} {_pulse_tag(meta.voltage, meta.duration_label, meta.pressure)}"
 
 def _mi_whole_winner_r2(row: pd.Series) -> float:
-    m = row.get('MI_Whole_Best_Model')
-    if m == 'Linear':
-        return row.get('MI_Whole_Linear_R2', np.nan)
-    if m == 'Power-Law':
-        return row.get('MI_Whole_PL_R2', np.nan)
-    return np.nan
+    return row.get('MI_Whole_PL_R2', np.nan)
 
 def _row_bucket_wholetrace(row: pd.Series) -> str:
     if row.get('Condition_Type') == 'ASP':
@@ -1439,11 +1419,11 @@ def plot_thesis_mi_wholetrace_parameter_boxplots(mechanics_df: pd.DataFrame,
 
     panels = [
         ('Winner_Slope_Whole',
-         'Linear: $m$ (µm/s)\nPower law: $b$ (–)',
-         'Slope (winner-model)'),
+         r'Power-law exponent $b$ (–)',
+         'Exponent $b$'),
         ('MI_Whole_PL_a',
-         r'Amplitude $a$ (µm)',
-         'Power-Law amplitude $a$\n(PL winners only)'),
+         r'Prefactor $a$ (µm s$^{-b}$)',
+         'Prefactor $a$'),
     ]
 
     bp.render_visco_parameter_superplot(
@@ -1499,8 +1479,8 @@ def plot_thesis_mi_wholetrace_per_trap_parameters(mechanics_df: pd.DataFrame,
             bp.stripplot_with_markers(ax, sub, 'Trap', 'Winner_Slope_Whole', 'MI_Whole_Best_Model',
                           _MI_MODEL_UTILS_COLOR, utils.model_marker,
                           order=trap_order, dodge=False, alpha=0.75, size=5)
-            ax.set_title('Slope (winner-model)', fontweight='bold')
-            ax.set_ylabel('Linear: $m$ (µm/s)\nPower law: $b$ (–)')
+            ax.set_title('Power-law exponent b', fontweight='bold')
+            ax.set_ylabel(r'Exponent $b$ (–)')
             ax.set_xlabel('Trap ID')
             ax.tick_params(axis='x', rotation=45)
 
@@ -1519,9 +1499,9 @@ def plot_thesis_mi_wholetrace_per_trap_parameters(mechanics_df: pd.DataFrame,
                         boxprops=dict(alpha=0.4))
             sns.stripplot(data=sub_pl, x='Trap', y='MI_Whole_PL_a', order=trap_order,
                           color=pl_colour, dodge=False, alpha=0.75, ax=ax, size=5)
-            ax.set_title('Power-Law amplitude a (PL winners only)',
+            ax.set_title('Power-law prefactor a',
                          fontweight='bold')
-            ax.set_ylabel(r'Amplitude $a$ (µm)')
+            ax.set_ylabel(r'Prefactor $a$ (µm s$^{-b}$)')
             ax.set_xlabel('Trap ID')
             ax.tick_params(axis='x', rotation=45)
             if (sub_pl['MI_Whole_PL_a'] > 0).all():
@@ -1551,11 +1531,6 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
             if t_zeroed is None or len(t_zeroed) < 15:
                 continue
 
-            if global_whole_dur is not None:
-                win_mask = t_zeroed <= global_whole_dur
-                t_zeroed = t_zeroed[win_mask]
-                l = l[win_mask]
-            
             if len(t_zeroed) < 15:
                 continue
 
@@ -1564,8 +1539,7 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
 
             pt = _pulse_time_from_entry(trap)
             if np.isfinite(pt):
-                if global_whole_dur is None or pt <= global_whole_dur:
-                    bucketed_pulses.setdefault(bucket, []).append(pt)
+                bucketed_pulses.setdefault(bucket, []).append(pt)
 
     if not bucketed_traces:
         logger.info("  No traces to plot — skipping.")
@@ -1664,16 +1638,14 @@ def plot_mi_wholetrace_protrusion_dynamics(mi_whole_grouped_data: Dict,
         if c_t[-1] > global_max_t:
             global_max_t = float(c_t[-1])
 
-    ax.set_xlabel("Time from cell entry (s)")
+    ax.set_xlabel(f"Time from cell entry (s)  [{_whole_window_note()}]")
     ax.set_ylabel(r"Protrusion length $L(t)$ (µm)")
-    ax.set_title("MI whole-trace protrusion mechanics")
+    ax.set_title("Whole-trace protrusion mechanics")
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
     ax.legend(frameon=False, loc='lower right')
 
-    if global_whole_dur is not None:
-        ax.set_xlim(0, global_whole_dur)
-    elif global_max_t > 0:
+    if global_max_t > 0:
         ax.set_xlim(0, global_max_t)
 
     plt.tight_layout()
@@ -1721,18 +1693,16 @@ def plot_thesis_mi_wholetrace_best_fit_multipanel(mi_whole_grouped_data: Dict,
             handles = [
                 mlines.Line2D([], [], color='black', marker='o', lw=0,
                               label='Data', alpha=0.4, ms=4),
-                mlines.Line2D([], [], color=bp.MI_MODEL_PALETTE['Linear'],
-                              lw=2, label='Linear fit'),
                 mlines.Line2D([], [], color=bp.MI_MODEL_PALETTE['Power-Law'],
-                              lw=2, label='Power-Law fit'),
+                              lw=2, label=r'Power law $L = a\,t^b + c$'),
                 mlines.Line2D([], [], color='gray', ls='--', lw=1.2,
-                              label='Pulse frame (EP)'),
+                              label='Pulse (aspiration only: typical pulse time)'),
             ]
             fig.legend(handles=handles, loc='upper center',
                        bbox_to_anchor=(0.5, 1.0), ncol=4, frameon=False,
                        fontsize=11)
-            dur_note = f"  [window: {global_whole_dur:.0f} s]" if global_whole_dur else ""
-            fig.text(0.5, 0.01, f'Time from entry (s){dur_note}', ha='center', fontsize=13)
+            fig.text(0.5, 0.01, f'Time from cell entry (s)  [{_whole_window_note()}]',
+                     ha='center', fontsize=13)
             fig.text(0.01, 0.5, 'Protrusion Length (µm)',
                      va='center', rotation='vertical', fontsize=13)
 
@@ -1748,15 +1718,14 @@ def plot_thesis_mi_wholetrace_best_fit_multipanel(mi_whole_grouped_data: Dict,
                 ax = axes[i]
                 ax.set_title(f'Trap {trap.trap_id}', fontsize=10, fontweight='bold')
 
-                t_zeroed, l_raw = _extract_whole_trace(trap)
-                if t_zeroed is None:
-                    ax.axis('off')
+                w = bm.whole_trace_window(trap)
+                if w is None:
+                    ax.text(0.5, 0.5, 'recording ends before\nthe whole-trace window',
+                            transform=ax.transAxes, ha='center', va='center',
+                            fontsize=8, color='gray')
+                    ax.set_xticks([]); ax.set_yticks([])
                     continue
-
-                if global_whole_dur is not None:
-                    win_mask = t_zeroed <= global_whole_dur
-                    t_zeroed = t_zeroed[win_mask]
-                    l_raw = l_raw[win_mask]
+                t_zeroed, l_raw, pt = w
 
                 t_clean, l_clean = bm._clean_trace(t_zeroed, l_raw)
                 if len(t_clean) < 15:
@@ -1765,29 +1734,20 @@ def plot_thesis_mi_wholetrace_best_fit_multipanel(mi_whole_grouped_data: Dict,
 
                 ax.plot(t_clean, l_clean, 'o', c='black', ms=2, alpha=0.35)
 
-                mi_fit = bm.fit_model_independent(t_clean, l_clean)
-                t_smooth = np.linspace(t_clean[0], t_clean[-1], 200)
-
-                if mi_fit['linear']:
-                    p = mi_fit['linear']['params']
-                    ax.plot(t_smooth,
-                            bm._linear(t_smooth, p['slope'], p['intercept']),
-                            color=bp.MI_MODEL_PALETTE['Linear'], lw=1.5, alpha=0.85)
-
-                if mi_fit['power_law']:
-                    p = mi_fit['power_law']['params']
+                pl = bm.fit_power_law(t_clean, l_clean)
+                if pl is not None:
+                    p = pl['params']
+                    t_smooth = np.linspace(t_clean[0], t_clean[-1], 200)
                     ax.plot(t_smooth,
                             bm._power_law(t_smooth, p['a'], p['exponent_b'], p['c']),
-                            color=bp.MI_MODEL_PALETTE['Power-Law'], ls='--', lw=1.5, alpha=0.85)
+                            color=bp.MI_MODEL_PALETTE['Power-Law'], lw=1.5, alpha=0.9)
+                    ok = pl['r2'] >= bm.POWER_LAW_R2_FLOOR
+                    ax.text(0.05, 0.92,
+                            f"b = {p['exponent_b']:.2f}, R² = {pl['r2']:.2f}"
+                            + ("" if ok else "  (excluded)"),
+                            transform=ax.transAxes, fontsize=8, fontweight='bold',
+                            color=bp.MI_MODEL_PALETTE['Power-Law'] if ok else 'gray')
 
-                winner = mi_fit.get('best_model')
-                if winner:
-                    color = bp.MI_MODEL_PALETTE.get(winner, 'black')
-                    ax.text(0.05, 0.92, f'AICc: {winner}',
-                            transform=ax.transAxes, fontsize=8,
-                            fontweight='bold', color=color)
-
-                pt = _pulse_time_from_entry(trap)
                 if np.isfinite(pt) and t_clean[0] <= pt <= t_clean[-1]:
                     ax.axvline(pt, color='gray', ls='--', lw=1.0, alpha=0.7)
 
@@ -3418,30 +3378,19 @@ def plot_thesis_fate_wholetrace_mi_boxplots(
   Uses the same category scheme as `plot_thesis_fate_prepulse_visco_boxplots`
   (No pulse baseline + EP by fate) restricted to intact fate status.
 
-  Left panel: Linear model winners (`MI_Whole_Linear_Slope`) Right panel:
-  Power-Law model winners (`MI_Whole_PL_b`)
+  Whole trace fitted with a power law only, from cell entry to the common
+  time after the pulse (aspiration-only cells: after the typical pulse time).
+  Left panel: exponent `MI_Whole_PL_b`; right panel: prefactor `MI_Whole_PL_a`.
 
-  Cohort gate: `MI_Whole_Best_Model` present *and* winner-model R^2 at least
-  `r2_floor` (0.80 by default).
+  Cohort gate: power-law R^2 at least `r2_floor` (0.80 by default).
   """
   if mechanics_df is None or mechanics_df.empty:
     return
 
   df = mechanics_df.copy()
-
-  def _wt_winner_r2(row):
-    m = row.get("MI_Whole_Best_Model")
-    if m == "Linear":
-      return row.get("MI_Whole_Linear_R2", np.nan)
-    if m == "Power-Law":
-      return row.get("MI_Whole_PL_R2", np.nan)
-    return np.nan
-
-  df["MI_Whole_Winner_R2"] = df.apply(_wt_winner_r2, axis=1)
-  df = df.loc[
-      df["MI_Whole_Best_Model"].notna()
-      & (df["MI_Whole_Winner_R2"] >= r2_floor)
-  ].copy()
+  if "MI_Whole_PL_R2" not in df.columns:
+    return
+  df = df.loc[pd.to_numeric(df["MI_Whole_PL_R2"], errors="coerce") >= r2_floor].copy()
 
   # Restrict EP condition exclusively to intact fate status
   keep_asp = (df["Condition_Type"] == "ASP") & (df["Treatment"].astype(str) == str(bp.asp_baseline_treatment(df)))
@@ -3450,17 +3399,8 @@ def plot_thesis_fate_wholetrace_mi_boxplots(
   if df.empty:
     return
 
-  # Isolate metric variables for Linear and Power-Law models exclusively
-  df["Linear_Slope"] = np.where(
-      df["MI_Whole_Best_Model"] == "Linear",
-      df.get("MI_Whole_Linear_Slope"),
-      np.nan,
-  )
-  df["PL_Exponent_b"] = np.where(
-      df["MI_Whole_Best_Model"] == "Power-Law",
-      df.get("MI_Whole_PL_b"),
-      np.nan,
-  )
+  df["PL_Exponent_b"] = pd.to_numeric(df.get("MI_Whole_PL_b"), errors="coerce")
+  df["PL_Prefactor_a"] = pd.to_numeric(df.get("MI_Whole_PL_a"), errors="coerce")
 
   # Category labels follow the same convention as the pre-pulse SuperPlot
   df["Category"] = df.apply(bp._prepulse_new_category_label, axis=1,
@@ -3469,15 +3409,13 @@ def plot_thesis_fate_wholetrace_mi_boxplots(
 
   panels = [
       (
-          "Linear_Slope",
-          r"Linear slope $m$ (µm/s)",
-          # "Whole-trace slope\n(Linear winners only)",
+          "PL_Exponent_b",
+          r"Power-law exponent $b$ (–)",
           "",
       ),
       (
-          "PL_Exponent_b",
-          r"Power-Law exponent $b$ (–)",
-          # "Whole-trace exponent $b$\n(Power-Law winners only)",
+          "PL_Prefactor_a",
+          r"Power-law prefactor $a$ (µm s$^{-b}$)",
           "",
       ),
   ]
@@ -3550,10 +3488,6 @@ def plot_thesis_ep_wholetrace_by_fate(grouped_data: Dict,
             t_zeroed, L = _extract_whole_trace(trap)
             if t_zeroed is None:
                 continue
-            if global_whole_dur is not None:
-                m = t_zeroed <= global_whole_dur
-                t_zeroed = t_zeroed[m]
-                L = L[m]
             if len(t_zeroed) < 15:
                 continue
 
@@ -3943,7 +3877,8 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
                                                     output_dir: Path,
                                                     global_whole_dur: Optional[float] = None) -> None:
     """
-    Single-panel mean L(t) over the whole-trace window global_whole_dur,
+    Single-panel median L(t) over the whole-trace window (cell entry to the
+    common time after the pulse, see mechanics.whole_trace_window),
     overlaying no pulse and every pulse present (intact and ruptured)
     using the Chapter 3 pulse-condition palette and label convention:
         - No pulse                    -> dark navy, solid, circles
@@ -4020,17 +3955,12 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
             t, L = _extract_whole_trace(trap)
             if t is None:
                 continue
-            if global_whole_dur is not None:
-                m = t <= global_whole_dur
-                t, L = t[m], L[m]
             if len(t) < 15:
                 continue
             traces[cohort_key].append((t, L))
 
-    max_t = global_whole_dur if global_whole_dur is not None else max(
-        (float(t[-1]) for group in traces.values() for t, _L in group),
-        default=0.0,
-    )
+    max_t = max((float(t[-1]) for group in traces.values() for t, _L in group),
+                default=0.0)
     if max_t <= 0:
         logger.warning("Combined whole-trace plot skipped: no traces.")
         return
@@ -4088,7 +4018,7 @@ def plot_thesis_combined_wholetrace_trace_by_fate(grouped_data: Dict,
             f"(min_n={max(1, int(np.ceil(MIN_FRAC_CONTRIBUTING * n)))})"
         )
 
-    ax.set_xlabel("Time from cell entry (s)")
+    ax.set_xlabel(f"Time from cell entry (s)  [{_whole_window_note()}]")
     ax.set_ylabel(r"Protrusion length $L(t)$ (µm)")
     ax.set_title("Whole-trace protrusion mechanics by fate")
     ax.spines['top'].set_visible(False)

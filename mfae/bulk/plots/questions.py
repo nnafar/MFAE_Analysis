@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import matplotlib.lines as mlines
 from matplotlib.ticker import LogLocator, NullFormatter
@@ -181,9 +181,37 @@ def _skip_s() -> float:
 # --------------------------------------------------------------------------
 # Q3: power law over the whole recording
 # --------------------------------------------------------------------------
+def _power_law_pairs(df: pd.DataFrame, cats: List[str]) -> List[Tuple[int, int]]:
+    """Brackets of the power-law figure: every pulsed category against the
+    aspiration-only control at its pressure (both fitted over cell entry to the
+    same time after the pulse, the controls after the typical pulse time), and
+    intact against ruptured for each pulse."""
+    asp_cat: Dict[str, str] = {}
+    ep_ctrl: Dict[str, str] = {}
+    for _, r in df.iterrows():
+        if r['Condition_Type'] == 'ASP':
+            asp_cat.setdefault(utils.asp_key(r.get('Pressure_Pa')), r['Category'])
+        else:
+            ck = utils.condition_key(r.get('Voltage_V'), r.get('Duration_label'), r.get('Pressure_Pa'))
+            ep_ctrl.setdefault(r['Category'], utils.control_key(ck))
+    pairs = []
+    for c, ctrl in ep_ctrl.items():
+        a = asp_cat.get(ctrl) or (next(iter(asp_cat.values())) if len(asp_cat) == 1 else None)
+        if a in cats and c in cats:
+            pairs.append((cats.index(a), cats.index(c)))
+    for i, c in enumerate(cats):
+        if '(Intact)' in c and c.replace('(Intact)', '(Ruptured)') in cats:
+            pairs.append((i, cats.index(c.replace('(Intact)', '(Ruptured)'))))
+    return sorted(set(pairs))
+
+
 def plot_power_law_whole(mechanics_df: pd.DataFrame, output_dir: Path,
                          r2_floor: float = PL_R2_FLOOR) -> Optional[Path]:
-    """SuperPlot of the power-law exponent b and prefactor a, condition x fate."""
+    """SuperPlot of the power-law exponent b and prefactor a, condition x fate,
+    with the aspiration-only controls. The power law is fitted from cell entry
+    to the common time after the pulse (utils.WHOLE_POST_S; aspiration-only
+    cells: after the typical pulse time); cells whose recording ends earlier
+    have no fit."""
     df = _cohort(mechanics_df, ['MI_Whole_PL_a', 'MI_Whole_PL_b', 'MI_Whole_PL_R2'])
     if df.empty:
         logger.warning("Power-law figure skipped: no whole-recording power-law fits.")
@@ -193,10 +221,7 @@ def plot_power_law_whole(mechanics_df: pd.DataFrame, output_dir: Path,
         logger.warning(f"Power-law figure skipped: no fit with R² ≥ {r2_floor}.")
         return None
     cats = bp._prepulse_category_order(df)
-    pairs = []
-    for i, c in enumerate(cats):
-        if '(Intact)' in c and c.replace('(Intact)', '(Ruptured)') in cats:
-            pairs.append((i, cats.index(c.replace('(Intact)', '(Ruptured)'))))
+    pairs = _power_law_pairs(df, cats)
     out = Path(output_dir) / "Power_law_parameters_whole_recording.pdf"
     out.parent.mkdir(parents=True, exist_ok=True)
     bp.render_visco_parameter_superplot(

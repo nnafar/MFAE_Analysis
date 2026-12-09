@@ -623,6 +623,39 @@ def fit_viscoelastic(time: np.ndarray, length: np.ndarray,
         "L0_um"        : l0,
     }
 
+def _fit_power_law_clean(t: np.ndarray, l: np.ndarray) -> Optional[Dict]:
+    """L(t) = a t^b + c on an already cleaned trace (a >= 0, 0 <= b <= 2)."""
+    try:
+        popt, _ = curve_fit(_power_law, t, l,
+                            p0=[float(l[0]), 0.5, 0.0],
+                            bounds=([0, 0, -np.inf], [np.inf, 2, np.inf]),
+                            maxfev=10000)
+    except Exception:
+        return None
+    l_pred = _power_law(t, *popt)
+    return {
+        'params': {'a': float(popt[0]), 'exponent_b': float(popt[1]), 'c': float(popt[2])},
+        'r2'    : _r_squared(l, l_pred),
+        'aicc'  : _aicc(l, l_pred, n_params=3),
+    }
+
+
+def fit_power_law(time: np.ndarray, length: np.ndarray,
+                  min_points: int = 15) -> Optional[Dict]:
+    """Power law L(t) = a t^b + c over the whole-trace window (time from cell
+    entry). The whole trace has no linear fit: a straight line is fitted only
+    for the creep rates. Returns None below `min_points` clean points or when
+    the fit fails; otherwise the fit plus window_duration_s and n_fit_points."""
+    t, l = _clean_trace(np.asarray(time, dtype=float), np.asarray(length, dtype=float))
+    if len(t) < min_points:
+        return None
+    res = _fit_power_law_clean(t, l)
+    if res is not None:
+        res['window_duration_s'] = float(t[-1] - t[0]) if len(t) > 1 else 0.0
+        res['n_fit_points'] = int(len(t))
+    return res
+
+
 def fit_model_independent(time: np.ndarray, length: np.ndarray,
                            min_points: int = 15) -> Dict:
     FAIL = {'linear': None, 'power_law': None, 'best_model': None,
@@ -649,19 +682,7 @@ def fit_model_independent(time: np.ndarray, length: np.ndarray,
     except Exception:
         result['linear'] = None
 
-    try:
-        popt, _ = curve_fit(_power_law, t, l,
-                            p0=[float(l[0]), 0.5, 0.0],
-                            bounds=([0, 0, -np.inf], [np.inf, 2, np.inf]),
-                            maxfev=10000)
-        l_pred = _power_law(t, *popt)
-        result['power_law'] = {
-            'params': {'a': float(popt[0]), 'exponent_b': float(popt[1]), 'c': float(popt[2])},
-            'r2'    : _r_squared(l, l_pred),
-            'aicc'   : _aicc(l, l_pred, n_params=3), # AICc now uses 3 params
-        }
-    except Exception:
-        result['power_law'] = None
+    result['power_law'] = _fit_power_law_clean(t, l)
 
     lin_aicc = result['linear']['aicc'] if result['linear'] else np.inf
     pl_aicc  = result['power_law']['aicc'] if result['power_law'] else np.inf
@@ -1125,6 +1146,105 @@ def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
     return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
 
 
+def _last_protrusion_time(trap) -> Optional[float]:
+    """Absolute time of the last frame with a measured protrusion length."""
+    t, L = _protrusion_tl(trap)
+    n = min(t.size, L.size)
+    ok = np.isfinite(t[:n]) & np.isfinite(L[:n])
+    return float(t[:n][ok][-1]) if ok.any() else None
+
+
+def whole_trace_pulse_offset(trap, control_t: Optional[float] = None) -> Optional[float]:
+    """Seconds from cell entry to the pulse. Pulsed cells: their own pulse
+    (None when the cell entered after it). Aspiration-only cells: `control_t`,
+    the typical entry-to-pulse time of the pulsed cells (falls back to the
+    value the mechanics run stored on the trap)."""
+    te = entry_time(trap)
+    if te is None:
+        return None
+    meta = trap.metadata
+    if meta.condition_type == 'EP':
+        tp = pulse_time(trap)
+        return float(tp - te) if tp is not None and tp > te else None
+    if meta.condition_type == 'ASP':
+        ct = control_t if control_t else getattr(trap, 'control_pulse_time_s', None)
+        return float(ct) if ct else None
+    return None
+
+
+def whole_trace_postpulse_duration(trap, control_t: Optional[float] = None) -> Optional[float]:
+    """Seconds of protrusion recording after the pulse (aspiration-only cells:
+    after the typical pulse time)."""
+    off = whole_trace_pulse_offset(trap, control_t)
+    end, te = _last_protrusion_time(trap), entry_time(trap)
+    if off is None or end is None or te is None:
+        return None
+    return float(end - te - off)
+
+
+def common_whole_post_duration(grouped_data: Dict, min_s: Optional[float] = None
+                               ) -> Tuple[Optional[float], int, int]:
+    """
+    Post-pulse part of the whole-trace window, shared by every cell, treatment
+    and condition. The whole-trace power law is fitted from cell entry to this
+    many seconds after the pulse (aspiration-only cells: after the typical
+    pulse time at their pressure), so pulsed cells and the aspiration-only
+    controls are compared over the same stretch.
+
+    Cells with less than `min_s` (default MIN_POSTPULSE_S) of protrusion
+    recording after the pulse are left out; the window is the shortest
+    post-pulse recording among the rest. Returns (window or None, kept, left out).
+    """
+    min_s = MIN_POSTPULSE_S if min_s is None else float(min_s)
+    control = {}
+    durs = []
+    for traps in grouped_data.values():
+        for trap in traps or []:
+            meta = trap.metadata
+            ct = None
+            if meta.condition_type == 'ASP':
+                k = utils.asp_key(getattr(meta, 'pressure', None))
+                if k not in control:
+                    control[k] = typical_pulse_time(grouped_data, getattr(meta, 'pressure', None))
+                ct = control[k]
+            d = whole_trace_postpulse_duration(trap, ct)
+            if d is not None and d > 0:
+                durs.append(d)
+    kept = [d for d in durs if d >= min_s]
+    return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
+
+
+def whole_trace_window(trap, control_t: Optional[float] = None,
+                       post_s: Optional[float] = None, min_points: int = 15):
+    """
+    The whole-trace window of one cell: from cell entry to `post_s` (default
+    utils.WHOLE_POST_S) seconds after the pulse. Aspiration-only cells: to
+    the typical pulse time plus `post_s`. Returns (time from entry, length,
+    pulse time from entry), or None when the cell does not cover the window
+    (it entered after the pulse, or its recording ends earlier). Without a
+    common window (old callers) the window runs to the end of the recording.
+    """
+    post_s = utils.WHOLE_POST_S if post_s is None else post_s
+    te = entry_time(trap)
+    off = whole_trace_pulse_offset(trap, control_t)
+    if te is None or off is None:
+        return None
+    t, L = _protrusion_tl(trap)
+    n = min(t.size, L.size)
+    t0, L = t[:n] - te, L[:n]
+    ok = np.isfinite(t0) & np.isfinite(L) & (t0 >= 0)
+    if not ok.any():
+        return None
+    if post_s is not None:
+        end = off + float(post_s)
+        if float(t0[ok].max()) < end - _WINDOW_TOL_S:
+            return None
+        ok &= t0 <= end + _WINDOW_TOL_S
+    if int(ok.sum()) < min_points:
+        return None
+    return t0[ok], L[ok], float(off)
+
+
 EFFLUX_LIMIT: float = 0.05          # dF/F0 below -0.05 (5 % under the baseline) = efflux
 EFFLUX_TAIL_FRACTION: float = 0.20  # judged on the median of the last 20 % of the window
 MIN_TRACE_COVERAGE: float = 0.80    # share of frames in the window that must have a value
@@ -1395,15 +1515,12 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'PrePulse_Visco_N_Points': None,
         'MI_Whole_R2_Flag'  : None,
         'MI_Whole_Best_Model'         : None,
-        'MI_Whole_Linear_Slope'       : None,
-        'MI_Whole_Linear_Intercept'   : None,
-        'MI_Whole_Linear_R2'          : None,
-        'MI_Whole_Linear_AICc'        : None,
         'MI_Whole_PL_a'               : None,
         'MI_Whole_PL_b'               : None,
         'MI_Whole_PL_R2'              : None,
         'MI_Whole_PL_AICc'            : None,
         'MI_Whole_Window_Duration_s'  : None,
+        'MI_Whole_Pulse_Time_s'       : None,
         'MI_Whole_N_Points'           : None,
         'Pre_Pulse_Slope'       : None,
         'Creep_Rate_Pre_um_s'   : None,
@@ -1705,29 +1822,23 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
                 row['PrePulse_eta2_Pa_s'] = eta1_mw_pp
                 row['PrePulse_Tau_s']     = tau_val_pp
 
-    t_whole = time_raw - t_entry
-    if global_whole_dur is not None:
-        win_mask = (t_whole >= 0) & (t_whole <= global_whole_dur)
-    else:
-        win_mask = t_whole >= 0
-        
-    if win_mask.sum() >= 15:
-        mi_whole_fit = fit_model_independent(t_whole[win_mask], length_raw[win_mask])
-        
-        row['MI_Whole_Best_Model'] = mi_whole_fit.get('best_model')
-        if mi_whole_fit['linear']:
-            row['MI_Whole_Linear_Slope']     = mi_whole_fit['linear']['params']['slope']
-            row['MI_Whole_Linear_Intercept'] = mi_whole_fit['linear']['params']['intercept']
-            row['MI_Whole_Linear_R2']        = mi_whole_fit['linear']['r2']
-            row['MI_Whole_Linear_AICc']      = mi_whole_fit['linear']['aicc']
-        if mi_whole_fit['power_law']:
-            row['MI_Whole_PL_a']  = mi_whole_fit['power_law']['params']['a']
-            row['MI_Whole_PL_b']  = mi_whole_fit['power_law']['params']['exponent_b']
-            row['MI_Whole_PL_c'] = mi_whole_fit['power_law']['params']['c']
-            row['MI_Whole_PL_R2'] = mi_whole_fit['power_law']['r2']
-            row['MI_Whole_PL_AICc'] = mi_whole_fit['power_law']['aicc']
-        row['MI_Whole_Window_Duration_s'] = mi_whole_fit.get('window_duration_s')
-        row['MI_Whole_N_Points']          = mi_whole_fit.get('n_fit_points')
+    # Whole trace: power law only, from cell entry to the common time after the
+    # pulse (utils.WHOLE_POST_S); aspiration-only cells to the typical pulse
+    # time plus the same, so they are the control for the pulsed cells.
+    whole = whole_trace_window(trap, control_pulse_time_s)
+    if whole is not None:
+        t_w, l_w, off_w = whole
+        row['MI_Whole_Pulse_Time_s'] = off_w
+        pl = fit_power_law(t_w, l_w)
+        if pl is not None:
+            row['MI_Whole_Best_Model'] = 'Power-Law'
+            row['MI_Whole_PL_a']    = pl['params']['a']
+            row['MI_Whole_PL_b']    = pl['params']['exponent_b']
+            row['MI_Whole_PL_c']    = pl['params']['c']
+            row['MI_Whole_PL_R2']   = pl['r2']
+            row['MI_Whole_PL_AICc'] = pl['aicc']
+            row['MI_Whole_Window_Duration_s'] = float(t_w[-1])
+            row['MI_Whole_N_Points']          = pl['n_fit_points']
 
     if pf_valid:
         row.update(creep_rates(time_raw - time_raw[pf], length_raw))
@@ -1756,20 +1867,10 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
             else:
                 row['EP_Post_Pulse_Behavior'] = 'Stable'
                 
-    # Evaluate MI Whole-Trace Flag
-    mi_whole_best = row.get('MI_Whole_Best_Model')
-    if mi_whole_best == 'Linear':
-        mi_whole_r2 = row.get('MI_Whole_Linear_R2')
-    elif mi_whole_best == 'Power-Law':
-        mi_whole_r2 = row.get('MI_Whole_PL_R2')
-    else:
-        mi_whole_r2 = None
-
-    if mi_whole_r2 is not None:
-        thresh = mi_r2_floor_ep if meta.condition_type == 'EP' else mi_r2_floor_asp
-        row['MI_Whole_R2_Flag'] = bool(mi_whole_r2 >= thresh)
-    else:
-        row['MI_Whole_R2_Flag'] = False
+    # Whole-trace flag: the power law fits (R2 >= POWER_LAW_R2_FLOOR).
+    pl_r2 = row.get('MI_Whole_PL_R2')
+    row['MI_Whole_R2_Flag'] = bool(pl_r2 is not None and np.isfinite(pl_r2)
+                                   and pl_r2 >= POWER_LAW_R2_FLOOR)
 
     if ud_data and 'Time_s' in ud_data:
         t_up = ud_data['Time_s']
@@ -1978,7 +2079,15 @@ def run_all_mechanics(grouped_data: Dict,
                       mi_r2_floor_ep: float = 0.80,
                       global_asp_dur: Optional[float] = None,
                       global_pre_dur: Optional[float] = None,
-                      global_whole_dur: Optional[float] = None) -> pd.DataFrame:
+                      global_whole_dur: Optional[float] = None,
+                      control_data: Optional[Dict] = None) -> pd.DataFrame:
+    """Per-cell mechanics. `control_data` (default `grouped_data`) is the data
+    the typical pulse time of the aspiration-only controls is taken from:
+    pass the whole run when `grouped_data` is one group, otherwise a group of
+    aspiration-only cells has no pulsed cells to take it from.
+    `global_whole_dur` is no longer used: the whole-trace window is entry to
+    utils.WHOLE_POST_S after the pulse (see whole_trace_window)."""
+    control_data = grouped_data if control_data is None else control_data
     rows  = []
     total = sum(len(v) for v in grouped_data.values())
     logger.info(
@@ -1993,12 +2102,14 @@ def run_all_mechanics(grouped_data: Dict,
         p = getattr(meta, 'pressure', None) if meta.condition_type == 'ASP' else None
         k = utils.asp_key(p)
         if k not in control_times:
-            control_times[k] = typical_pulse_time(grouped_data, p)
+            control_times[k] = typical_pulse_time(control_data, p)
         return control_times[k]
 
     for key, traps in grouped_data.items():
         for trap in traps:
             control_pulse_time_s = _control_time(trap.metadata)
+            if trap.metadata.condition_type == 'ASP':
+                trap.control_pulse_time_s = control_pulse_time_s
             try:
                 row = _run_trap_mechanics(
                     trap, r_eff, C, r2_floor=r2_floor,

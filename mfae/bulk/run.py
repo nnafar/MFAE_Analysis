@@ -450,9 +450,21 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     # Post-pulse window of the uptake curves, the same way (MIN_POSTPULSE_S).
     uptake_window, n_up_kept, n_up_out = bm.common_postpulse_duration(all_grouped_data)
     utils.set_common_windows(global_pre_dur, uptake_window)
+    # Whole-trace window: cell entry to a common time after the pulse
+    # (aspiration-only cells: after the typical pulse time), the shortest
+    # post-pulse protrusion recording among cells with MIN_POSTPULSE_S.
+    whole_post, n_wh_kept, n_wh_out = bm.common_whole_post_duration(all_grouped_data)
+    utils.set_whole_window(whole_post)
 
     logger.info(f"Global Common ASP Duration: {global_asp_dur:.1f} s" if global_asp_dur else "Global Common ASP Duration: None")
-    logger.info(f"Global Common MI Whole-Trace Duration: {global_whole_dur:.1f} s" if global_whole_dur else "Global Common MI Whole-Trace Duration: None")
+    if whole_post:
+        logger.info(f"Whole-trace window: cell entry to {whole_post:.1f} s after the pulse "
+                    f"(aspiration-only cells: after the typical pulse time; {n_wh_kept} cells; "
+                    f"{n_wh_out} with less than {bm.MIN_POSTPULSE_S:g} s of protrusion after the "
+                    "pulse left out of the whole-trace power law)")
+    else:
+        logger.warning(f"No cell has {bm.MIN_POSTPULSE_S:g} s of protrusion after the pulse: "
+                       "whole-trace power law runs to the end of each recording.")
     if global_pre_dur:
         logger.info(f"Common pre-pulse window: {global_pre_dur:.1f} s for every cell "
                     f"({n_pre_kept} cells; {n_pre_out} with less than {bm.MIN_PREPULSE_S:g} s "
@@ -488,7 +500,8 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
             mi_r2_floor_ep=0.80,
             global_asp_dur=global_asp_dur,
             global_pre_dur=global_pre_dur,
-            global_whole_dur=global_whole_dur
+            global_whole_dur=global_whole_dur,
+            control_data=all_grouped_data,
         )
         all_mechanics_dfs.append(mech_df)
 

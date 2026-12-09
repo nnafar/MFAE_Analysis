@@ -738,7 +738,7 @@ Output/Bulk_Analysis_results/
 ├── 2_Electroporation/     fate (intact / ruptured) per pulse and trap, dye uptake over time (common
 │                          window), uptake at the common time, dye timing per region (Dye_region_*)
 ├── 3_Actin/               actin baseline, over time, around the pulse, before vs after
-└── 4_Combined/            model-free fits (linear, power law), and everything relating two of the
+└── 4_Combined/            model-free fits (power law of the whole trace, creep rates), and everything relating two of the
                            above: mechanics by fate, uptake vs mechanics, actin vs mechanics, protrusion
                            length around the pulse and over the whole recording, trap position
 
@@ -799,7 +799,7 @@ Name one or more parts, separated by spaces or commas; upper / lower case and hy
 |---|---|
 | `aspiration` | aspiration-only mechanics: viscoelastic fits per cell and their SuperPlots, protrusion length, trap-position and cell-size controls |
 | `prepulse` | mechanics before the pulse: viscoelastic fits per cell, SuperPlots, protrusion length by fate |
-| `wholetrace` | mechanics over the whole recording: model-free fits (linear, power law), protrusion length by fate and around the pulse |
+| `wholetrace` | mechanics over the whole recording: power law from cell entry to a common time after the pulse, creep rates, protrusion length by fate and around the pulse |
 | `fate` | fate (intact / ruptured) per pulse and per trap |
 | `uptake` | dye uptake: mean traces over the common window, uptake at the common time per condition and per trap (vs E field), uptake vs mechanics, dye timing per region |
 | `actin` | actin: baseline, over time, around the pulse, before vs after, actin vs mechanics |
@@ -946,11 +946,20 @@ How the new numbers are made:
   time from cell entry to the pulse over the pulsed cells of the run. This applies to the creep rate, the
   actin before/after (`Actin_<Body|Prot>_Control<Before|After>_F0Norm`), the region uptake fits
   and the mean traces.
-- **Power law over the whole recording.** L = a t^b + c is fitted to every cell, from its entry
-  over the whole-recording window, and the figure shows b and a for every fit with R² ≥ 0.80
-  (`POWER_LAW_R2_FLOOR`), not only the cells where the power law beat the straight line. The
-  uptake correlations use the same fits (b and a, same R² floor) to describe the whole recording;
-  the straight-line slope m is used only for the creep rate.
+- **Power law over the whole trace.** L = a t^b + c (t from cell entry) is the only fit of the
+  whole trace; a straight line is fitted only for the creep rates. The window runs from cell entry
+  to a common time T after the pulse (`utils.WHOLE_POST_S`, set by
+  `mechanics.common_whole_post_duration`): T is the shortest protrusion recording after the pulse
+  among the cells with at least `MIN_POSTPULSE_S` (100 s), so every fitted trace includes the
+  pulse and the same stretch after it. Aspiration-only cells are fitted from entry to the typical
+  entry-to-pulse time of the pulsed cells plus T, so they are the control over the matched window.
+  Cells that entered after the pulse, or whose recording ends before pulse + T, have no fit
+  (`mechanics.whole_trace_window`). The figure (`Power_law_parameters_whole_recording`) shows b and
+  a for every fit with R² ≥ 0.80 (`POWER_LAW_R2_FLOOR`, also `MI_Whole_R2_Flag`), with brackets of
+  each pulse against the aspiration-only control at its pressure and of intact against ruptured.
+  The uptake correlations use the same fits (b and a, same R² floor). `MI_Whole_Pulse_Time_s` is
+  the pulse time from entry (aspiration only: the typical pulse time) and
+  `MI_Whole_Window_Duration_s` the end of the window from entry.
 - **Uptake per region (question 2).** The dF/F0 of the protrusion tip, the whole protrusion, the
   body pole and the whole body (each trap's `Trap_XX_dye_uptake.csv`) is fitted with a mono- and a
   bi-exponential rise, and AICc picks one. Columns `Uptake_<Tip|Prot|Pole|Body>_dFF0_A`, `_tau`,
@@ -1154,7 +1163,7 @@ what kind of result it is, `Tables/` or `Figures/` the file type, and
 |---|---|
 | aspiration | aspiration only, no pulse |
 | viscoelastic | Burgers fits of the protrusion length L(t) (Jeffreys where L(0) = 0) |
-| model-free | fits of L(t) without a material model (linear, power law) |
+| model-free | fits of L(t) without a material model (power law of the whole trace; straight lines for the creep rates and the pre-pulse model-free fits) |
 | by_condition / by_fate / by_treatment | cohorts overlaid or compared side by side |
 | per_trap / per_cell | one value or panel per trap position / per cell |
 | uptake_plateau | the fitted dye uptake amplitude |

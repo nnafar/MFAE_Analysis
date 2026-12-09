@@ -3444,7 +3444,6 @@ def plot_uptake_correlation_matrix(tables: Dict[str, pd.DataFrame],
 _SCATTER_X_LABEL = {
     'Cell_Body_Volume_PrePulse_um3': r'Body volume before pulse (µm$^3$)',
     'Max_Prot_length_PrePulse_um': 'Max. protrusion length before pulse (µm)',
-    'MI_Whole_Linear_Slope': 'Whole-trace slope m (µm/s)',
     'Prot_Volume_PrePulse_um3': r'Protrusion volume before pulse (µm$^3$)',
     'MI_Whole_PL_b': 'Power-law exponent b (whole recording)',
     'MI_Whole_PL_a': r'Power-law prefactor a (µm/s$^b$, whole recording)',
