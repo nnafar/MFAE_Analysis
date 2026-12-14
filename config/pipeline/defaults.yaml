@@ -278,6 +278,9 @@ image_processing:
   membrane_max_hole_fraction: 0.25   # Do not fill holes larger than this fraction of the ROI
   body_temporal_check: True          # Body mask much larger than in the frames around it (medium / passing cell joined): trim to that body
   membrane_relative_level: 0.3       # Mask pixels must also reach this fraction of the local cell signal; drops the halo around bright cells (0 = off)
+  membrane_hysteresis: 0.35          # Masks grow from the cell (and last frame's cell) into touching pixels down to this x threshold
+                                     # that reach half the local signal: keeps dim tips and fading/bleaching cells (0 = off)
+  membrane_hysteresis_min_snr: 4.0   # ... but never below this many noise units above background
 
 # ===================================================================
 # 7. GUV MODE (giant unilamellar vesicles instead of cells)

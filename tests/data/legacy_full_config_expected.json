@@ -95,6 +95,8 @@
   "membrane_denoise_sigma_along": 1.0,
   "membrane_enhancement": true,
   "membrane_fill_holes": true,
+  "membrane_hysteresis": 0.35,
+  "membrane_hysteresis_min_snr": 4.0,
   "membrane_max_hole_fraction": 0.25,
   "membrane_relative_level": 0.3,
   "membrane_snr_full_scale": 40.0,

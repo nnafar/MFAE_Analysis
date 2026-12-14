@@ -1454,13 +1454,20 @@ clear and consistent from frame to frame:
    out-of-focus halo is well above the noise but only 10–20 % of the cell's brightness, so without
    this the masks are wider and blobbier than the cell. Only 2 px either side along the channel
    count, so the dim shaft next to a bright spot in the protrusion is kept.
-5. After thresholding, background enclosed by the cell is filled in (membrane stains are brightest
+5. Dim and fading cells: the mask also grows from the thresholded cell, and from the cell's mask
+   in the previous frame, into touching pixels down to 35 % of the threshold
+   (`membrane_hysteresis`, 0 = off; never below `membrane_hysteresis_min_snr` = 4 noise units).
+   Grown pixels must reach half the local cell signal, so a bright cell's edge doesn't move, and
+   growth needs a seed of at least `min_area_threshold` pixels, so noise in an empty channel
+   isn't picked up. A cell that bleaches below the threshold chosen on an early frame, or a dim
+   tip, therefore stays in the mask.
+6. After thresholding, background enclosed by the cell is filled in (membrane stains are brightest
    at the rim, which would otherwise give ring-shaped masks), and small specks are removed.
-6. If the protrusion mask runs on to the edge of the box through faint signal ahead of the tip
+7. If the protrusion mask runs on to the edge of the box through faint signal ahead of the tip
    (out-of-focus light or debris in the channel), it is cut where the signal along the channel
    stays below 40 % of the protrusion's own level (`protrusion_leak_fraction`). Masks that end
    inside the box are never cut.
-7. The body is the largest blob at the entrance (specks there are ignored). With a faint cell the
+8. The body is the largest blob at the entrance (specks there are ignored). With a faint cell the
    medium next to the trap, or a passing cell, can join the body in single frames; a body mask more
    than 1.3× as large as the body in the frames around it keeps only the part within 3 px of that
    body (`body_temporal_check`, `False` = off).
@@ -1470,7 +1477,8 @@ this also holds when actin is imaged in the same channel as the membrane.
 
 The enhancement settings are `membrane_enhancement`, `membrane_denoise_sigma`,
 `membrane_denoise_sigma_along`, `membrane_temporal_window`, `membrane_snr_full_scale`,
-`membrane_fill_holes`, `membrane_max_hole_fraction` and `membrane_relative_level`. Set
+`membrane_fill_holes`, `membrane_max_hole_fraction`, `membrane_relative_level`,
+`membrane_hysteresis` and `membrane_hysteresis_min_snr`. Set
 `membrane_enhancement: False` to return to the older CLAHE-based segmentation; thresholds picked in
 one mode are not comparable with the other.
 

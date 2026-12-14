@@ -731,10 +731,12 @@ def _dimming_sequence(n_bright, n_dim, L=60, far_level=60.0):
     return rois
 
 
-def _run_rois(rois, tip_tracking='kymograph'):
+def _run_rois(rois, tip_tracking='kymograph', hysteresis=0.0):
     from mfae.membrane.detection import LineDetectionMFA
     params = _params()
     params['image_processing']['membrane_temporal_window'] = 1
+    # hysteresis off by default here: these tests need a mask that loses the dim end
+    params['image_processing']['membrane_hysteresis'] = hysteresis
     params['image_processing']['tip_tracking'] = tip_tracking
     params['rupture_detection'] = {'enable_smoothing': False, 'pulse_frame_idx': None}
     params['dye_uptake_parameters'] = {'has_pulse': False}
@@ -762,6 +764,42 @@ def test_kymograph_tip_keeps_the_dim_far_end():
     assert np.nanmedian(mask[14:]) < 0.6 * np.nanmedian(mask[3:12])   # the mask lost it ...
     assert abs(np.nanmedian(L[14:]) - np.nanmedian(L[3:12])) < 0.5   # ... the tracked tip did not
     assert len(res['cell_segments']) == 1 and res['exit_reason'] is None
+
+
+def _bleaching_sequence(n=16, L=60, start=300.0, end=60.0):
+    """Same cell throughout, whole cell fading (bleaching) from start to end."""
+    yy, xx = np.mgrid[0:H, 0:W]
+    rois = []
+    for k in range(n):
+        amp = start * (end / start) ** (k / (n - 1))
+        rng = np.random.default_rng(400 + k)
+        sig = np.where(np.hypot(xx - PIP - 24, yy - 36) <= 23, amp, 0.0)
+        sig += np.where((xx >= PIP - L) & (xx < PIP) & (np.abs(yy - 36) <= 6), amp, 0.0)
+        img = 400 + cv2.GaussianBlur(sig.astype(np.float32), (0, 0), 1.2) + rng.normal(0, 20, (H, W))
+        rois.append(np.clip(img, 0, 65535).astype(np.uint16))
+    return rois
+
+
+def test_hysteresis_keeps_a_bleaching_cell_in_the_mask():
+    """Threshold chosen on the bright start: without hysteresis the faded cell
+    falls below it and the mask breaks up; with it the length holds."""
+    rois = _bleaching_sequence()
+    off = np.asarray(_run_rois(rois, tip_tracking='mask')['protrusion_lengths_mask_px'], float)
+    on = np.asarray(_run_rois(rois, tip_tracking='mask', hysteresis=0.35)['protrusion_lengths_mask_px'], float)
+    assert np.nanmax(np.abs(off[-4:] - 60)) > 10          # premise: the old mask failed
+    assert np.nanmax(np.abs(on - 60)) < 3
+
+
+def test_hysteresis_leaves_bright_cells_and_empty_channels_alone():
+    """Grown pixels need half the local signal: a bright cell's mask is unchanged,
+    and noise in an empty channel has no seed to grow from."""
+    img, _, _ = _trap_image()
+    on, off = _params(), _params()
+    off['image_processing']['membrane_hysteresis'] = 0
+    for t in (40, 80):
+        assert _iou(utils.threshold_membrane(img, t, on), utils.threshold_membrane(img, t, off)) > 0.97
+    empty = np.random.default_rng(5).normal(400, 20, (H, W)).astype(np.uint16)
+    assert not utils.threshold_membrane(empty, 40, on).any()
 
 
 def test_real_cell_change_still_detected_when_old_protrusion_is_gone():
@@ -870,7 +908,8 @@ def test_kymograph_tip_does_not_flicker_on_a_faint_far_end():
     jumps = {}
     for method in ('mask', 'kymograph'):
         p = _params()
-        p['image_processing'].update(membrane_temporal_window=1, tip_tracking=method)
+        # hysteresis off: the kymograph tracker is tested against a flickering mask
+        p['image_processing'].update(membrane_temporal_window=1, tip_tracking=method, membrane_hysteresis=0)
         p['rupture_detection'] = {'enable_smoothing': False, 'pulse_frame_idx': None,
                                   'spike_filter_window': 0}       # the tracker alone
         p['dye_uptake_parameters'] = {'has_pulse': False}
@@ -881,6 +920,19 @@ def test_kymograph_tip_does_not_flicker_on_a_faint_far_end():
         if method == 'kymograph':
             assert np.median(np.abs(L - truth)) < 2 and np.mean(np.abs(L - truth) > 5) < 0.05
     assert jumps['mask'] > 0.2 and jumps['kymograph'] < 0.03
+
+
+def test_hysteresis_stops_the_mask_flicker_on_a_faint_far_end():
+    from mfae.membrane.detection import LineDetectionMFA
+    rois, truth = _flicker_sequence()
+    p = _params()
+    p['image_processing'].update(membrane_temporal_window=1, tip_tracking='mask', membrane_hysteresis=0.35)
+    p['rupture_detection'] = {'enable_smoothing': False, 'pulse_frame_idx': None, 'spike_filter_window': 0}
+    p['dye_uptake_parameters'] = {'has_pulse': False}
+    p['experiment_parameters'] = {'scale_factor': 0.1}
+    r = LineDetectionMFA(rois, [PIP, 0], p).run_detection_with_parameters(PIP, 100, threshold_body=100)
+    L = np.array(r['protrusion_lengths_raw_px'], float)
+    assert np.mean(np.abs(np.diff(L)) > 5) < 0.03 and np.mean(np.abs(L - truth) > 5) < 0.05
 
 
 def test_kymograph_tip_follows_fast_growth(monkeypatch):

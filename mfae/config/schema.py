@@ -545,6 +545,18 @@ class ImageProcessingConstants(_StrictModel):
             "so masks follow the cell outline (0 = off)."
         )
     )
+    membrane_hysteresis: float = Field(
+        default=0.35, ge=0.0, lt=1.0,
+        description=(
+            "Masks also grow from the thresholded cell (and the previous frame's cell) into "
+            "touching pixels down to this fraction of the threshold, as long as they reach half "
+            "the local cell signal. Keeps dim tips and cells that fade over time (0 = off)."
+        )
+    )
+    membrane_hysteresis_min_snr: float = Field(
+        default=4.0, ge=0.0,
+        description="Pixels added by membrane_hysteresis must be at least this many noise units above background."
+    )
     threshold_preview_clahe: bool = Field(
         default=True,
         description=(

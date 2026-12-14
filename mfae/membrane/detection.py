@@ -875,7 +875,8 @@ class LineDetectionMFA:
     #                       IMAGE PROCESSING LOGIC
     # =========================================================================
 
-    def _segment_mask(self, image: np.ndarray, threshold: int, clip_walls: bool = True, limit_x_max: Optional[int] = None) -> np.ndarray:
+    def _segment_mask(self, image: np.ndarray, threshold: int, clip_walls: bool = True, limit_x_max: Optional[int] = None,
+                      seed: Optional[np.ndarray] = None) -> np.ndarray:
         """
         Creates a binary mask using the user-defined threshold.
         Applies specific cleaning logic based on GUV vs Cell mode.
@@ -911,7 +912,7 @@ class LineDetectionMFA:
         # Shared with utils.generate_dual_masks and the interactive preview so
         # all three see identical signal. With membrane_enhancement on this is
         # the background-referenced SNR image plus hole filling.
-        binary = utils.threshold_membrane(image, threshold, self.params)
+        binary = utils.threshold_membrane(image, threshold, self.params, seed)
         
         # 3. Geometric Constraints
         h, w = binary.shape
@@ -1620,8 +1621,10 @@ class LineDetectionMFA:
         kymo_rows: List[Tuple[float, float]] = []      # (centre row, height) of the mask
         kymo_m = 0
 
+        prev_mask = None
         for i, image in enumerate(self.roi_images):
             if image is None:
+                prev_mask = None
                 protrusion_px_list.append(0); downstream_int_list.append(0)
                 self.results['protrusion_area_um2'].append(0.0)
                 self.results['body_area_um2'].append(0.0)
@@ -1665,8 +1668,11 @@ class LineDetectionMFA:
                 mask_body_standard = self._segment_guv_body_by_edges(image, pipette_start_x)
                 mask_prot          = self._segment_guv_protrusion_by_edges(image, pipette_start_x)
             else:
-                _, mask_body_standard = utils.generate_dual_masks(image, pipette_start_x, thr_prot, thr_body, self.params)
-                mask_prot = self._segment_mask(image, thr_prot, clip_walls=True, limit_x_max=pipette_start_x)
+                # previous frame's cell seeds this one, so a fading cell is followed
+                _, mask_body_standard = utils.generate_dual_masks(image, pipette_start_x, thr_prot, thr_body,
+                                                                  self.params, seed=prev_mask)
+                mask_prot = self._segment_mask(image, thr_prot, clip_walls=True, limit_x_max=pipette_start_x,
+                                               seed=prev_mask)
 
             # Filter out debris by strictly keeping the blob nearest the entrance
             mask_prot = self._keep_closest_blob(mask_prot, pipette_start_x, is_protrusion=True)
@@ -1686,6 +1692,7 @@ class LineDetectionMFA:
             mask_body_standard = self._keep_closest_blob(mask_body_standard, pipette_start_x, is_protrusion=False)
 
             mask_total = cv2.bitwise_or(mask_prot, mask_body_standard)
+            prev_mask = mask_total
             
             # Measure length and area
             protrusion_len_px, _ = self._measure_protrusion_from_mask(mask_prot, pipette_start_x, mask_gray)

@@ -545,6 +545,9 @@ def _membrane_enhancement_settings(params: Optional[Dict[str, Any]]) -> Dict[str
         'fill_holes':      bool(img_p.get('membrane_fill_holes', True)),
         'max_hole_frac':   float(img_p.get('membrane_max_hole_fraction', 0.25)),
         'relative_level':  float(img_p.get('membrane_relative_level', 0.3)),
+        'hysteresis':      float(img_p.get('membrane_hysteresis', 0.35)),
+        'hysteresis_min_snr': float(img_p.get('membrane_hysteresis_min_snr', 4.0)),
+        'hysteresis_min_seed': int(img_p.get('min_area_threshold', 100)),
         'wall_margin':     float(img_p.get('wall_clip_margin', 0.25)),
     }
 
@@ -831,13 +834,18 @@ def relative_level_mask(snr: np.ndarray, level: float, wall_margin: float = 0.25
     return ((s >= level * ref) & (s > 0)).astype(np.uint8) * 255
 
 
-def threshold_membrane(image: np.ndarray, threshold: int, params: Optional[Dict[str, Any]] = None) -> np.ndarray:
+def threshold_membrane(image: np.ndarray, threshold: int, params: Optional[Dict[str, Any]] = None,
+                       seed: Optional[np.ndarray] = None) -> np.ndarray:
     """
     Full-frame binary mask of the membrane channel: threshold the prepared
     image and (with enhancement on) also require membrane_relative_level x the
     local cell signal, then fill enclosed holes. Hole filling is done
     on the full frame, before the ROI is split at the pipette entrance, so a
     membrane ring cut by the entrance line is still closed.
+
+    seed: optional mask of the cell in the previous frame. Dim regions that
+    overlap it are kept as well (see the hysteresis step), so a cell that
+    fades below the threshold over time is still followed.
     """
     if not membrane_enhancement_enabled(params):
         prepared = prepare_membrane_for_threshold(image, params)
@@ -850,7 +858,26 @@ def threshold_membrane(image: np.ndarray, threshold: int, params: Optional[Dict[
     _, binary = cv2.threshold(prepared, int(threshold), 255, cv2.THRESH_BINARY)
     # keep only pixels that are also a fair fraction of the local cell signal
     # (drops the out-of-focus halo around bright cells; see relative_level_mask)
-    binary = cv2.bitwise_and(binary, relative_level_mask(snr, cfg['relative_level'], cfg['wall_margin']))
+    rel = relative_level_mask(snr, cfg['relative_level'], cfg['wall_margin'])
+    binary = cv2.bitwise_and(binary, rel)
+    # Hysteresis: grow into dimmer pixels (>= hysteresis x threshold) that touch
+    # the thresholded cell. Rescues dim tips and cells that bleached since the
+    # threshold was chosen; adds no object without a seed above the threshold.
+    # Grown pixels must reach half the local cell signal, so the edge stops at
+    # the cell's half-maximum and bright cells (threshold below it) are unchanged.
+    frac = cfg['hysteresis']
+    seeds = binary if seed is None else cv2.bitwise_or(binary, (np.asarray(seed) > 0).astype(np.uint8) * 255)
+    if 0 < frac < 1 and seeds.any():
+        low = max(frac * threshold_to_snr(threshold, params), cfg['hysteresis_min_snr'])
+        weak = cv2.bitwise_and(((snr >= low) * 255).astype(np.uint8),
+                               relative_level_mask(snr, max(0.5, cfg['relative_level']), cfg['wall_margin']))
+        n, labels = cv2.connectedComponents(weak, connectivity=8)
+        # a seed needs min_area_threshold pixels above the threshold (smaller
+        # blobs are debris anyway), so speckles in a glowing empty channel cannot flood it
+        strong = np.bincount(labels[seeds > 0], minlength=n)
+        keep = strong >= cfg['hysteresis_min_seed']
+        keep[0] = False
+        binary = np.where(keep[labels], 255, binary).astype(np.uint8)
     if cfg['fill_holes']:
         max_area = int(cfg['max_hole_frac'] * binary.size) if cfg['max_hole_frac'] > 0 else None
         binary = fill_small_holes(binary, max_area)
@@ -858,7 +885,8 @@ def threshold_membrane(image: np.ndarray, threshold: int, params: Optional[Dict[
 
 
 def generate_dual_masks(image: np.ndarray, pipette_x: int, threshold_prot: int,
-                        threshold_body: int, params: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray]:
+                        threshold_body: int, params: Dict[str, Any],
+                        seed: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
     """
     Centrally managed mask generation for Protrusion and Cell Body.
     Prevents circular imports between quantification modules.
@@ -891,7 +919,7 @@ def generate_dual_masks(image: np.ndarray, pipette_x: int, threshold_prot: int,
     pip_x = max(0, min(w, int(pipette_x)))
 
     # 1. Protrusion Mask
-    bin_prot = threshold_membrane(image, threshold_prot, params)
+    bin_prot = threshold_membrane(image, threshold_prot, params, seed)
     mask_prot = _clean_mask_internal(bin_prot, fill_holes, pip_x)
     if margin > 0:
         mask_prot[:margin, :] = 0
@@ -899,7 +927,7 @@ def generate_dual_masks(image: np.ndarray, pipette_x: int, threshold_prot: int,
     mask_prot[:, pip_x:] = 0
 
     # 2. Body Mask
-    bin_body = bin_prot if threshold_body == threshold_prot else threshold_membrane(image, threshold_body, params)
+    bin_body = bin_prot if threshold_body == threshold_prot else threshold_membrane(image, threshold_body, params, seed)
     mask_body = _clean_mask_internal(bin_body, fill_holes, pip_x)
     mask_body[:, :pip_x] = 0
     mask_body = _keep_blob_nearest_to_x(
