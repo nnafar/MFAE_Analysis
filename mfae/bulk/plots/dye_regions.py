@@ -8,6 +8,8 @@ writes for each pulsed trap:
   * the onset after the pulse per region and the delays between regions
     (0_Overview/trap_summary.csv, read by loader.read_dye_summary);
   * the time to half of each region's own final rise (t50, same file);
+    with a common post-pulse window the t50 is recomputed here from the
+    dF/F0 traces, with the final rise read at the end of that window;
   * the per-frame dF/F0 trace of each region (Trap_XX_dye_uptake.csv).
 
 Outputs, one set per treatment (end up in 2_Electroporation/Tables/ and Figures/Conditions_compared/):
@@ -51,6 +53,7 @@ DELAYS = (('Prot_minus_tip_onset_s', 'Prot − tip'),
 FATES = {'intact': 'Intact', 'ruptured_post': 'Ruptured'}
 TRACE_STEP_S = 2.0
 MIN_TRACES = 3
+T50_END_FRAMES = 10   # as DyeUptakeConfig.t50_end_frames
 
 
 def _pulse_label(meta) -> str:
@@ -67,8 +70,51 @@ def _pulse_sort_key(meta) -> Tuple[float, float, float]:
             utils._num(getattr(meta, 'pressure', None)) or 0.0)
 
 
+def t50_in_window(trap, region: str, window: float) -> float:
+    """
+    Half rise of one region within the common post-pulse window: the first
+    time after the pulse at which the smoothed dF/F0 (5-frame running
+    median) reaches half of its value at the end of the window (median of
+    the last T50_END_FRAMES frames up to `window`). The same rule as the
+    single-experiment t50, but every cell is cut at the same time, so the
+    value does not grow with recording length when there is no plateau.
+    NaN when the cell is left out of the common window
+    (mechanics.uptake_included), the region has no onset inside the window,
+    or its rise at the end of the window is not above 0.
+    """
+    from mfae.bulk import mechanics as bm
+    onset = float((getattr(trap, 'dye_summary', None) or {}).get(f'{region}_onset_after_pulse_s', np.nan))
+    if not (np.isfinite(onset) and onset <= window) or not bm.uptake_included(trap, window):
+        return np.nan
+    ud = trap.uptake_data or {}
+    t = bm.uptake_time_from_pulse(trap)
+    if t is None or f'{region}_dF_F0' not in ud:
+        return np.nan
+    y = np.asarray(ud[f'{region}_dF_F0'], dtype=float)[:t.size]
+    t = t[:y.size]
+    keep = np.isfinite(t) & (t <= window + 1e-6)
+    t, y = t[keep], y[keep]
+    # smooth before cutting at the pulse, as the single-experiment t50
+    smooth = pd.Series(y).rolling(5, center=True, min_periods=3).median().to_numpy()
+    post = (t >= 0) & np.isfinite(smooth)
+    t, smooth = t[post], smooth[post]
+    if t.size < T50_END_FRAMES:
+        return np.nan
+    end = float(np.median(smooth[-T50_END_FRAMES:]))
+    if not end > 0:
+        return np.nan
+    hit = np.nonzero(smooth >= 0.5 * end)[0]
+    return float(t[hit[0]]) if hit.size else np.nan
+
+
 def dye_region_table(grouped_data: Dict) -> pd.DataFrame:
-    """One row per pulsed trap with dye data: metadata, fate and dye timing columns."""
+    """One row per pulsed trap with dye data: metadata, fate and dye timing columns.
+
+    With a common post-pulse window (utils.UPTAKE_WINDOW_S) the half-rise
+    columns are recomputed inside that window (t50_in_window) instead of the
+    per-experiment value over each cell's whole record; T50_Window_s says which.
+    """
+    window = utils.UPTAKE_WINDOW_S
     rows: List[Dict] = []
     if grouped_data is None:
         return pd.DataFrame()
@@ -89,6 +135,10 @@ def dye_region_table(grouped_data: Dict) -> pd.DataFrame:
                 'Fate': FATES.get(trap.fate_status, trap.fate_status),
             }
             row.update({c: float(summary.get(c, np.nan)) for c in DYE_SUMMARY_COLUMNS})
+            if window:
+                for R in DYE_REGIONS:
+                    row[f'{R}_t50_after_pulse_s'] = t50_in_window(trap, R, window)
+            row['T50_Window_s'] = window if window else np.nan
             rows.append(row)
     df = pd.DataFrame(rows)
     if df.empty:
@@ -251,10 +301,13 @@ def plot_dye_region_onset_t50(table: pd.DataFrame, treatment: str, out_path: Pat
     rng = np.random.default_rng(0)
     fig, axes = plt.subplots(2, len(pulses), figsize=(2.6 * len(pulses) + 0.8, 6.0),
                              squeeze=False, sharey='row', constrained_layout=True)
+    w = pd.to_numeric(sub.get('T50_Window_s'), errors='coerce')
+    w = float(w.dropna().iloc[0]) if w is not None and w.notna().any() else None
+    t50_label = f'Half rise after pulse (s)\nwithin first {w:.0f} s' if w else 'Half rise after pulse (s)'
     for j, pulse in enumerate(pulses):
         g = sub[sub['Pulse'] == pulse]
         for i, (suffix, ylabel) in enumerate((('onset_after_pulse_s', 'Onset after pulse (s)'),
-                                              ('t50_after_pulse_s', 'Half rise after pulse (s)'))):
+                                              ('t50_after_pulse_s', t50_label))):
             ax = axes[i, j]
             vals = [pd.to_numeric(g[f'{R}_{suffix}'], errors='coerce').dropna().to_numpy()
                     for R in DYE_REGIONS]

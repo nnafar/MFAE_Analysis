@@ -172,3 +172,22 @@ def test_prepulse_viscoelastic_fit_panels(tmp_path):
     short = _meta(tmp_path, 'short')
     short.pulse_frame = 10                                    # too few frames before the pulse
     assert bm.prepulse_visco_window(t, l_kv, short, None) == (None, None)
+
+
+def test_t50_is_read_inside_the_common_window(tmp_path, monkeypatch):
+    from mfae.bulk import utils
+    g = _grouped(tmp_path)
+    monkeypatch.setattr(utils, 'UPTAKE_WINDOW_S', None)
+    assert (dr.dye_region_table(g)['Tip_t50_after_pulse_s'] == 20.0).all()   # per-experiment value
+    # Tip ramps linearly from the pulse to 1 at 40 s: cut at 40 s, the final
+    # rise is the mean of the last frames (~0.78), so half is reached before 20 s
+    monkeypatch.setattr(utils, 'UPTAKE_WINDOW_S', 40.0)
+    table = dr.dye_region_table(g)
+    t50 = table['Tip_t50_after_pulse_s']
+    assert t50.between(14.0, 18.0).all() and (table['T50_Window_s'] == 40.0).all()
+    # cut late (ramp already flat), the half rise is the true one, 20 s
+    monkeypatch.setattr(utils, 'UPTAKE_WINDOW_S', 90.0)
+    assert np.allclose(dr.dye_region_table(g)['Tip_t50_after_pulse_s'], 20.0, atol=2.0)
+    trap = g[('HL60', 'WT', 100, 100, 5.0)][0]
+    trap.dye_summary['Tip_onset_after_pulse_s'] = np.nan                     # no onset: no t50
+    assert np.isnan(dr.t50_in_window(trap, 'Tip', 40.0))
