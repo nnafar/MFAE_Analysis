@@ -63,7 +63,7 @@ def _grouped(tmp_path):
 def test_prepulse_window_is_shortest_cell_above_the_threshold(tmp_path):
     g = _grouped(tmp_path)
     window, kept, out = bm.common_prepulse_duration(g, min_s=200)
-    assert window == pytest.approx(220)          # 150 s cell left out; aspiration-only cells are longer
+    assert window == pytest.approx(220)          # 220x6=1320 beats 250x5, 300x4, ...; 150 s cell below floor
     assert (kept, out) == (6, 1)
     short = g[('HL60', 'WT', 100, 100, 5.0)][3]
     assert not bm.covers_prepulse_window(short, window)
@@ -73,6 +73,17 @@ def test_prepulse_window_is_shortest_cell_above_the_threshold(tmp_path):
     tw, _ = bm.prepulse_visco_window(ok.protrusion_data['Time_s'],
                                      ok.protrusion_data['Protrusion_Length_um'], ok.metadata, window)
     assert tw[-1] - tw[0] <= window + 1e-9
+
+
+def test_prepulse_window_maximizes_total_trace_not_shortest(tmp_path):
+    # One short cell (120 s) and four long ones (500 s). The old rule took the
+    # shortest (120 s, 5 cells); maximising cells x window prefers 500 s x 4.
+    g = {('HL60', 'WT', 100, 0, 0.0):
+         [_trap(_meta(tmp_path, f'a{i}', ctype='ASP'), i + 1, d, 0)
+          for i, d in enumerate([120, 500, 500, 500, 500])]}
+    window, kept, out = bm.common_prepulse_duration(g, min_s=100)
+    assert window == pytest.approx(500)
+    assert (kept, out) == (4, 1)
 
 
 def test_postpulse_window_and_reading_at_the_common_time(tmp_path):

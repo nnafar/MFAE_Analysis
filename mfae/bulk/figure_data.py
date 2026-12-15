@@ -613,9 +613,9 @@ def window_durations_from_bundle(grouped_data) -> Dict[str, Optional[float]]:
     The rules reproduced here are the pipeline's. 'asp' and 'whole': within
     each group, the median trace duration (from cell entry) over traps with at least 15
     points, then the minimum of those medians across groups. 'pre': one
-    window for every cell, treatment and condition, the shortest pre-pulse
-    recording among the cells with at least mechanics.MIN_PREPULSE_S of it
-    (mechanics.common_prepulse_duration).
+    window for every cell, treatment and condition, the window that maximises
+    the total trace fitted (cells covering it x its length) above the
+    mechanics.MIN_PREPULSE_S floor (mechanics.common_prepulse_duration).
 
     Returns a dict with keys 'asp', 'pre' and 'whole', each in seconds or
     None when no group qualified.
