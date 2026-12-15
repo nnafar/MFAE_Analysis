@@ -968,7 +968,6 @@ def compute_common_ep_post_duration(traps: List[bfh.TrapData],
 # ---------------------------------------------------------------------------
 MIN_PREPULSE_S: float = 200.0    # shortest pre-pulse recording a cell may have
 MIN_POSTPULSE_S: float = 100.0   # shortest post-pulse (uptake) recording a cell may have
-UPTAKE_READ_S: Optional[float] = None  # fixed post-pulse end point of the uptake window (None: shortest recording)
 _WINDOW_TOL_S = 1e-6
 
 
@@ -1123,13 +1122,12 @@ def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
 
     Cells with less than `min_s` (default MIN_POSTPULSE_S) of dye recording
     after the pulse are left out; the window is the shortest post-pulse
-    recording among the rest. With UPTAKE_READ_S set, the window is that fixed
-    time instead and cells recorded for less are left out.
-    Returns (window or None, kept, left out).
+    recording among the rest that would be in the uptake cohort at that
+    window (uptake_included: no gaps; pulsed cells without efflux), so a cell
+    left out later never sets it. Returns (window or None, cells reaching it,
+    cells with a shorter record).
     """
     min_s = MIN_POSTPULSE_S if min_s is None else float(min_s)
-    if UPTAKE_READ_S:
-        min_s = float(UPTAKE_READ_S)
     control = {}
     durs = []
     for traps in grouped_data.values():
@@ -1146,11 +1144,13 @@ def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
                 continue
             end = float(np.nanmax(t))
             if end > 0:
-                durs.append(end)
-    kept = [d for d in durs if d >= min_s]
-    if UPTAKE_READ_S:
-        return (float(UPTAKE_READ_S) if kept else None), len(kept), len(durs) - len(kept)
-    return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
+                durs.append((end, trap, ct))
+    window = next((end for end, trap, ct in sorted(durs, key=lambda d: d[0])
+                   if end >= min_s and uptake_included(trap, end, ct)), None)
+    if window is None:
+        return None, 0, len(durs)
+    kept = sum(end >= window - _WINDOW_TOL_S for end, _, _ in durs)
+    return window, kept, len(durs) - kept
 
 
 def _last_protrusion_time(trap) -> Optional[float]:

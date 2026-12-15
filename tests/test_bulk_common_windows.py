@@ -89,12 +89,13 @@ def test_postpulse_window_and_reading_at_the_common_time(tmp_path):
     assert (df['Uptake_Read_Time_s'] == window).all()
 
 
-def test_fixed_uptake_read_time(tmp_path, monkeypatch):
+def test_postpulse_window_is_set_by_included_cells_only(tmp_path):
     g = _grouped(tmp_path)
-    monkeypatch.setattr(bm, 'UPTAKE_READ_S', 90.0)
+    ep = g[('HL60', 'WT', 100, 100, 5.0)]
+    ep[2] = _trap(ep[2].metadata, 3, 220, 120, rise=-1.0)   # shortest cell loses dye: efflux
     window, kept, out = bm.common_postpulse_duration(g, min_s=100)
-    assert window == pytest.approx(90)           # the fixed time, not the shortest record
-    assert out >= 1                              # the 60 s cell is still left out
+    assert window == pytest.approx(150)          # next shortest included cell sets it
+    assert (kept, out) == (5, 2)
 
 
 def test_mean_traces_use_the_common_window(tmp_path):

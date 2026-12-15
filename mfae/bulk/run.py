@@ -163,12 +163,6 @@ def _parse_args(argv=None):
              "recording among the cells with at least this much; uptake is read at its end.",
     )
     parser.add_argument(
-        "--uptake-read-s", type=float, default=None, metavar="S",
-        help="Fixed time after the pulse (s) where uptake is read and the uptake window and "
-             "half-rise window end, e.g. 120. Cells with less dye recording after the pulse are "
-             "left out. Default: the shortest post-pulse recording (see --min-postpulse-s).",
-    )
-    parser.add_argument(
         "--compare-only", action="store_true",
         help="Only compare the setups (e.g. symmetric vs asymmetric) on the conditions they share, "
              "from the latest full bulk run of each setup; nothing is analysed again.",
@@ -210,7 +204,6 @@ def main(argv=None) -> int:
         return 1
     bm.MIN_PREPULSE_S = float(args.min_prepulse_s)
     bm.MIN_POSTPULSE_S = float(args.min_postpulse_s)
-    bm.UPTAKE_READ_S = args.uptake_read_s
     try:
         chosen = bparts.parse(args.parts)
     except ValueError as e:
@@ -481,8 +474,8 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
                        "pre-pulse window not set (lower --min-prepulse-s).")
     if uptake_window:
         logger.info(f"Common post-pulse uptake window: {uptake_window:.1f} s for every cell "
-                    f"({n_up_kept} cells; {n_up_out} with less than {bm.UPTAKE_READ_S or bm.MIN_POSTPULSE_S:g} s "
-                    "of dye recording after the pulse left out of the uptake curves); "
+                    f"(shortest post-pulse dye recording among the included cells; {n_up_kept} cells reach it, "
+                    f"{n_up_out} with a shorter recording left out of the uptake curves); "
                     f"uptake is read at {uptake_window:.1f} s after the pulse")
     elif n_up_out:
         logger.warning(f"No cell has {bm.MIN_POSTPULSE_S:g} s of dye recording after the pulse: "
