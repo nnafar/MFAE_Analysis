@@ -643,9 +643,9 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
     lines += [
         "Common windows, the same for every cell, treatment and condition:",
         (f"  before the pulse: {pre:.1f} s from cell entry (every cell, pulsed or aspiration only: from "
-         f"its entry to entry + {pre:.1f} s), the window that maximises the total trace fitted "
-         f"(cells covering it x its length) above the {_bm.MIN_PREPULSE_S:g} s floor; cells with a shorter "
-         "recording are left out of the pre-pulse analyses."
+         f"its entry to entry + {pre:.1f} s), the shortest recording above the {_bm.MIN_PREPULSE_S:g} s "
+         "floor so the most cells are kept; cells with a shorter recording are left out of the pre-pulse "
+         "analyses."
          if pre else f"  before the pulse: not set (no cell with {_bm.MIN_PREPULSE_S:g} s before the pulse)."),
         (f"  after the pulse (uptake): {up:.1f} s, the shortest dye recording after the pulse among the "
          f"included cells (at least {_bm.MIN_POSTPULSE_S:g} s, no gaps in the trace, pulsed cells without "

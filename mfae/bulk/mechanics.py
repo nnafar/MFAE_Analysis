@@ -1092,23 +1092,17 @@ def common_prepulse_duration(grouped_data: Dict, min_s: Optional[float] = None
     """
     Pre-pulse window shared by every cell, treatment and condition.
 
-    Chosen from the data: among the recording lengths at least `min_s`
-    (default MIN_PREPULSE_S, only a floor so each fit keeps enough points),
-    the window is the one that maximises the total trace fitted, i.e. (cells
-    covering it) x (its length). Longer wins a tie. A cell shorter than the
-    window is left out, so every kept cell covers it in full. Returns
-    (window in s or None, cells kept, cells left out).
+    Chosen from the data to keep the most cells: the window is the shortest
+    recording at least `min_s` (default MIN_PREPULSE_S, the floor so each fit
+    keeps enough points), so every cell above the floor covers it in full and
+    as few as possible are left out. A cell shorter than the window is left
+    out. Returns (window in s or None, cells kept, cells left out).
     """
     min_s = MIN_PREPULSE_S if min_s is None else float(min_s)
     durs = [d for traps in grouped_data.values() for trap in traps or []
             if (d := prepulse_duration(trap)) is not None]
-    candidates = sorted({d for d in durs if d >= min_s})
-    if not candidates:
-        return None, 0, len(durs)
-    window = max(candidates,
-                 key=lambda w: (sum(d >= w - _WINDOW_TOL_S for d in durs) * w, w))
-    kept = sum(d >= window - _WINDOW_TOL_S for d in durs)
-    return float(window), kept, len(durs) - kept
+    kept = [d for d in durs if d >= min_s]
+    return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
 
 
 def covers_prepulse_window(trap, window_s: Optional[float] = None) -> bool:

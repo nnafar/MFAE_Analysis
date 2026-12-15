@@ -443,9 +443,8 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
     global_asp_dur   = min(asp_meds) if asp_meds else None
     global_whole_dur = min(whole_meds) if whole_meds else None
     # Pre-pulse window: one duration for every cell, treatment and condition,
-    # chosen from the data as the window that maximises the total trace fitted
-    # (cells covering it x its length), MIN_PREPULSE_S only a floor
-    # (mechanics.common_prepulse_duration).
+    # the shortest recording above the MIN_PREPULSE_S floor, so the most cells
+    # are kept (mechanics.common_prepulse_duration).
     global_pre_dur, n_pre_kept, n_pre_out = bm.common_prepulse_duration(all_grouped_data)
     # Post-pulse window of the uptake curves, the same way (MIN_POSTPULSE_S).
     uptake_window, n_up_kept, n_up_out = bm.common_postpulse_duration(all_grouped_data)
@@ -467,8 +466,8 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
                        "whole-trace power law runs to the end of each recording.")
     if global_pre_dur:
         logger.info(f"Common pre-pulse window: {global_pre_dur:.1f} s for every cell "
-                    f"(maximises cells x window above the {bm.MIN_PREPULSE_S:g} s floor; "
-                    f"{n_pre_kept} cells cover it, {n_pre_out} with a shorter recording "
+                    f"(shortest recording above the {bm.MIN_PREPULSE_S:g} s floor; "
+                    f"{n_pre_kept} cells cover it, {n_pre_out} below the floor "
                     "left out of the pre-pulse analyses)")
     else:
         logger.warning(f"No cell has {bm.MIN_PREPULSE_S:g} s of recording before the pulse: "

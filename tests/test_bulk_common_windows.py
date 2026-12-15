@@ -75,15 +75,16 @@ def test_prepulse_window_is_shortest_cell_above_the_threshold(tmp_path):
     assert tw[-1] - tw[0] <= window + 1e-9
 
 
-def test_prepulse_window_maximizes_total_trace_not_shortest(tmp_path):
-    # One short cell (120 s) and four long ones (500 s). The old rule took the
-    # shortest (120 s, 5 cells); maximising cells x window prefers 500 s x 4.
+def test_prepulse_window_keeps_most_cells_not_longest(tmp_path):
+    # One short cell (120 s) and four long ones (500 s). The window is the
+    # shortest above the floor (120 s), keeping all 5 -- a few long recordings
+    # must not stretch the window and drop the short cell.
     g = {('HL60', 'WT', 100, 0, 0.0):
          [_trap(_meta(tmp_path, f'a{i}', ctype='ASP'), i + 1, d, 0)
           for i, d in enumerate([120, 500, 500, 500, 500])]}
     window, kept, out = bm.common_prepulse_duration(g, min_s=100)
-    assert window == pytest.approx(500)
-    assert (kept, out) == (4, 1)
+    assert window == pytest.approx(120)
+    assert (kept, out) == (5, 0)
 
 
 def test_postpulse_window_and_reading_at_the_common_time(tmp_path):
