@@ -634,6 +634,9 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
         "Model-free = fits of the protrusion length L(t) without a material model: the whole trace with a",
         "power law only; straight lines only for the creep rates before and after the pulse;",
         "viscoelastic = Burgers fits, Jeffreys where the trace starts from zero (L(0) <= 1 um).",
+        "  A cell whose trace plateaus has no detectable flow in the window: its fit is kept, flow viscosity",
+        "  (eta2) is left empty and Flow_Viscosity_Censored / PrePulse_Flow_Viscosity_Censored is True",
+        "  (flow viscosity above the fit bound, 1e6 Pa s).",
     ]
     from mfae.bulk import mechanics as _bm, utils as _ut
     pre, up, wh = _ut.PREPULSE_WINDOW_S, _ut.UPTAKE_WINDOW_S, _ut.WHOLE_POST_S

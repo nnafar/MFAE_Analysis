@@ -366,3 +366,14 @@ def test_whole_trace_is_power_law_only_with_controls(tmp_path):
     assert r['MI_Whole_Window_Duration_s'] == pytest.approx(300.0)
     assert bool(r['MI_Whole_R2_Flag'])
     assert asp.control_pulse_time_s == pytest.approx(200.0)
+
+
+def test_plateau_keeps_fit_with_flow_viscosity_censored():
+    r, dp = bm.DEFAULT_R_EFF, 1900.0
+    t = np.arange(0, 217, 1.75)
+    plateau = 7.5 + 22 * (1 - np.exp(-t / 45))                         # no steady flow
+    f = bm.fit_viscoelastic(t, plateau, r, dp)
+    assert f['best_model'] == 'Burgers' and f['flow_censored']
+    assert f['best_r2'] > 0.99
+    creep = bm._burgers(t, r, dp, bm.HALFSPACE_C, 560.0, 14000.0, 1400.0, 300.0)
+    assert not bm.fit_viscoelastic(t, creep, r, dp)['flow_censored']   # flowing cell: measured

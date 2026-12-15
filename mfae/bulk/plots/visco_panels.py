@@ -90,7 +90,8 @@ def plot_prepulse_visco_fit_panels(grouped_data: Dict, out_all: Path, out_map: O
                     ax.plot(ts - x_off, curve, color=colr, lw=2)
                 r2 = visco['best_r2']
                 ok = r2 is not None and r2 >= r2_floor
-                ax.text(0.97, 0.05, f"{best}  R²={r2:.2f}" + ("" if ok else f" < {r2_floor}"),
+                ax.text(0.97, 0.05, f"{best}  R²={r2:.2f}" + ("" if ok else f" < {r2_floor}")
+                        + ("\nno flow (η above bound)" if visco.get('flow_censored') else ""),
                         transform=ax.transAxes, ha='right', va='bottom', fontsize=10,
                         color=colr if ok else 'red', fontweight='bold')
             exp_no = exps.index(meta.full_path.name) + 1

@@ -74,6 +74,10 @@ VISCO_MODELS: Tuple[str, ...] = ('Jeffreys', 'Burgers')
 VISCO_L0_ZERO_UM: float = 1.0          # ~1.6 px at 0.63 um/px
 
 
+# Flow dashpot of each model (the steady-flow term), by fit parameter name.
+FLOW_PARAM: Dict[str, str] = {'Jeffreys': 'eta2', 'Burgers': 'eta1'}
+
+
 def visco_model_for(l0_um: float) -> str:
     """'Jeffreys' when the trace starts from zero (L(0) <= VISCO_L0_ZERO_UM), else 'Burgers'."""
     return 'Jeffreys' if (np.isfinite(l0_um) and l0_um <= VISCO_L0_ZERO_UM) else 'Burgers'
@@ -550,14 +554,17 @@ def fit_viscoelastic(time: np.ndarray, length: np.ndarray,
     Viscoelastic fit of one trace: Burgers, or Jeffreys when the trace starts
     from zero (see VISCO_MODELS / visco_model_for). One model per cell, chosen
     by L(0), not by AICc. A fit with a parameter pinned to its bound is
-    reported as failed (best_model None; the parameters are in all_models).
+    reported as failed (best_model None; the parameters are in all_models),
+    except the flow dashpot at its upper bound alone: the trace plateaus, no
+    flow is detectable in the window, and the fit is kept with
+    flow_censored True (flow viscosity above the bound, not a value).
     Returns best_model, best_params, best_r2, best_aicc, best_dw, all_models,
     n_fit_points and L0_um (first length of the fitted trace).
     """
     FAIL = {
         'best_model': None, 'best_params': None,
         'best_r2': None, 'best_aicc': None, 'best_dw': None,
-        'all_models': {}, 'n_fit_points': 0, 'L0_um': None,
+        'all_models': {}, 'n_fit_points': 0, 'L0_um': None, 'flow_censored': False,
     }
 
     t, l = _clean_trace(time, length)
@@ -607,7 +614,10 @@ def fit_viscoelastic(time: np.ndarray, length: np.ndarray,
     pinned_names = [cfg["names"][i] for i in _is_bound_hitting(popt, cfg["bounds"][0], cfg["bounds"][1])]
     all_results = {name: {"params": dict(zip(cfg["names"], popt.tolist())), "r2": r2,
                           "aicc": aicc, "dw": dw, "bound_hit": pinned_names}}
-    if pinned_names:
+    flow = FLOW_PARAM[name]
+    flow_censored = (pinned_names == [flow]
+                     and popt[cfg["names"].index(flow)] > cfg["bounds"][1][cfg["names"].index(flow)] / 2)
+    if pinned_names and not flow_censored:
         logger.debug(f"  {name}: parameter(s) {pinned_names} pinned to bound; no fit for this cell.")
         fail['all_models'] = all_results
         return fail
@@ -621,6 +631,7 @@ def fit_viscoelastic(time: np.ndarray, length: np.ndarray,
         "all_models"   : all_results,
         "n_fit_points" : len(t),
         "L0_um"        : l0,
+        "flow_censored": flow_censored,
     }
 
 def _fit_power_law_clean(t: np.ndarray, l: np.ndarray) -> Optional[Dict]:
@@ -966,7 +977,7 @@ def compute_common_ep_post_duration(traps: List[bfh.TrapData],
 # Common windows: one pre-pulse and one post-pulse duration for every cell,
 # treatment and condition of a run.
 # ---------------------------------------------------------------------------
-MIN_PREPULSE_S: float = 200.0    # shortest pre-pulse recording a cell may have
+MIN_PREPULSE_S: float = 120.0    # shortest pre-pulse recording a cell may have
 MIN_POSTPULSE_S: float = 100.0   # shortest post-pulse (uptake) recording a cell may have
 _WINDOW_TOL_S = 1e-6
 
@@ -1499,6 +1510,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'Visco_AICc'        : None,
         'Visco_DW'          : None,
         'Visco_R2_Flag'     : None,
+        'Flow_Viscosity_Censored': None,   # True: trace plateaus, flow viscosity above the fit bound (eta2 empty)
         # Pre-pulse-matched-window viscoelastic fits. For ASP cells the
         # window is truncated from cell entry to `global_pre_dur`
         # (matching the horizon available to EP-pre cells). For EP cells
@@ -1518,6 +1530,7 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
         'PrePulse_Visco_AICc'  : None,
         'PrePulse_Visco_DW'    : None,
         'PrePulse_Visco_R2_Flag': None,
+        'PrePulse_Flow_Viscosity_Censored': None,
         'PrePulse_Visco_Window_Duration_s': None,
         'PrePulse_Visco_N_Points': None,
         'MI_Whole_R2_Flag'  : None,
@@ -1766,6 +1779,10 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
                         'Tau_s'    : tau_val,
                     })
 
+                row['Flow_Viscosity_Censored'] = bool(visco['flow_censored'])
+                if visco['flow_censored']:
+                    row['eta2_Pa_s'] = None
+
     # -------------------------------------------------------------------
     # Pre-pulse-matched viscoelastic fits.
     # ASP cells are re-fit on the shorter `global_pre_dur` window so the
@@ -1828,6 +1845,9 @@ def _run_trap_mechanics(trap: bfh.TrapData, r_eff: float, C: float,
                 row['PrePulse_eta1_Pa_s'] = eta2_kv_pp
                 row['PrePulse_eta2_Pa_s'] = eta1_mw_pp
                 row['PrePulse_Tau_s']     = tau_val_pp
+            row['PrePulse_Flow_Viscosity_Censored'] = bool(pp_visco['flow_censored'])
+            if pp_visco['flow_censored']:
+                row['PrePulse_eta2_Pa_s'] = None
 
     # Whole trace: power law only, from cell entry to the common time after the
     # pulse (utils.WHOLE_POST_S); aspiration-only cells to the typical pulse
