@@ -1087,6 +1087,15 @@ def prepulse_duration(trap) -> Optional[float]:
     return _span_from_entry(t, L, trap.metadata)
 
 
+def prepulse_durations(grouped_data: Dict) -> List[float]:
+    """Every cell's pre-pulse recording length (s), sorted ascending. The
+    window is the shortest of these above the floor, and `n` cells with a
+    length at or above any cutoff would be kept, so this is the whole
+    cutoff-vs-cells tradeoff in one list."""
+    return sorted(d for traps in grouped_data.values() for trap in traps or []
+                  if (d := prepulse_duration(trap)) is not None)
+
+
 def common_prepulse_duration(grouped_data: Dict, min_s: Optional[float] = None
                              ) -> Tuple[Optional[float], int, int]:
     """

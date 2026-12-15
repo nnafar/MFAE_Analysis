@@ -469,6 +469,12 @@ def _run(output_root_dir: Path, results_dir: Path, cache_root: Path,
                     f"(shortest recording above the {bm.MIN_PREPULSE_S:g} s floor; "
                     f"{n_pre_kept} cells cover it, {n_pre_out} below the floor "
                     "left out of the pre-pulse analyses)")
+        _pp = bm.prepulse_durations(all_grouped_data)
+        logger.info("Pre-pulse recording lengths (s), sorted: ["
+                    + ", ".join(f"{d:.0f}" for d in _pp)
+                    + f"]; the {bm.MIN_PREPULSE_S:g} s floor set the window to {global_pre_dur:.0f} s "
+                      f"and kept {n_pre_kept}. Read a better --min-prepulse-s straight off this "
+                      "list (window = shortest length at or above it); no re-run needed to find it.")
     else:
         logger.warning(f"No cell has {bm.MIN_PREPULSE_S:g} s of recording before the pulse: "
                        "pre-pulse window not set (lower --min-prepulse-s).")
