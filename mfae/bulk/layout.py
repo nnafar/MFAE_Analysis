@@ -643,8 +643,11 @@ def write_readme(results_dir: Union[str, Path], source: Union[str, Path, None] =
          f"its entry to entry + {pre:.1f} s), the shortest pre-pulse recording among the cells with at least "
          f"{_bm.MIN_PREPULSE_S:g} s; cells with less are left out of the pre-pulse analyses."
          if pre else f"  before the pulse: not set (no cell with {_bm.MIN_PREPULSE_S:g} s before the pulse)."),
-        (f"  after the pulse (uptake): {up:.1f} s, the shortest dye recording after the pulse among the "
-         f"cells with at least {_bm.MIN_POSTPULSE_S:g} s; uptake curves end there, and 'uptake at the "
+        (f"  after the pulse (uptake): {up:.1f} s"
+         + (", set with --uptake-read-s; cells with less dye recording after the pulse are left out"
+            if _bm.UPTAKE_READ_S else
+            f", the shortest dye recording after the pulse among the cells with at least {_bm.MIN_POSTPULSE_S:g} s")
+         + f"; uptake curves end there, and 'uptake at the "
          f"common time' is each cell's dF/F0 read off its own trace at {up:.1f} s (no fit: the traces "
          "do not plateau, so exponential plateaus are not reported)."
          if up else "  after the pulse (uptake): not set."),

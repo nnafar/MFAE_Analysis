@@ -303,7 +303,7 @@ def plot_dye_region_onset_t50(table: pd.DataFrame, treatment: str, out_path: Pat
                              squeeze=False, sharey='row', constrained_layout=True)
     w = pd.to_numeric(sub.get('T50_Window_s'), errors='coerce')
     w = float(w.dropna().iloc[0]) if w is not None and w.notna().any() else None
-    t50_label = f'Half rise after pulse (s)\nwithin first {w:.0f} s' if w else 'Half rise after pulse (s)'
+    t50_label = f'Half rise after pulse (s)\nread up to {w:.0f} s' if w else 'Half rise after pulse (s)'
     for j, pulse in enumerate(pulses):
         g = sub[sub['Pulse'] == pulse]
         for i, (suffix, ylabel) in enumerate((('onset_after_pulse_s', 'Onset after pulse (s)'),

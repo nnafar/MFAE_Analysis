@@ -89,6 +89,14 @@ def test_postpulse_window_and_reading_at_the_common_time(tmp_path):
     assert (df['Uptake_Read_Time_s'] == window).all()
 
 
+def test_fixed_uptake_read_time(tmp_path, monkeypatch):
+    g = _grouped(tmp_path)
+    monkeypatch.setattr(bm, 'UPTAKE_READ_S', 90.0)
+    window, kept, out = bm.common_postpulse_duration(g, min_s=100)
+    assert window == pytest.approx(90)           # the fixed time, not the shortest record
+    assert out >= 1                              # the 60 s cell is still left out
+
+
 def test_mean_traces_use_the_common_window(tmp_path):
     g = _grouped(tmp_path)
     utils.set_common_windows(220, 120)

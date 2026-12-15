@@ -968,6 +968,7 @@ def compute_common_ep_post_duration(traps: List[bfh.TrapData],
 # ---------------------------------------------------------------------------
 MIN_PREPULSE_S: float = 200.0    # shortest pre-pulse recording a cell may have
 MIN_POSTPULSE_S: float = 100.0   # shortest post-pulse (uptake) recording a cell may have
+UPTAKE_READ_S: Optional[float] = None  # fixed post-pulse end point of the uptake window (None: shortest recording)
 _WINDOW_TOL_S = 1e-6
 
 
@@ -1122,9 +1123,13 @@ def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
 
     Cells with less than `min_s` (default MIN_POSTPULSE_S) of dye recording
     after the pulse are left out; the window is the shortest post-pulse
-    recording among the rest. Returns (window or None, kept, left out).
+    recording among the rest. With UPTAKE_READ_S set, the window is that fixed
+    time instead and cells recorded for less are left out.
+    Returns (window or None, kept, left out).
     """
     min_s = MIN_POSTPULSE_S if min_s is None else float(min_s)
+    if UPTAKE_READ_S:
+        min_s = float(UPTAKE_READ_S)
     control = {}
     durs = []
     for traps in grouped_data.values():
@@ -1143,6 +1148,8 @@ def common_postpulse_duration(grouped_data: Dict, min_s: Optional[float] = None
             if end > 0:
                 durs.append(end)
     kept = [d for d in durs if d >= min_s]
+    if UPTAKE_READ_S:
+        return (float(UPTAKE_READ_S) if kept else None), len(kept), len(durs) - len(kept)
     return (float(min(kept)) if kept else None), len(kept), len(durs) - len(kept)
 
 

@@ -785,7 +785,7 @@ def plot_uptake_at_common_time(mechanics_df: pd.DataFrame, output_dir: Path,
         ax.set_xlim(-0.6, len(arms) - 0.4)
         ax.set_title(dr.REGION_LABELS[R], fontsize=9)
         ax.spines[['top', 'right']].set_visible(False)
-    axes[0, 0].set_ylabel(f"Dye $\\Delta F/F_0$ at {t_ref:.0f} s")
+    axes[0, 0].set_ylabel(f"Dye $\\Delta F/F_0$ at {t_ref:.0f} s\nafter pulse")
     fig.tight_layout()
     out = Path(output_dir) / f"Uptake_at_common_time_by_condition_{treatment}.pdf"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -877,7 +877,7 @@ def plot_uptake_vs_trap(mechanics_df: pd.DataFrame, output_dir: Path, treatment:
             ax.text(0.02, 0.97 - 0.075 * i, t, transform=ax.transAxes, ha='left', va='top',
                     fontsize=6, color=colour)
         ax.set_title(dr.REGION_LABELS[R], fontsize=9)
-        ax.set_ylabel(f"Dye $\\Delta F/F_0$ at {t_ref:.0f} s")
+        ax.set_ylabel(f"Dye $\\Delta F/F_0$ at {t_ref:.0f} s\nafter pulse")
         ax.spines[['top']].set_visible(False)
         if series:
             ax2 = ax.twinx()
